@@ -2050,6 +2050,24 @@ pl: Lista obserwowanych {0} nie dopuszcza alertów własnych. Zezwól na nie w u
 en: This alert was saved by a newer version of StockWatch.
 pl: Ten alert zapisała nowsza wersja StockWatch.
 
+en: The trade plan is incomplete.
+pl: Plan transakcji jest niekompletny.
+
+en: Choose whether the trade plan buys or sells short.
+pl: Wybierz, czy plan transakcji zakłada kupno, czy krótką sprzedaż.
+
+en: Choose a stop of 0.5 to 5 ATR.
+pl: Ustaw stop loss od 0,5 do 5 ATR.
+
+en: Choose a stop of 0.5% to 30%.
+pl: Ustaw stop loss od 0,5% do 30%.
+
+en: Choose 2 to 60 candles for the stop.
+pl: Wybierz od 2 do 60 świec dla stop lossa.
+
+en: Choose a reward/risk of 1 to 5.
+pl: Wybierz stosunek zysku do ryzyka od 1 do 5.
+
 en: This alert would track {0} more instruments, but your account has room for {1}. Apply it to fewer stocks or stop following others.
 pl: Ten alert obserwowałby {0} kolejnych instrumentów, a Twoje konto ma miejsce na {1}. Zastosuj go do mniejszej liczby spółek albo przestań obserwować inne.
 
