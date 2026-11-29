@@ -152,6 +152,7 @@ public class CorporateActionService {
         int events = 0;
         if (ruleInterval != null) {
             events = rescaleSignals(symbol, ruleInterval, cutoff, f);
+            events += rescaleCustomAlerts(symbol, ruleInterval, cutoff, f);
         }
         if ("1d".equalsIgnoreCase(interval)) {
             rescaleDemoTrades(symbol, cutoff, f);
@@ -206,16 +207,17 @@ public class CorporateActionService {
                     rescaleSnapshot(snapshot.elliott(), 2, f), rescaleSnapshot(snapshot.harmonic(), 2, f), snapshot.id());
         }
 
+        // Qualified with p.: alert_events, joined below, has columns of the same names.
         jdbc.update("""
                 update elliott_stage_trade_plans p set
-                    entry_price = entry_price / ?, structural_stop_price = structural_stop_price / ?,
-                    stop_loss_price = stop_loss_price / ?, stop_buffer = stop_buffer / ?,
-                    hard_invalidation_price = hard_invalidation_price / ?, target_midpoint = target_midpoint / ?,
-                    target_zone_low = target_zone_low / ?, target_zone_high = target_zone_high / ?,
-                    target_trigger_price = target_trigger_price / ?,
-                    resolution_close_price = resolution_close_price / ?,
-                    secondary_target_price = secondary_target_price / ?,
-                    resolution_fill_price = resolution_fill_price / ?
+                    entry_price = p.entry_price / ?, structural_stop_price = p.structural_stop_price / ?,
+                    stop_loss_price = p.stop_loss_price / ?, stop_buffer = p.stop_buffer / ?,
+                    hard_invalidation_price = p.hard_invalidation_price / ?, target_midpoint = p.target_midpoint / ?,
+                    target_zone_low = p.target_zone_low / ?, target_zone_high = p.target_zone_high / ?,
+                    target_trigger_price = p.target_trigger_price / ?,
+                    resolution_close_price = p.resolution_close_price / ?,
+                    secondary_target_price = p.secondary_target_price / ?,
+                    resolution_fill_price = p.resolution_fill_price / ?
                 from alert_events e join alert_rules r on r.id = e.alert_rule_id join stock_assets a on a.id = r.stock_asset_id
                 where p.alert_event_id = e.id and a.ticker_symbol = ? and r.interval = ? and p.entry_timestamp <= ?
                 """, divisors(f, 12, symbol, ruleInterval, cutoff));
@@ -252,6 +254,29 @@ public class CorporateActionService {
             }
         }
         return events;
+    }
+
+    /**
+     * Custom alert triggers on the old basis: their close (pending close-to-close outcomes are measured from it against
+     * the rescaled candles) and every price of their trade plans. Percentages and R are unchanged by a split.
+     */
+    private int rescaleCustomAlerts(String symbol, String ruleInterval, long cutoff, double f) {
+        String scope = """
+                from stock_assets a
+                where e.stock_asset_id = a.id and a.ticker_symbol = ? and e.interval = ? and e.candle_timestamp <= ?
+                """;
+        jdbc.update("""
+                update custom_alert_trade_plans p set
+                    atr = p.atr / ?, planned_entry = p.planned_entry / ?, planned_stop = p.planned_stop / ?,
+                    planned_target = p.planned_target / ?, fill_open = p.fill_open / ?, entry_price = p.entry_price / ?,
+                    stop_price = p.stop_price / ?, target_price = p.target_price / ?,
+                    uncapped_target_price = p.uncapped_target_price / ?, exit_price = p.exit_price / ?,
+                    mark_price = p.mark_price / ?, horizon_close = p.horizon_close / ?, updated_at = current_timestamp
+                from custom_alert_events e, stock_assets a
+                where p.event_id = e.id and e.stock_asset_id = a.id and a.ticker_symbol = ? and e.interval = ?
+                  and e.candle_timestamp <= ?
+                """, divisors(f, 12, symbol, ruleInterval, cutoff));
+        return jdbc.update("update custom_alert_events e set close_price = e.close_price / ? " + scope, f, symbol, ruleInterval, cutoff);
     }
 
     private void rescaleDemoTrades(String symbol, long cutoff, double f) {

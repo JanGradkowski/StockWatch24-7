@@ -6,6 +6,7 @@ import org.example.stockwatch247.model.enums.TimeInterval;
 import org.example.stockwatch247.repository.StockAssetRepository;
 import org.example.stockwatch247.security.SecurityInputValidator;
 import org.example.stockwatch247.service.ConflictException;
+import org.example.stockwatch247.service.ExitPlan;
 import org.example.stockwatch247.service.TrackedInstrumentGuard;
 import org.example.stockwatch247.service.UserInputException;
 import org.example.stockwatch247.service.WatchlistService;
@@ -86,10 +87,20 @@ public class CustomAlertService {
 
     public record TargetCommand(Long watchlistId, String scope, List<String> symbols) { }
 
-    /** {@code intervals}: the closes the alert is checked after (one to three of DAILY, WEEKLY, MONTHLY). */
+    /**
+     * {@code intervals}: the closes the alert is checked after (one to three of DAILY, WEEKLY, MONTHLY).
+     * {@code exitPlan}: the trade plan each trigger is followed with ({@link ExitPlan}); null or JSON null for none.
+     */
     public record SaveCommand(String name, String description, List<String> intervals, JsonNode definition, String triggerMode,
                               Integer quietCandles, Integer outcomeCandles, Boolean emailEnabled, List<TargetCommand> targets,
-                              Boolean notifyExisting, Boolean active, Long sourceChartAlertId) { }
+                              Boolean notifyExisting, Boolean active, Long sourceChartAlertId, JsonNode exitPlan) {
+        public SaveCommand(String name, String description, List<String> intervals, JsonNode definition, String triggerMode,
+                           Integer quietCandles, Integer outcomeCandles, Boolean emailEnabled, List<TargetCommand> targets,
+                           Boolean notifyExisting, Boolean active, Long sourceChartAlertId) {
+            this(name, description, intervals, definition, triggerMode, quietCandles, outcomeCandles, emailEnabled, targets,
+                    notifyExisting, active, sourceChartAlertId, null);
+        }
+    }
 
     public record TargetView(long watchlistId, String watchlistName, String scope, long stocks, List<String> symbols) { }
 
@@ -102,7 +113,16 @@ public class CustomAlertService {
                             String triggerMode, int quietCandles, int outcomeCandles, boolean emailEnabled, boolean active,
                             boolean pinned, Long sourceChartAlertId, List<TargetView> targets, long stocks, long matching,
                             long halfway, long checking, long skipped, long unread, long triggers, Instant lastTriggeredAt,
-                            Instant createdAt, boolean activityOnly) { }
+                            Instant createdAt, boolean activityOnly, JsonNode exitPlan) {
+        /** The trade plan as the rules read it; null without one. */
+        public ExitPlan plan() {
+            try {
+                return ExitPlan.parse(exitPlan);
+            } catch (RuntimeException unreadable) {
+                return null;
+            }
+        }
+    }
 
     /**
      * A covered stock and the alert's state for it. HALFWAY: not matching, but part-way through a sequence;
@@ -173,7 +193,7 @@ public class CustomAlertService {
 
     private static final String ALERT_COLUMNS = """
             a.id, a.name, a.description, a.intervals, a.definition, a.trigger_mode, a.quiet_candles, a.outcome_candles,
-            a.email_enabled, a.active, a.pinned, a.source_chart_alert_id, a.last_triggered_at, a.created_at,
+            a.email_enabled, a.active, a.pinned, a.source_chart_alert_id, a.last_triggered_at, a.created_at, a.exit_plan,
             c.stocks, c.matching, c.halfway, c.checking, c.skipped,
             (select count(*) from custom_alert_events e where e.alert_id = a.id and e.deleted_at is null and e.read_at is null) unread,
             (select count(*) from custom_alert_events e where e.alert_id = a.id and e.deleted_at is null) triggers
@@ -223,7 +243,7 @@ public class CustomAlertService {
                 (Long) row.getObject("source_chart_alert_id"), targets.getOrDefault(id, List.of()), row.getLong("stocks"),
                 row.getLong("matching"), row.getLong("halfway"), row.getLong("checking"), row.getLong("skipped"), row.getLong("unread"),
                 row.getLong("triggers"), instant(row.getTimestamp("last_triggered_at")), instant(row.getTimestamp("created_at")),
-                activityOnly);
+                activityOnly, row.getString("exit_plan") == null ? null : json.readTree(row.getString("exit_plan")));
     }
 
     private Map<Long, List<TargetView>> targets(long userId, Long alertId) {
@@ -356,13 +376,15 @@ public class CustomAlertService {
                 "select exists(select 1 from chart_alerts where id = ? and user_id = ?)", Boolean.class, sourceChartAlert, user.getId()))) {
             sourceChartAlert = null;
         }
+        String plan = exitPlan(command.exitPlan());
         Long id = db.queryForObject("""
                 insert into custom_alerts (user_id, name, description, intervals, definition, trigger_mode, quiet_candles,
-                                           outcome_candles, email_enabled, active, source_chart_alert_id)
-                values (?, ?, ?, cast(? as varchar(16)[]), ?, ?, ?, ?, ?, ?, ?) returning id
+                                           outcome_candles, email_enabled, active, source_chart_alert_id, exit_plan)
+                values (?, ?, ?, cast(? as varchar(16)[]), ?, ?, ?, ?, ?, ?, ?, ?) returning id
                 """, Long.class, user.getId(), name(command.name()), description(command.description()), arrayText(intervals),
                 json.writeValueAsString(definition.toJson()), triggerMode(command.triggerMode()), quiet(command.quietCandles()),
-                outcome(command.outcomeCandles()), command.emailEnabled() == null || command.emailEnabled(), active, sourceChartAlert);
+                outcome(command.outcomeCandles()), command.emailEnabled() == null || command.emailEnabled(), active, sourceChartAlert,
+                plan);
         applyTargets(user, id, command.targets() == null ? List.of() : command.targets(), Boolean.TRUE.equals(command.notifyExisting()));
         // The chart alert it grew from is replaced, so the same move is not reported twice.
         if (sourceChartAlert != null) {
@@ -385,13 +407,17 @@ public class CustomAlertService {
         // Another interval is not another rule: the intervals kept go on from where they are, an added one gets its baseline.
         boolean intervalsChanged = !joined(intervals).equals(existing.get("intervals"));
         boolean notify = Boolean.TRUE.equals(command.notifyExisting());
+        // A new trade plan applies to new triggers only: the rule is the same, so nothing starts again from a baseline.
+        // A request without the field keeps the plan; JSON null removes it.
+        boolean planGiven = command.exitPlan() != null;
         db.update("""
                 update custom_alerts set name = ?, description = ?, intervals = cast(? as varchar(16)[]), definition = ?, trigger_mode = ?,
                        quiet_candles = ?, outcome_candles = ?, email_enabled = ?, revision = revision + ?,
-                       updated_at = current_timestamp where id = ?
+                       exit_plan = case when ? then ? else exit_plan end, updated_at = current_timestamp where id = ?
                 """, name(command.name()), description(command.description()), arrayText(intervals), stored, mode,
                 quiet(command.quietCandles()), outcome(command.outcomeCandles()),
-                command.emailEnabled() == null || command.emailEnabled(), ruleChanged ? 1 : 0, id);
+                command.emailEnabled() == null || command.emailEnabled(), ruleChanged ? 1 : 0, planGiven,
+                planGiven ? exitPlan(command.exitPlan()) : null, id);
         if (ruleChanged) {
             // A changed rule starts again from the next candle for every stock; history keeps the old rule text.
             db.update("""
@@ -545,8 +571,9 @@ public class CustomAlertService {
         String copyName = copyName((String) existing.get("name"), intervals.getFirst(), intervalsChanged);
         Long copy = db.queryForObject("""
                 insert into custom_alerts (user_id, name, description, intervals, definition, trigger_mode, quiet_candles,
-                                           outcome_candles, email_enabled, active)
-                select user_id, ?, description, cast(? as varchar(16)[]), ?, trigger_mode, quiet_candles, outcome_candles, email_enabled, ?
+                                           outcome_candles, email_enabled, active, exit_plan)
+                select user_id, ?, description, cast(? as varchar(16)[]), ?, trigger_mode, quiet_candles, outcome_candles, email_enabled, ?,
+                       exit_plan
                 from custom_alerts where id = ? returning id
                 """, Long.class, copyName, arrayText(intervals), json.writeValueAsString(definition.toJson()), room, id);
         db.update("insert into custom_alert_targets (alert_id, watchlist_id, scope) select ?, watchlist_id, scope from custom_alert_targets where alert_id = ?",
@@ -1103,6 +1130,12 @@ public class CustomAlertService {
         int value = raw == null ? 0 : raw;
         if (value < 0 || value > 60) throw new UserInputException("Choose a quiet period of 0 to 60 candles.");
         return value;
+    }
+
+    /** The plan as stored: normalized JSON text, or null for none. */
+    private static String exitPlan(JsonNode raw) {
+        ExitPlan plan = ExitPlan.parse(raw);
+        return plan == null ? null : plan.text();
     }
 
     private static int outcome(Integer raw) {

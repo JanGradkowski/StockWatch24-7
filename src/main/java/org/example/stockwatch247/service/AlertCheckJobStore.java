@@ -124,6 +124,15 @@ public class AlertCheckJobStore {
                     from custom_alert_events custom_event
                     join stock_assets asset on asset.id = custom_event.stock_asset_id
                     where custom_event.outcome_status = 'PENDING' and custom_event.deleted_at is null
+
+                    union
+
+                    -- So do their paper trades, until they end.
+                    select asset.ticker_symbol as symbol, custom_event.interval
+                    from custom_alert_trade_plans trade_plan
+                    join custom_alert_events custom_event on custom_event.id = trade_plan.event_id
+                    join stock_assets asset on asset.id = custom_event.stock_asset_id
+                    where trade_plan.status in ('AWAITING_FILL', 'ACTIVE') and custom_event.deleted_at is null
                 ) candidate on candidate.interval = inserted_run.interval
                 on conflict (symbol, interval, scheduled_for) do nothing
                 """,
