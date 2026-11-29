@@ -177,7 +177,10 @@
     }
     main.append(title, info);
     if (alert.description) main.append(el('p', 'ca-row-description', alert.description));
-    main.append(text.chips(alert.definition, definitions, 2));
+    const chips = text.chips(alert.definition, definitions, 2);
+    // A trade plan is one more chip: "Buy · 2× ATR · no target".
+    if (alert.exitPlan?.side) chips.append(el('span', 'ca-chip ca-chip-plan', text.planLabel(alert.exitPlan)));
+    main.append(chips);
     if (!alert.targets.length) main.append(el('p', 'ca-row-warning', i18n.t('ca.card.notApplied')));
     if (alert.active && alert.checking > 0 && alert.stocks > 0) main.append(progress(alert));
 

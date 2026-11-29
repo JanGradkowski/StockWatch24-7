@@ -39,7 +39,8 @@
         <li><a href="#ca-step-name" data-ca-step-link="name"><span class="ca-step-state" data-ca-step-state="name">1</span><span th:text="#{customAlerts.builder.step.name}">Name</span></a></li>
         <li><a href="#ca-step-rule" data-ca-step-link="rule"><span class="ca-step-state" data-ca-step-state="rule">2</span><span th:text="#{customAlerts.builder.step.rule}">Conditions</span></a></li>
         <li><a href="#ca-step-when" data-ca-step-link="when"><span class="ca-step-state" data-ca-step-state="when">3</span><span th:text="#{customAlerts.builder.step.when}">Schedule</span></a></li>
-        <li><a href="#ca-step-where" data-ca-step-link="where"><span class="ca-step-state" data-ca-step-state="where">4</span><span th:text="#{customAlerts.builder.step.where}">Stocks and alerts</span></a></li>
+        <li><a href="#ca-step-plan" data-ca-step-link="plan"><span class="ca-step-state" data-ca-step-state="plan">4</span><span th:text="#{customAlerts.builder.step.plan}">Trade plan</span></a></li>
+        <li><a href="#ca-step-where" data-ca-step-link="where"><span class="ca-step-state" data-ca-step-state="where">5</span><span th:text="#{customAlerts.builder.step.where}">Stocks and alerts</span></a></li>
       </ol>
     </nav>
 
@@ -110,8 +111,26 @@
         </div>
       </section>
 
+      <section id="ca-step-plan" class="ca-section" data-ca-step="plan" data-ca-collapsible aria-labelledby="ca-step-plan-title">
+        <h2 id="ca-step-plan-title"><span class="ca-step-number" aria-hidden="true">4</span><span th:text="#{customAlerts.builder.step.plan}">Trade plan</span> <span th:replace="~{fragments/learn-help :: learnHelp('customAlerts.plan', #{customAlerts.builder.step.plan})}"></span></h2>
+        <div class="ca-step-summary" data-ca-step-summary="plan" hidden>
+          <p data-ca-step-summary-text></p>
+          <button type="button" class="btn-secondary ca-btn-sm" data-ca-step-edit th:text="#{customAlerts.builder.editStep}">Edit</button>
+        </div>
+        <div class="ca-step-body" data-ca-step-body="plan">
+        <p class="ca-section-lead" th:text="#{customAlerts.builder.planLead}">Optional: follow each trigger as a paper trade with a stop and a target, to see how the alert does in R after costs.</p>
+        <label class="ca-sentence">
+          <span class="learn-label" th:text="#{customAlerts.builder.outcomeBefore}">Measure the price move for</span>
+          <input type="number" min="1" max="60" step="1" value="10" data-ca-outcome th:aria-label="#{customAlerts.builder.outcome}">
+          <span><th:block th:text="#{customAlerts.builder.outcomeAfter}">candles</th:block> <span th:replace="~{fragments/learn-help :: learnHelp('customAlerts.outcome', #{customAlerts.builder.outcome})}"></span></span>
+        </label>
+        <p class="ca-field-hint" data-ca-outcome-hint th:text="#{customAlerts.builder.outcomeHint}">Close to close after each trigger; the alert's page reports the median.</p>
+        <div class="ca-plan" data-ca-plan></div>
+        </div>
+      </section>
+
       <section id="ca-step-where" class="ca-section" data-ca-step="where" data-ca-collapsible aria-labelledby="ca-step-where-title">
-        <h2 id="ca-step-where-title"><span class="ca-step-number" aria-hidden="true">4</span><span th:text="#{customAlerts.builder.step.where}">Stocks and notifications</span></h2>
+        <h2 id="ca-step-where-title"><span class="ca-step-number" aria-hidden="true">5</span><span th:text="#{customAlerts.builder.step.where}">Stocks and notifications</span></h2>
         <div class="ca-step-summary" data-ca-step-summary="where" hidden>
           <p data-ca-step-summary-text></p>
           <button type="button" class="btn-secondary ca-btn-sm" data-ca-step-edit th:text="#{customAlerts.builder.editStep}">Edit</button>
@@ -128,12 +147,6 @@
           <label class="ca-check-row ca-notify-existing"><input type="checkbox" data-ca-notify-existing>
             <span><span><th:block th:text="#{customAlerts.builder.notifyExisting}">Also tell me about stocks that already match when I save</th:block> <span th:replace="~{fragments/learn-help :: learnHelp('customAlerts.notifyExisting', #{customAlerts.builder.notifyExistingShort})}"></span></span>
               <small th:text="#{customAlerts.builder.notifyExistingNote}">Otherwise only stocks that start matching after you save are reported.</small></span></label>
-          <label class="ca-sentence">
-            <span class="learn-label" th:text="#{customAlerts.builder.outcomeBefore}">Measure the price move for</span>
-            <input type="number" min="1" max="60" step="1" value="10" data-ca-outcome th:aria-label="#{customAlerts.builder.outcome}">
-            <span><th:block th:text="#{customAlerts.builder.outcomeAfter}">candles</th:block> <span th:replace="~{fragments/learn-help :: learnHelp('customAlerts.outcome', #{customAlerts.builder.outcome})}"></span></span>
-          </label>
-          <p class="ca-field-hint" th:text="#{customAlerts.builder.outcomeHint}">Close to close after each trigger; the alert's page reports the median.</p>
         </div>
         </div>
       </section>

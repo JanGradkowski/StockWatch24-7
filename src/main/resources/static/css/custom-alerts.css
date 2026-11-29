@@ -1161,3 +1161,35 @@ th.ca-col-trade .ca-sort .ca-icon { position: absolute; top: 50%; left: 100%; ma
 @media (max-width: 520px) {
     .ca-trade-levels > div { grid-template-columns: minmax(0, 1fr); }
 }
+
+/* ---- Builder: the trade plan step ---- */
+.ca-plan { display: grid; gap: var(--space-4); margin-top: var(--space-5); padding-top: var(--space-5); border-top: 1px solid var(--glass-border); }
+.ca-plan-side, .ca-plan-targets { margin: 0; padding: 0; border: 0; min-width: 0; }
+.ca-plan-side > legend { padding: 0; margin-bottom: 8px; }
+.ca-plan-choices { display: flex; flex-wrap: wrap; gap: 8px; }
+.ca-plan-choice { display: inline-flex; align-items: center; gap: 8px; min-height: 40px; padding: 6px 12px; border: 1px solid var(--glass-border);
+    border-radius: var(--radius-md); background: var(--surface); color: var(--text-color); font-size: var(--fs-md); cursor: pointer; }
+.ca-plan-choice:hover { border-color: color-mix(in srgb, var(--primary-color) 40%, var(--glass-border)); }
+.ca-plan-choice:has(input:checked) { border-color: var(--primary-color); background: color-mix(in srgb, var(--primary-color) 7%, var(--surface)); }
+.ca-plan-choice:has(input:focus-visible) { outline: 2px solid var(--primary-color); outline-offset: 2px; }
+.ca-plan-choice input[type="radio"] { flex: none; margin: 0; accent-color: var(--primary-color); }
+.ca-plan-choice input[type="number"] { width: 70px; }
+.ca-plan-suggestion { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin: 10px 0 0; color: var(--text-soft); font-size: var(--fs-sm); }
+.ca-plan-details { display: grid; gap: var(--space-3); }
+.ca-plan-row { display: grid; grid-template-columns: 7em minmax(0, 1fr); align-items: center; column-gap: var(--space-3); margin: 0; font-size: var(--fs-md); }
+.ca-plan-row.ca-plan-targets { align-items: start; }
+.ca-plan-targets > legend { float: left; width: 7em; margin-right: var(--space-3); padding: 10px 0 0; }
+.ca-plan-label { color: var(--text-soft); font-size: var(--fs-sm); font-weight: 500; }
+.ca-plan-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.ca-plan-controls input[type="number"] { width: 76px; }
+.ca-plan-unit { color: var(--text-soft); font-size: var(--fs-sm); }
+.ca-plan-readout p { margin: 0; color: var(--text-color); font-size: var(--fs-sm); line-height: var(--lh-normal); }
+.ca-plan-readout p + p { margin-top: 4px; color: var(--text-soft); }
+.ca-plan-warnings { display: grid; gap: 4px; margin: 0; padding: 0; list-style: none; }
+.ca-plan-warnings li { position: relative; padding-left: 18px; color: var(--warning); font-size: var(--fs-sm); line-height: var(--lh-normal); }
+.ca-plan-warnings li::before { content: '!'; position: absolute; left: 4px; top: 0; font-weight: 700; }
+.ca-chip-plan { border-style: dashed; }
+@media (max-width: 640px) {
+    .ca-plan-row { grid-template-columns: minmax(0, 1fr); row-gap: 6px; }
+    .ca-plan-targets > legend { float: none; width: auto; padding: 0 0 6px; }
+}

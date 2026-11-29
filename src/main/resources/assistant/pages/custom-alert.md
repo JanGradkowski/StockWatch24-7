@@ -33,7 +33,7 @@ trigger, newest first. Older links to one alert's triggers (`/signals?customAler
   "{{msg:customAlerts.alert.changeSoFar}}" or after how many candles it was taken). Click a column title to sort, a row to open the trigger.
 - With a trade plan, a fourth figure, **{{msg:customAlerts.kpi.trade}}**: {{learn:customAlerts.tradeKpi}} The
   **{{msg:customAlerts.alert.col.trade}}** column shows each trigger's trade; "{{msg:customAlerts.alert.trade.otherSettings}}"
-  marks trades followed with an earlier plan.
+  marks trades followed with an earlier plan. The plan is set in the builder's **{{msg:customAlerts.builder.step.plan}}** step.
 - Stocks that already matched when the alert was saved (with
   "{{msg:customAlerts.builder.notifyExistingShort}}") are reported together; that batch is one row,
   "{{msg:js.ca.alert.batchTitle}}", which opens to show them.

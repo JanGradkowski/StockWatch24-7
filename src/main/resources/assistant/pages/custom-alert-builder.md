@@ -29,6 +29,10 @@ validation problem). Use them to answer "why does it not match?" or "change it t
 - "{{msg:js.ca.preview.noHistory}}" means the rule was never true on the test stock in about two years:
   loosen a threshold or widen a window.
 - **{{msg:js.ca.builder.inOrderBlocked}}** — outlook, insider and Congress conditions cannot be steps.
+- **{{msg:customAlerts.builder.step.plan}}** is optional: {{learn:customAlerts.plan}} The side is the user's choice; a
+  suggestion follows the conditions (after a bullish Wave III or V end the expected move is down). With a reward/risk
+  target a nearer resistance often caps it, which makes trades projection only. You cannot set the plan for them:
+  tell them which choices to make in that step.
 - Leaving the page with unsaved changes asks for confirmation; nothing is saved until
   **{{msg:customAlerts.builder.save}}**.
 

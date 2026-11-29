@@ -220,3 +220,89 @@ test('several intervals can be ticked, one always stays, and the preview tests t
   assert.equal(toggle.hidden, true);
   page.dom.window.close();
 });
+
+/** The builder with step 4's plan area, recording what the preview is sent. */
+async function planBuilder(template) {
+  const dom = new JSDOM(PAGE.replace('TEMPLATE', template).replace('<div data-ca-targets>',
+    '<p data-ca-outcome-hint></p><div data-ca-plan></div><div data-ca-targets>'), { runScripts: 'outside-only', url: 'https://stockwatch.test/custom-alerts/new' });
+  const window = dom.window;
+  window.HTMLDialogElement.prototype.showModal = function () { this.open = true; };
+  window.Element.prototype.scrollIntoView = () => {};
+  const sent = [];
+  window.fetch = async (url, options) => {
+    if (url.includes('/preview')) sent.push(JSON.parse(options.body));
+    const value = url.includes('/catalog') ? CATALOG : url.includes('/preview')
+      ? { available: false, unavailableReason: 'Choose a stock to test the rule on.', coverage: null, conditions: [], groups: [] } : [];
+    return { ok: true, status: 200, json: async () => JSON.parse(JSON.stringify(value)) };
+  };
+  window.StockWatchI18n = StockWatchI18n;
+  for (const file of ['watchlist-picker', 'custom-alert-text', 'custom-alert-builder']) {
+    window.eval(fs.readFileSync(`src/main/resources/static/js/${file}.js`, 'utf8'));
+  }
+  await settle();
+  const doc = window.document;
+  const plan = () => doc.querySelector('[data-ca-plan]');
+  const side = () => plan().querySelector('input[name="ca-plan-side"]:checked')?.value;
+  const choose = value => {
+    const input = plan().querySelector(`input[name="ca-plan-side"][value="${value}"]`);
+    input.checked = true;
+    input.dispatchEvent(new window.Event('change'));
+  };
+  const warnings = () => [...plan().querySelectorAll('.ca-plan-warnings li')].map(item => item.textContent);
+  const summary = () => doc.querySelector('[data-ca-summary]').textContent;
+  return { dom, window, doc, plan, side, choose, warnings, summary, sent };
+}
+
+test('a directional template starts with a buy plan, and "not trade it" removes it', async () => {
+  const page = await planBuilder('oversold-bounce');
+  assert.equal(page.side(), 'LONG');
+  assert.equal(page.plan().querySelector('select').value, 'ATR');
+  assert.equal(page.plan().querySelector('.ca-plan-row input[type="number"]').value, '2');
+  assert.equal(page.plan().querySelector('input[name="ca-plan-target"]:checked').value, 'TIME');
+  assert.match(page.summary(), /followed as a paper trade that buys at the next open, with a stop 2 × ATR below the entry/);
+  assert.match(page.doc.querySelector('[data-ca-outcome-hint]').textContent, /trade plan closes/);
+
+  page.choose('NONE');
+  assert.equal(page.side(), 'NONE');
+  assert.equal(page.plan().querySelector('select'), null, 'no stop or target without a side');
+  assert.doesNotMatch(page.summary(), /paper trade/);
+  await new Promise(resolve => setTimeout(resolve, 700));
+  assert.equal(page.sent.at(-1).exitPlan, null, 'the preview is told there is no plan');
+  page.dom.window.close();
+});
+
+test('the side the conditions point to is offered, and a plan against them is flagged', async () => {
+  const page = await planBuilder('elliott-wave-three');
+  page.choose('SHORT');
+  assert.match(page.plan().querySelector('.ca-plan-suggestion').textContent, /^Buy matches the direction your conditions look for\./);
+  assert.ok(page.warnings().includes('Your conditions look for a rise, but the plan sells short.'));
+  assert.ok(page.warnings().includes('Chat channels set to buys only do not receive this alert.'));
+  [...page.plan().querySelectorAll('.ca-plan-suggestion button')].find(button => button.textContent === 'Use Buy').click();
+  assert.equal(page.side(), 'LONG');
+  assert.equal(page.plan().querySelector('.ca-plan-suggestion'), null);
+  assert.equal(page.warnings().length, 0);
+  page.dom.window.close();
+});
+
+test('the stop and target can be changed, and stops past the interval limit are warned about', async () => {
+  const page = await planBuilder('oversold-bounce');
+  const amount = () => page.plan().querySelector('.ca-plan-row input[type="number"]');
+  amount().value = '3.5';
+  amount().dispatchEvent(new page.window.Event('input'));
+  assert.ok(page.warnings().some(warning => /3\.5× ATR is at or past the daily limit of 3 ATR/.test(warning)));
+
+  const kind = page.plan().querySelector('select');
+  kind.value = 'PERCENT';
+  kind.dispatchEvent(new page.window.Event('change'));
+  assert.equal(amount().value, '5', 'a new kind starts from its usual value');
+  assert.match(page.summary(), /a stop 5% below the entry/);
+
+  const rr = page.plan().querySelector('input[name="ca-plan-target"][value="REWARD_RISK"]');
+  rr.checked = true;
+  rr.dispatchEvent(new page.window.Event('change'));
+  assert.match(page.summary(), /a target 2 R above the entry, or nearer where a confirmed resistance is/);
+  await new Promise(resolve => setTimeout(resolve, 700));
+  assert.deepEqual(page.sent.at(-1).exitPlan, { version: 1, side: 'LONG', stop: { kind: 'PERCENT', percent: 5 },
+    target: { kind: 'REWARD_RISK', multiple: 2 } });
+  page.dom.window.close();
+});

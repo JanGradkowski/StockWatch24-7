@@ -354,7 +354,8 @@
     const activityOnly = groups.every(group => (group.conditions || []).every(c => c.kind === 'INSIDER' || c.kind === 'CONGRESS'));
     const clock = i18n.t(activityOnly ? 'ca.summary.clockActivity' : 'ca.summary.clock', intervalsLabel(alert.intervals).toLowerCase());
     const mode = i18n.t(`ca.summary.mode.${alert.triggerMode || 'BECOMES_TRUE'}`);
-    return `${clock} ${i18n.t('ca.summary.rule', rule)} ${mode}`;
+    const plan = alert.exitPlan?.side ? ` ${planSentence(alert.exitPlan, alert.outcomeCandles || 10)}` : '';
+    return `${clock} ${i18n.t('ca.summary.rule', rule)} ${mode}${plan}`;
   }
 
   /**
@@ -762,18 +763,94 @@
         step(bullishCandle('c3', 1), 1, 5)] }] } }
   ];
 
+  /**
+   * Templates that look for a move in one direction start with a trade plan on that side: a stop 2 × ATR away and no
+   * target (the trade closes at the end of the follow-up window). The user can switch it off.
+   */
+  const TEMPLATE_SIDES = { 'oversold-bounce': 'LONG', 'elliott-wave-three': 'LONG', 'harmonic-reversal': 'LONG', 'breakout-volume': 'LONG' };
+
   function fromTemplate(id) {
     const template = templates.find(item => item.id === id);
     if (!template) return null;
+    const side = TEMPLATE_SIDES[id];
     return {
       name: i18n.t(`ca.template.${id}.name`), description: i18n.t(`ca.template.${id}.text`), intervals: [...template.intervals],
-      triggerMode: template.triggerMode, definition: JSON.parse(JSON.stringify(template.definition))
+      triggerMode: template.triggerMode, definition: JSON.parse(JSON.stringify(template.definition)),
+      exitPlan: side ? defaultPlan(side) : null
     };
+  }
+
+  // ------------------------------------------------------------------ trade plans
+
+  /** The plan a new side starts with: a stop 2 × ATR from the entry and no target. */
+  function defaultPlan(side) {
+    return { version: 1, side, stop: { kind: 'ATR', multiple: 2 }, target: { kind: 'TIME' } };
+  }
+
+  /** Elliott stages after which the detector expects the move against the cycle: a pullback after Wave III or V. */
+  const ELLIOTT_AGAINST_CYCLE = new Set(['WAVE_III_END', 'WAVE_V_END']);
+
+  /**
+   * The move a condition looks for: LONG, SHORT, null when it has no direction (indicators, prices, filings, a negated
+   * condition), or MIXED when it allows both (either direction, all Elliott stages, stages expecting different moves).
+   * For Elliott it is the move the detector expects after the stage, not the cycle: a bullish Wave III end expects a fall.
+   */
+  function expectedMove(condition) {
+    if (!condition || condition.negate) return null;
+    if (condition.kind === 'OUTLOOK') return condition.direction === 'SELL' ? 'SHORT' : 'LONG';
+    if (condition.kind !== 'PATTERN') return null;
+    if (condition.direction !== 'BULLISH' && condition.direction !== 'BEARISH') return 'MIXED';
+    const up = condition.direction === 'BULLISH';
+    if (condition.family === 'ELLIOTT_WAVE') {
+      const stages = condition.patterns || [];
+      if (!stages.length) return 'MIXED';
+      const against = stages.filter(stage => ELLIOTT_AGAINST_CYCLE.has(stage)).length;
+      if (against === stages.length) return up ? 'SHORT' : 'LONG';
+      if (against) return 'MIXED';
+    }
+    return up ? 'LONG' : 'SHORT';
+  }
+
+  /** The side every directional condition of the rule points to, or null when none does or they disagree. */
+  function suggestedSide(definition) {
+    const moves = (definition?.groups || []).flatMap(group => group.conditions || []).map(expectedMove).filter(move => move !== null);
+    if (!moves.length || moves.includes('MIXED')) return null;
+    return moves.every(move => move === moves[0]) ? moves[0] : null;
+  }
+
+  /** "2 × ATR below the entry", "5% above the entry", "the lowest low of the last 10 candles". */
+  function planStopPhrase(plan) {
+    const stop = plan.stop || {};
+    if (stop.kind === 'PERCENT') return i18n.t(`ca.plan.stopPhrase.PERCENT.${plan.side}`, number(stop.percent));
+    if (stop.kind === 'STRUCTURE') return i18n.t(`ca.plan.stopPhrase.STRUCTURE.${plan.side}`, stop.candles);
+    return i18n.t(`ca.plan.stopPhrase.ATR.${plan.side}`, number(stop.multiple));
+  }
+
+  /** The plan in one sentence, after the rule's: "Each trigger is followed as a paper trade that buys at the next open, …". */
+  function planSentence(plan, horizon) {
+    if (!plan?.side) return '';
+    const target = plan.target?.kind === 'REWARD_RISK'
+      ? i18n.t(`ca.plan.targetPhrase.REWARD_RISK.${plan.side}`, number(plan.target.multiple))
+      : i18n.plural('ca.plan.targetPhrase.TIME', horizon, horizon);
+    return i18n.t(`ca.plan.sentence.${plan.side}`, planStopPhrase(plan), target);
+  }
+
+  /** "Buy · 2× ATR · no target": the plan on a chip. */
+  function planLabel(plan) {
+    if (!plan?.side) return '';
+    const stop = plan.stop || {};
+    const stopLabel = stop.kind === 'PERCENT' ? i18n.t('ca.plan.chipStop.PERCENT', number(stop.percent))
+      : stop.kind === 'STRUCTURE' ? i18n.t(`ca.plan.chipStop.STRUCTURE.${plan.side}`, stop.candles)
+        : i18n.t('ca.plan.chipStop.ATR', number(stop.multiple));
+    const target = plan.target?.kind === 'REWARD_RISK' ? i18n.t('ca.plan.chipTarget.REWARD_RISK', number(plan.target.multiple))
+      : i18n.t('ca.plan.chipTarget.TIME');
+    return [i18n.t(`ca.plan.side.${plan.side}`), stopLabel, target].join(' · ');
   }
 
   window.StockWatchCustomAlerts = Object.freeze({
     catalog, describe, describeStep, stepCandles, defaultSpan, progressText, stateLabel, summary, chips, chip, operandLabel, patternName, patternTerm, indicatorName, indicatorShort,
     inputLabel, outputLabel, choiceLabel, intervalLabel, intervalsLabel, number, money, signed, date, dateTime, relativeDay, icon, conditionIcon,
-    menu, toggleSwitch, askButton, templates, fromTemplate, element, shortcuts, escapeClears, modalOpen
+    menu, toggleSwitch, askButton, templates, fromTemplate, element, shortcuts, escapeClears, modalOpen,
+    defaultPlan, expectedMove, suggestedSide, planSentence, planLabel
   });
 })();

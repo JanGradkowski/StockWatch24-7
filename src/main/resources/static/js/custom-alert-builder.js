@@ -13,7 +13,7 @@
   const choose = (...args) => window.StockWatchLists.choose(...args);
   const el = text.element;
   // Learning-mode explanations (js.learn.<key>) used on this page.
-  const LEARN_OPTIONS = { capacity: 'customAlerts.capacity', confirmed: 'customAlerts.confirmed', detected: 'customAlerts.detected', direction: 'customAlerts.direction', disclosureDate: 'customAlerts.disclosureDate', filingDate: 'customAlerts.filingDate', fromExtreme: 'customAlerts.fromExtreme', history: 'customAlerts.history', minPeople: 'customAlerts.minPeople', minScore: 'customAlerts.minScore', negate: 'customAlerts.negate', operator: 'customAlerts.operator', outcome: 'customAlerts.outcome', outlook: 'customAlerts.outlook', status: 'customAlerts.status', timeframe: 'customAlerts.timeframe', window: 'customAlerts.window', inOrder: 'customAlerts.inOrder', inARow: 'customAlerts.inARow', within: 'customAlerts.within', span: 'customAlerts.span', completed: 'customAlerts.completed' };
+  const LEARN_OPTIONS = { capacity: 'customAlerts.capacity', confirmed: 'customAlerts.confirmed', detected: 'customAlerts.detected', direction: 'customAlerts.direction', disclosureDate: 'customAlerts.disclosureDate', filingDate: 'customAlerts.filingDate', fromExtreme: 'customAlerts.fromExtreme', history: 'customAlerts.history', minPeople: 'customAlerts.minPeople', minScore: 'customAlerts.minScore', negate: 'customAlerts.negate', operator: 'customAlerts.operator', outcome: 'customAlerts.outcome', outlook: 'customAlerts.outlook', status: 'customAlerts.status', timeframe: 'customAlerts.timeframe', window: 'customAlerts.window', inOrder: 'customAlerts.inOrder', inARow: 'customAlerts.inARow', within: 'customAlerts.within', span: 'customAlerts.span', completed: 'customAlerts.completed', planStop: 'customAlerts.planStop' };
   const PRICE_FIELDS = ['CLOSE', 'OPEN', 'HIGH', 'LOW', 'VOLUME'];
   const SOURCES = ['close', 'open', 'high', 'low', 'hl2', 'hlc3', 'ohlc4', 'hlcc4'];
   const COMPARISONS = ['ABOVE', 'BELOW', 'CROSSES_ABOVE', 'CROSSES_BELOW'];
@@ -33,7 +33,8 @@
     targets: form.querySelector('[data-ca-targets]'), start: form.querySelector('[data-ca-start]'),
     summary: form.querySelector('[data-ca-summary]'), result: form.querySelector('[data-ca-result]'),
     coverage: form.querySelector('[data-ca-coverage]'), testSymbol: form.querySelector('[data-ca-test-symbol]'),
-    status: form.querySelector('[data-ca-status]'), save: form.querySelector('[data-ca-save]')
+    status: form.querySelector('[data-ca-status]'), save: form.querySelector('[data-ca-save]'),
+    plan: form.querySelector('[data-ca-plan]'), outcomeHint: form.querySelector('[data-ca-outcome-hint]')
   };
 
   const state = {
@@ -41,7 +42,9 @@
     // The closes the alert is checked after, shortest first; the preview tests one of them at a time.
     intervals: ['DAILY'], testInterval: 'DAILY', triggerMode: 'BECOMES_TRUE', quietCandles: 0, outcomeCandles: 10, emailEnabled: true,
     definition: { version: 1, match: 'ALL', groups: [{ id: 'g1', match: 'ALL', conditions: [] }] },
-    targets: new Map(), notifyExisting: false, sourceChartAlertId: null, pendingSymbol: null, pendingChoice: null
+    targets: new Map(), notifyExisting: false, sourceChartAlertId: null, pendingSymbol: null, pendingChoice: null,
+    // The trade plan each trigger is followed with (ExitPlan's JSON), or null for none.
+    exitPlan: null
   };
   let catalog = { indicators: [], byType: new Map(), patterns: {}, maxConditions: 12, maxGroups: 4 };
   let lists = [];
@@ -161,13 +164,22 @@
     dirty = true;
     nodes.summary.textContent = text.summary(snapshot(), catalog.byType);
     renderSteps();
+    refreshPlan();
     scheduleDraft();
     schedulePreview();
   }
 
+  // The side the conditions suggest when the plan step was last drawn: it is redrawn only when that changes, so editing
+  // the rule never moves the keyboard out of a condition.
+  let renderedSuggestion;
+  function refreshPlan() {
+    if (text.suggestedSide(state.definition) !== renderedSuggestion) renderPlan();
+    else renderPlanReadout();
+  }
+
   // ------------------------------------------------------------------ steps and the save bar
 
-  const STEPS = ['name', 'rule', 'when', 'where'];
+  const STEPS = ['name', 'rule', 'when', 'plan', 'where'];
   const stepLinks = [...document.querySelectorAll('[data-ca-step-link]')];
 
   /** Each step: done, needing attention, or not started yet. */
@@ -179,6 +191,8 @@
       name: nodes.name.value.trim() ? 'done' : 'todo',
       rule: !conditions().length ? 'todo' : halfSequence ? 'problem' : 'done',
       when: 'done',
+      // Optional: no plan is a complete answer too.
+      plan: 'done',
       where: watching ? 'done' : conditions().length ? 'problem' : 'todo'
     };
   }
@@ -248,6 +262,10 @@
       return [text.intervalsLabel(state.intervals), i18n.t(`ca.mode.short.${state.triggerMode}`),
         state.quietCandles ? i18n.plural('ca.builder.summary.quiet', state.quietCandles, state.quietCandles) : i18n.t('ca.builder.summary.noQuiet')].join(' · ');
     }
+    if (key === 'plan') {
+      return [state.exitPlan ? text.planLabel(state.exitPlan) : i18n.t('ca.plan.summaryNone'),
+        i18n.plural('ca.builder.summary.measure', state.outcomeCandles, state.outcomeCandles)].join(' · ');
+    }
     const parts = [];
     snapshot().targets.forEach(target => {
       const list = lists.find(item => item.id === target.watchlistId);
@@ -256,7 +274,6 @@
     });
     if (state.pendingSymbol && state.pendingChoice) parts.push(state.pendingSymbol);
     parts.push(i18n.t(state.emailEnabled ? 'ca.card.emailOn' : 'ca.card.noEmail'));
-    parts.push(i18n.plural('ca.builder.summary.measure', state.outcomeCandles, state.outcomeCandles));
     return parts.join(' · ');
   }
 
@@ -1656,6 +1673,202 @@
     return box;
   }
 
+  // ------------------------------------------------------------------ trade plan
+
+  /** Each interval's risk ceilings (TradeRiskPolicy): the most a stop may be from the entry, in ATR and in percent. */
+  const RISK_LIMITS = { DAILY: { atr: 3, percent: 12.5 }, WEEKLY: { atr: 4, percent: 20 }, MONTHLY: { atr: 5, percent: 30 } };
+  const STOP_RANGES = { ATR: { min: 0.5, max: 5, step: 0.5, start: 2 }, PERCENT: { min: 0.5, max: 30, step: 0.5, start: 5 },
+    STRUCTURE: { min: 2, max: 60, step: 1, start: 10 } };
+  let planNodes = null;
+
+  function stopValue(stop) {
+    return stop.kind === 'PERCENT' ? stop.percent : stop.kind === 'STRUCTURE' ? stop.candles : stop.multiple;
+  }
+
+  function setStop(kind, value) {
+    const range = STOP_RANGES[kind];
+    const number = value == null || Number.isNaN(value) ? range.start : value;
+    state.exitPlan.stop = kind === 'PERCENT' ? { kind, percent: number } : kind === 'STRUCTURE' ? { kind, candles: Math.round(number) }
+      : { kind, multiple: number };
+  }
+
+  /** A radio button with its caption, for the plan's choices. */
+  function radio(name, value, checked, label, onChange) {
+    const wrapper = el('label', 'ca-plan-choice');
+    const input = el('input');
+    input.type = 'radio';
+    input.name = name;
+    input.value = value;
+    input.checked = checked;
+    input.addEventListener('change', () => { if (input.checked) onChange(value); });
+    wrapper.append(input, el('span', null, label));
+    return wrapper;
+  }
+
+  /**
+   * Step 4: "If this alert triggers, I would… not trade it / buy / sell short", then the stop and target when a side
+   * is chosen. A side the conditions point to is offered as a button, never chosen silently.
+   */
+  function renderPlan() {
+    if (!nodes.plan) return;
+    const plan = state.exitPlan;
+    const side = plan?.side || 'NONE';
+    const parts = [];
+    const question = el('fieldset', 'ca-plan-side');
+    question.append(el('legend', 'ca-field-label', i18n.t('ca.plan.question')));
+    const choices = el('div', 'ca-plan-choices');
+    [['NONE', i18n.t('ca.plan.none')], ['LONG', i18n.t('ca.plan.LONG')], ['SHORT', i18n.t('ca.plan.SHORT')]].forEach(([value, label]) =>
+      choices.append(radio('ca-plan-side', value, side === value, label, chosen => {
+        state.exitPlan = chosen === 'NONE' ? null : { ...(state.exitPlan || text.defaultPlan(chosen)), side: chosen };
+        renderPlan(); changed();
+        nodes.plan.querySelector(`input[name="ca-plan-side"][value="${chosen}"]`)?.focus();
+      })));
+    question.append(choices);
+    const suggestion = text.suggestedSide(state.definition);
+    renderedSuggestion = suggestion;
+    if (suggestion && suggestion !== side) {
+      const offer = el('p', 'ca-plan-suggestion');
+      offer.append(el('span', null, i18n.t('ca.plan.suggested', i18n.t(`ca.plan.${suggestion}`))));
+      const use = el('button', 'btn-secondary ca-btn-sm', i18n.t('ca.plan.useSuggestion', i18n.t(`ca.plan.${suggestion}`)));
+      use.type = 'button';
+      use.addEventListener('click', () => {
+        state.exitPlan = { ...(state.exitPlan || text.defaultPlan(suggestion)), side: suggestion };
+        renderPlan(); changed();
+        nodes.plan.querySelector(`input[name="ca-plan-side"][value="${suggestion}"]`)?.focus();
+      });
+      offer.append(use);
+      question.append(offer);
+    }
+    parts.push(question);
+    if (plan) parts.push(planDetails(plan));
+    const readout = el('div', 'ca-plan-readout');
+    readout.setAttribute('aria-live', 'polite');
+    const warnings = el('ul', 'ca-plan-warnings');
+    warnings.setAttribute('aria-live', 'polite');
+    parts.push(readout, warnings);
+    nodes.plan.replaceChildren(...parts);
+    planNodes = { readout, warnings };
+    if (nodes.outcomeHint) nodes.outcomeHint.textContent = i18n.t(plan ? 'ca.plan.outcomeHint' : 'ca.builder.outcomeHintPlain');
+    renderPlanReadout();
+  }
+
+  function planDetails(plan) {
+    const box = el('div', 'ca-plan-details');
+    const entry = el('p', 'ca-plan-row');
+    entry.append(el('span', 'ca-plan-label', i18n.t('ca.plan.entry')), el('span', null, i18n.t('ca.plan.entryText')));
+    // Stop: its kind, then its number with the unit in words.
+    const kinds = [['ATR', i18n.t('ca.plan.stopKind.ATR')], ['PERCENT', i18n.t('ca.plan.stopKind.PERCENT')],
+      ['STRUCTURE', i18n.t(`ca.plan.stopKind.STRUCTURE.${plan.side}`)]];
+    const kind = select(kinds, plan.stop.kind, value => { setStop(value, null); renderPlan(); changed(); }, i18n.t('ca.plan.stopKindAria'));
+    const range = STOP_RANGES[plan.stop.kind];
+    const amount = restoreWhenBlank(numberInput(stopValue(plan.stop), range, value => {
+      if (value == null || value < range.min || value > range.max) return;
+      setStop(plan.stop.kind, value);
+      changed(); renderPlanReadout();
+    }), () => stopValue(state.exitPlan.stop));
+    amount.setAttribute('aria-label', i18n.t(`ca.plan.stopValueAria.${plan.stop.kind}`, stopValue(plan.stop)));
+    const stopRow = el('div', 'ca-plan-row');
+    const stopControls = el('span', 'ca-plan-controls');
+    stopControls.append(kind, amount, el('span', 'ca-plan-unit', i18n.t(`ca.plan.stopUnit.${plan.stop.kind}.${plan.side}`)));
+    stopRow.append(learnLabel('ca.plan.stop', LEARN_OPTIONS.planStop), stopControls);
+    // Target: none (the follow-up window closes the trade) or a reward/risk multiple, capped by nearer resistance.
+    const targetRow = el('fieldset', 'ca-plan-row ca-plan-targets');
+    targetRow.append(el('legend', 'ca-plan-label', i18n.t('ca.plan.target')));
+    const targets = el('div', 'ca-plan-choices');
+    const rr = plan.target?.kind === 'REWARD_RISK';
+    targets.append(radio('ca-plan-target', 'TIME', !rr, i18n.t('ca.plan.targetTime'), () => {
+      state.exitPlan.target = { kind: 'TIME' }; renderPlan(); changed();
+    }));
+    const rrChoice = radio('ca-plan-target', 'REWARD_RISK', rr, i18n.t(`ca.plan.targetRr.${plan.side}`), () => {
+      state.exitPlan.target = { kind: 'REWARD_RISK', multiple: 2 }; renderPlan(); changed();
+    });
+    if (rr) {
+      const multiple = restoreWhenBlank(numberInput(plan.target.multiple, { min: 1, max: 5, step: 0.5 }, value => {
+        if (value == null || value < 1 || value > 5) return;
+        state.exitPlan.target = { kind: 'REWARD_RISK', multiple: value };
+        changed(); renderPlanReadout();
+      }), () => state.exitPlan.target.multiple);
+      multiple.setAttribute('aria-label', i18n.t('ca.plan.targetAria', plan.target.multiple));
+      rrChoice.append(multiple, el('span', 'ca-plan-unit', 'R'));
+    }
+    targets.append(rrChoice);
+    targetRow.append(targets);
+    box.append(entry, stopRow, targetRow, el('p', 'ca-field-hint', i18n.t('ca.plan.rules')));
+    return box;
+  }
+
+  function learnLabel(key, learn) {
+    const label = el('span', 'ca-plan-label', i18n.t(key));
+    const help = el('span', 'learn-help', '?');
+    help.dataset.learn = learn;
+    help.dataset.learnTitle = i18n.t(key);
+    label.append(' ', help);
+    return label;
+  }
+
+  /** The plan if the test stock triggered at its latest close, the replay's counts, and anything worth a second look. */
+  function renderPlanReadout() {
+    if (!planNodes) return;
+    const plan = state.exitPlan;
+    planNodes.readout.replaceChildren();
+    planNodes.warnings.replaceChildren(...planWarnings().map(warning => el('li', null, warning)));
+    planNodes.warnings.hidden = !planNodes.warnings.childElementCount;
+    const found = preview?.available ? preview.plan : null;
+    if (!plan || !found) return;
+    const lines = [];
+    if (found.unavailable) {
+      lines.push(i18n.t(`ca.plan.unavailable.${found.unavailable}`, preview.symbol));
+    } else {
+      const risk = found.riskAtr != null ? i18n.t('ca.plan.readoutAtr', text.number(Math.round(found.riskAtr * 10) / 10)) : '';
+      const target = found.target == null ? i18n.t('ca.plan.readoutTargetNone')
+        : found.uncappedTarget != null ? i18n.t(`ca.plan.readoutCapped.${plan.side}`, text.number(found.target),
+          text.number(Math.round(found.rewardRisk * 100) / 100))
+          : i18n.t('ca.plan.readoutTarget', text.number(found.target), text.number(Math.round(found.rewardRisk * 100) / 100));
+      const verdict = found.check === 'QUALIFIED' ? i18n.t('ca.plan.readoutQualified') : i18n.t(`ca.plan.check.${found.check}`);
+      lines.push(i18n.t('ca.plan.readout', preview.symbol, text.date(preview.latestCandle * 1000), text.number(preview.latestClose),
+        text.number(found.stop), text.number(Math.round(found.riskPercent * 10) / 10), risk, target, verdict));
+    }
+    if (found.triggers) {
+      lines.push(i18n.t('ca.plan.history', found.triggers, found.entered, found.qualified)
+        + (found.notEntered ? i18n.t('ca.plan.historyNotEntered', found.notEntered) : ''));
+    }
+    planNodes.readout.replaceChildren(...lines.map(line => el('p', null, line)));
+  }
+
+  /** Warnings that do not block saving: limits the stop breaks, a side against the rule, overlapping trades. */
+  function planWarnings() {
+    const plan = state.exitPlan;
+    if (!plan) return [];
+    const warnings = [];
+    state.intervals.forEach(interval => {
+      const limit = RISK_LIMITS[interval];
+      const name = text.intervalLabel(interval).toLowerCase();
+      if (plan.stop.kind === 'ATR' && plan.stop.multiple >= limit.atr) {
+        warnings.push(i18n.t('ca.plan.warn.atr', text.number(plan.stop.multiple), name, limit.atr));
+      }
+      if (plan.stop.kind === 'PERCENT' && plan.stop.percent > limit.percent) {
+        warnings.push(i18n.t('ca.plan.warn.percent', text.number(plan.stop.percent), name, text.number(limit.percent)));
+      }
+    });
+    const suggestion = text.suggestedSide(state.definition);
+    const moves = conditions().map(text.expectedMove).filter(move => move === 'LONG' || move === 'SHORT');
+    if (suggestion ? suggestion !== plan.side : moves.length && moves.every(move => move !== plan.side)) {
+      warnings.push(i18n.t(`ca.plan.warn.against.${plan.side}`));
+    }
+    if (state.triggerMode === 'EVERY_CANDLE') warnings.push(i18n.t('ca.plan.warn.everyCandle'));
+    if (plan.stop.kind === 'STRUCTURE') {
+      const longest = Math.max(0, ...state.definition.groups.filter(group => group.match === 'THEN').map(group => group.span ?? text.defaultSpan(group)));
+      if (longest > plan.stop.candles) warnings.push(i18n.t('ca.plan.warn.structure', plan.stop.candles, longest));
+    }
+    const found = preview?.available ? preview.plan : null;
+    if (plan.target?.kind === 'REWARD_RISK' && found?.entered) {
+      const projections = found.entered - found.qualified;
+      if (projections > 0) warnings.push(i18n.t('ca.plan.warn.projections', projections, found.entered));
+    }
+    if (plan.side === 'SHORT') warnings.push(i18n.t('ca.plan.warn.shortChannels'));
+    return warnings;
+  }
+
   // ------------------------------------------------------------------ preview
 
   function snapshot() {
@@ -1664,7 +1877,9 @@
       definition: state.definition, triggerMode: state.triggerMode, quietCandles: state.quietCandles,
       outcomeCandles: state.outcomeCandles, emailEnabled: state.emailEnabled,
       targets: [...state.targets.values()].filter(target => target.scope === 'ALL_MEMBERS' || target.symbols.length),
-      notifyExisting: state.notifyExisting, active: true, sourceChartAlertId: state.sourceChartAlertId
+      notifyExisting: state.notifyExisting, active: true, sourceChartAlertId: state.sourceChartAlertId,
+      // Sent as null when there is none, so saving an edit can remove a plan.
+      exitPlan: state.exitPlan
     };
   }
 
@@ -1696,7 +1911,8 @@
       const result = await api('/api/custom-alerts/preview', { method: 'POST', body: JSON.stringify({
         interval: state.testInterval, intervals: draft.intervals, definition: draft.definition, symbol: nodes.testSymbol.value.trim(),
         triggerMode: draft.triggerMode,
-        quietCandles: draft.quietCandles, outcomeCandles: draft.outcomeCandles, targets: draft.targets, alertId: state.id }) });
+        quietCandles: draft.quietCandles, outcomeCandles: draft.outcomeCandles, targets: draft.targets, alertId: state.id,
+        exitPlan: draft.exitPlan }) });
       if (sequence !== previewSequence) return;
       preview = result;
       renderPreview(result);
@@ -1736,6 +1952,7 @@
     nodes.result.replaceChildren(...parts);
     renderCoverage(result.coverage);
     renderMobileReading(result);
+    renderPlanReadout();
   }
 
   function historyStrip(result) {
@@ -1966,6 +2183,7 @@
     setIntervals(template.intervals);
     state.triggerMode = template.triggerMode;
     state.definition = template.definition;
+    state.exitPlan = template.exitPlan;
     adoptSequences();
     syncBasics();
     renderStart(); renderGroups(); changed();
@@ -1987,6 +2205,8 @@
     state.quietCandles = draft.quietCandles ?? 0;
     state.outcomeCandles = draft.outcomeCandles ?? 10;
     state.definition = JSON.parse(JSON.stringify(draft.definition));
+    // A saved draft brings its plan; the assistant proposes rules only, so the plan already chosen stays.
+    if ('exitPlan' in draft) state.exitPlan = draft.exitPlan ? JSON.parse(JSON.stringify(draft.exitPlan)) : null;
     adoptSequences();
     syncBasics();
     renderStart(); renderGroups(); changed();
@@ -2097,6 +2317,7 @@
     nodes.outcome.value = String(state.outcomeCandles);
     nodes.email.checked = state.emailEnabled;
     nodes.notifyExisting.checked = state.notifyExisting;
+    renderPlan();
   }
 
   function bindBasics() {
@@ -2198,7 +2419,8 @@
         nodes.description.value = alert.description || '';
         setIntervals(alert.intervals);
         Object.assign(state, { triggerMode: alert.triggerMode, quietCandles: alert.quietCandles,
-          outcomeCandles: alert.outcomeCandles, emailEnabled: alert.emailEnabled, definition: alert.definition });
+          outcomeCandles: alert.outcomeCandles, emailEnabled: alert.emailEnabled, definition: alert.definition,
+          exitPlan: alert.exitPlan || null });
         adoptSequences();
         alert.targets.forEach(target => state.targets.set(target.watchlistId, { watchlistId: target.watchlistId, scope: target.scope,
           symbols: [...target.symbols] }));
