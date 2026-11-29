@@ -270,6 +270,13 @@
                     <span th:if="${trigger.outcomeReturn() != null}" class="ca-change" th:classappend="${trigger.open() ? ' is-running' : (trigger.outcomeReturn() > 0 ? ' is-up' : (trigger.outcomeReturn() < 0 ? ' is-down' : ''))}"
                           th:text="${(trigger.outcomeReturn() > 0 ? '+' : (trigger.outcomeReturn() < 0 ? '−' : '')) + #numbers.formatDecimal(T(java.lang.Math).abs(trigger.outcomeReturn()), 1, 'DEFAULT', 2, 'DEFAULT') + '%'}">+2.00%</span>
                     <span th:unless="${trigger.outcomeReturn() != null}" class="ca-change is-waiting" th:text="#{signals.outcomePending}">Pending</span>
+                    <!-- Followed as a paper trade: the % above is the trade's, before costs; R is after costs. -->
+                    <small class="sa-trade-note" th:if="${trigger.trade() != null and trigger.trade().entered()}"
+                           th:text="${#messages.msg('signals.trade.afterCosts', #messages.msg('customAlerts.trade.r', (trigger.trade().rNet() >= 0 ? '+' : '−')
+                             + #numbers.formatDecimal(T(java.lang.Math).abs(trigger.trade().rNet()), 1, 'DEFAULT', 2, 'DEFAULT')))
+                             + (trigger.trade().projection() ? ' · ' + #messages.msg('signals.trade.projection') : '')}">−0.30 R after costs · projection</small>
+                    <small class="sa-trade-note" th:if="${trigger.trade() != null and trigger.trade().status() == 'NOT_FILLED'}"
+                           th:text="#{signals.trade.notEntered}">Not entered</small>
                   </th:block>
                   <th:block th:unless="${trigger.custom()}"><span class="sa-none" aria-hidden="true">—</span><span class="visually-hidden" th:text="#{signals.noResult}">No result</span></th:block>
                 </td>

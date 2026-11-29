@@ -5907,6 +5907,74 @@ pl: I jeszcze {0}
 en: Earlier triggers ({0}): {1}
 pl: Wcześniejsze wyzwolenia ({0}): {1}
 
+# A custom alert trigger's trade plan (CustomAlertEngine.planLines): the entry is the next open, so the stop is a rule
+# with its level at the trigger close as an example.
+en: Trade plan: buy at the next open
+pl: Plan transakcji: kupno po cenie otwarcia następnej świecy
+
+en: Trade plan: sell short at the next open
+pl: Plan transakcji: krótka sprzedaż po cenie otwarcia następnej świecy
+
+en: Stop: {0} × ATR below the entry ({1} if it opens at {2})
+pl: Stop loss: {0} × ATR poniżej ceny wejścia ({1}, jeśli otwarcie wypadnie na {2})
+
+en: Stop: {0} × ATR above the entry ({1} if it opens at {2})
+pl: Stop loss: {0} × ATR powyżej ceny wejścia ({1}, jeśli otwarcie wypadnie na {2})
+
+en: Stop: {0}% below the entry ({1} if it opens at {2})
+pl: Stop loss: {0}% poniżej ceny wejścia ({1}, jeśli otwarcie wypadnie na {2})
+
+en: Stop: {0}% above the entry ({1} if it opens at {2})
+pl: Stop loss: {0}% powyżej ceny wejścia ({1}, jeśli otwarcie wypadnie na {2})
+
+en: Stop: below the lowest low of the last {0} candles ({1})
+pl: Stop loss: poniżej najniższego minimum z {0} ostatnich świec ({1})
+
+en: Stop: above the highest high of the last {0} candles ({1})
+pl: Stop loss: powyżej najwyższego maksimum z {0} ostatnich świec ({1})
+
+en: Target: {0}, capped by a nearer resistance ({1} R)
+pl: Cel: {0}, ograniczony bliższym oporem ({1} R)
+
+en: Target: {0}, capped by a nearer support ({1} R)
+pl: Cel: {0}, ograniczony bliższym wsparciem ({1} R)
+
+en: Target: {0} R ({1} if it opens at {2})
+pl: Cel: {0} R ({1}, jeśli otwarcie wypadnie na {2})
+
+en: Target: none, the trade closes at the close of candle {0} after the trigger
+pl: Cel: brak, transakcja zamyka się na zamknięciu {0}. świecy po wyzwoleniu
+
+en: Within the interval's risk limits.
+pl: Mieści się w limitach ryzyka interwału.
+
+en: Projection only: the stop is closer than one price increment.
+pl: Tylko projekcja: stop loss jest bliżej niż jeden krok ceny.
+
+en: Projection only: not enough history for the 14-candle ATR.
+pl: Tylko projekcja: za krótka historia dla ATR z 14 świec.
+
+en: Projection only: the stop is further away than the interval's percent limit.
+pl: Tylko projekcja: stop loss jest dalej niż procentowy limit interwału.
+
+en: Projection only: the stop is further away than the interval's ATR limit.
+pl: Tylko projekcja: stop loss jest dalej niż limit ATR interwału.
+
+en: Projection only: the capped target is below the reward/risk you chose.
+pl: Tylko projekcja: ograniczony cel daje mniej niż wybrany stosunek zysku do ryzyka.
+
+en: No trade for this trigger: not enough history for the 14-candle ATR.
+pl: Brak transakcji dla tego wyzwolenia: za krótka historia dla ATR z 14 świec.
+
+en: No trade for this trigger: the target would be below zero.
+pl: Brak transakcji dla tego wyzwolenia: cel wypadłby poniżej zera.
+
+en: No trade for this trigger: the stop would be below zero.
+pl: Brak transakcji dla tego wyzwolenia: stop loss wypadłby poniżej zera.
+
+en: No trade for this trigger: the candles for the stop are incomplete.
+pl: Brak transakcji dla tego wyzwolenia: brakuje świec potrzebnych do stop lossa.
+
 en: Open price
 pl: Cena otwarcia
 

@@ -134,9 +134,11 @@ public class CustomAlertService {
                                  Long lastEvaluated, Long lastTriggered, boolean excluded, JsonNode progress,
                                  List<String> stateIntervals) { }
 
+    /** {@code planSide} (BUY or SELL), {@code planStatus} and {@code planQualified}: the trigger's paper trade, if any. */
     public record TriggerSummary(long id, long alertId, String alertName, String symbol, String companyName, TimeInterval interval,
                                  long candleTimestamp, int matchedConditions, int totalConditions, String kind,
-                                 Instant createdAt, boolean read, Double outcomeReturn) { }
+                                 Instant createdAt, boolean read, Double outcomeReturn, String planSide, String planStatus,
+                                 Boolean planQualified) { }
 
     public record TriggerView(long id, long alertId, String alertName, boolean alertActive, boolean ruleChanged, String symbol,
                               String companyName, TimeInterval interval, long candleTimestamp, double closePrice, String kind,
@@ -805,8 +807,10 @@ public class CustomAlertService {
     private static final String TRIGGER_QUERY = """
             select e.id, e.alert_id, a.name, a.active, e.interval, e.revision, a.revision alert_revision, s.ticker_symbol,
                    s.company_name, e.candle_timestamp, e.close_price, e.kind, e.created_at, e.read_at, e.matched_conditions,
-                   e.total_conditions, e.evidence, e.forward_returns, e.outcome_return, e.outcome_candles, e.outcome_status, e.rule_text
+                   e.total_conditions, e.evidence, e.forward_returns, e.outcome_return, e.outcome_candles, e.outcome_status, e.rule_text,
+                   p.side plan_side, p.status plan_status, p.qualified plan_qualified
             from custom_alert_events e join custom_alerts a on a.id = e.alert_id join stock_assets s on s.id = e.stock_asset_id
+            left join custom_alert_trade_plans p on p.event_id = e.id
             """;
 
     @Transactional(readOnly = true)
@@ -820,7 +824,8 @@ public class CustomAlertService {
                 row.getString("company_name"), TimeInterval.valueOf(row.getString("interval")), row.getLong("candle_timestamp"),
                 row.getInt("matched_conditions"), row.getInt("total_conditions"), row.getString("kind"),
                 instant(row.getTimestamp("created_at")), row.getTimestamp("read_at") != null,
-                row.getObject("outcome_return") == null ? null : row.getDouble("outcome_return"));
+                row.getObject("outcome_return") == null ? null : row.getDouble("outcome_return"), row.getString("plan_side"),
+                row.getString("plan_status"), (Boolean) row.getObject("plan_qualified"));
     }
 
     /** One trigger with its evidence. Reading it changes nothing; the page marks it read with a POST once shown. */

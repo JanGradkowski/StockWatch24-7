@@ -325,6 +325,25 @@
       closeItem.title = explanation;
     }
 
+    // The trigger's paper trade: entry, stop and target as short segments from the entry candle to the exit (or the
+    // latest candle while it runs). The Trade plan panel repeats every value, so the chart is never needed to read it.
+    const trade = data.trade && indexOf.has(Number(data.trade.from)) ? data.trade : null;
+    if (trade) {
+      const to = indexOf.has(Number(trade.to)) ? Number(trade.to) : Number(trade.from);
+      const segment = (price, color, style, title) => {
+        if (!Number.isFinite(Number(price))) return;
+        const line = chart.addLineSeries({ color, lineWidth: 2, lineStyle: style, lastValueVisible: false, priceLineVisible: false,
+          crosshairMarkerVisible: false, title: '' });
+        const points = [{ time: Number(trade.from), value: Number(price) }];
+        if (to !== Number(trade.from)) points.push({ time: to, value: Number(price) });
+        line.setData(points);
+        line.applyOptions({ title: points.length > 1 ? '' : title });
+      };
+      segment(trade.entry, accent(), LWC.LineStyle.Solid, i18n.t('ca.chart.tradeEntry'));
+      segment(trade.stop, DOWN, LWC.LineStyle.Dashed, i18n.t('ca.chart.tradeStop'));
+      if (trade.target !== undefined && trade.target !== null) segment(trade.target, UP, LWC.LineStyle.Dashed, i18n.t('ca.chart.tradeTarget'));
+    }
+
     let volumeSeries = null;
     if (plan.volume) {
       volumeSeries = chart.addHistogramSeries({
@@ -928,6 +947,7 @@
       keys.push(el('span', 'ca-chart-key forward', i18n.plural('ca.chart.forwardKey', forward.at(-1), counts)));
     }
     if ([...others.values()].some(other => indexOf.has(Number(other.candle)))) keys.push(el('span', 'ca-chart-key other', i18n.t('ca.chart.others')));
+    if (trade) keys.push(el('span', 'ca-chart-key trade', i18n.t('ca.chart.tradeKey')));
     legend.replaceChildren(...chips, ...keys);
 
     // Pointing at a condition, on the chart or in "Why it triggered", lights up both, and its brackets and frames.

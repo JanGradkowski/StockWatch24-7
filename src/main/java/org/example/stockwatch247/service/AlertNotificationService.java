@@ -2033,9 +2033,18 @@ public class AlertNotificationService {
     /** A custom alert's triggers for the account's channels, keyed like their email; true when a channel took them. */
     public boolean sendCustomAlertToChannels(User user, String subject, String body, String viewPath, String deduplicationKey,
                                              long lastEventId) {
+        return sendCustomAlertToChannels(user, subject, body, viewPath, deduplicationKey, lastEventId, null, java.util.Map.of());
+    }
+
+    /**
+     * As above, with the side of the alert's trade plan as the direction (BUY or SELL; null without one), so a channel
+     * that takes buys only skips short plans, and the plan's levels as facts for webhooks.
+     */
+    public boolean sendCustomAlertToChannels(User user, String subject, String body, String viewPath, String deduplicationKey,
+                                             long lastEventId, String direction, java.util.Map<String, Object> facts) {
         if (!customAlertChannelsWanted(user)) return false;
-        return channels.publish(new AlertNotice(user.getId(), AlertKind.CUSTOM, null, null, subject, body, viewPath,
-                deduplicationKey, AlertNotice.Source.CUSTOM_ALERT_EVENT, lastEventId, null, java.util.Map.of())) > 0;
+        return channels.publish(new AlertNotice(user.getId(), AlertKind.CUSTOM, direction, null, subject, body, viewPath,
+                deduplicationKey, AlertNotice.Source.CUSTOM_ALERT_EVENT, lastEventId, null, facts)) > 0;
     }
 
     public boolean isSignalEmailEnabled(AlertRule rule, DetectedSignal signal) {

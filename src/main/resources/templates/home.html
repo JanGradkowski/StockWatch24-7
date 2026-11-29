@@ -561,6 +561,12 @@
                 <strong class="hm-name" th:text="${trigger.alertName()}">Above the 50-day average</strong>
                 <span class="hm-meta" th:text="${#messages.msg('signals.conditionsMet', trigger.matchedConditions() + '/' + trigger.totalConditions()) + ' · ' + #messages.msg('common.interval.' + trigger.interval().name())}">1/1 conditions met · Daily</span>
                 <span class="hm-note" th:if="${trigger.kind() == 'MATCHED_ON_APPLY'}" th:title="#{signals.atSaveTitle}" th:text="#{home.custom.atSaveNote}">Fired as soon as you saved it</span>
+                <span class="hm-note" th:if="${trigger.planSide() != null and trigger.planStatus() != null}"
+                      th:with="ended=${#lists.contains({'TARGET_REACHED', 'STOPPED', 'TIME_STOPPED'}, trigger.planStatus())},
+                               projection=${trigger.planQualified() == false and !#lists.contains({'NOT_FILLED', 'UNAVAILABLE'}, trigger.planStatus())}"
+                      th:text="${#messages.msg('home.custom.plan.' + trigger.planSide()) + ' · '
+                        + #messages.msg(ended ? 'home.custom.plan.ended' : 'home.custom.plan.' + trigger.planStatus())
+                        + (projection ? ' · ' + #messages.msg('home.custom.plan.projection') : '')}">Buy plan · waits for the open</span>
               </span>
               <time class="hm-time" th:if="${trigger.createdAt() != null}" th:attr="datetime=${trigger.createdAt()}"
                     th:text="${#temporals.format(trigger.createdAt(), #messages.msg('customAlerts.shortDatePattern'))}">Nov 7</time>

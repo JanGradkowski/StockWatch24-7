@@ -28,6 +28,9 @@ price did afterwards. Opening it marks it read.
   candles have closed and the change so far.
 - "{{msg:customAlerts.trigger.ruleChanged}}" appears when the alert was edited later; the checklist keeps
   the old rule.
+- **{{msg:customAlerts.trade.title}}** (only for an alert with a trade plan): {{learn:customAlerts.trade}} The levels
+  "{{msg:customAlerts.trade.announced}}" are an example; the stop and target are rebuilt at the real entry.
+  "{{msg:customAlerts.alert.trade.notEntered}}" means the next open was already beyond the stop or target.
 
 ## What the page sends you
 
@@ -36,5 +39,6 @@ shown. Explain them; do not guess values that are not there.
 
 ## Things people get wrong
 
-- A trigger reports that the rule matched on a completed candle; it is not a recommendation.
+- A trigger reports that the rule matched on a completed candle; it is not a recommendation. A trade plan's result
+  is a paper trade on past candles, not a forecast.
 - "Stop this alert for …" stops it for this stock only; the alert keeps watching others.

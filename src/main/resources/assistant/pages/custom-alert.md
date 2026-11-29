@@ -31,6 +31,9 @@ trigger, newest first. Older links to one alert's triggers (`/signals?customAler
   its change so far stands in the next column to come, marked "{{msg:customAlerts.alert.changeSoFar}}"
   ("{{msg:customAlerts.alert.pending}}" until a candle has closed), and on phones one figure says
   "{{msg:customAlerts.alert.changeSoFar}}" or after how many candles it was taken). Click a column title to sort, a row to open the trigger.
+- With a trade plan, a fourth figure, **{{msg:customAlerts.kpi.trade}}**: {{learn:customAlerts.tradeKpi}} The
+  **{{msg:customAlerts.alert.col.trade}}** column shows each trigger's trade; "{{msg:customAlerts.alert.trade.otherSettings}}"
+  marks trades followed with an earlier plan.
 - Stocks that already matched when the alert was saved (with
   "{{msg:customAlerts.builder.notifyExistingShort}}") are reported together; that batch is one row,
   "{{msg:js.ca.alert.batchTitle}}", which opens to show them.

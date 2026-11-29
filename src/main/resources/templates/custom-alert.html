@@ -70,6 +70,28 @@
         <span class="ca-kpi-note" th:text="${firstResult != null} ? #{customAlerts.alert.kpi.firstResult(${#temporals.format(firstResult, #messages.msg('customAlerts.datePattern'))})} : #{customAlerts.alert.kpi.noneYet}">First result about Nov 20, 2026</span>
       </th:block>
     </div>
+    <!-- With a trade plan: its trades in R after costs, under the counting rules of docs/custom-alert-trade-plans-plan.md. -->
+    <div class="ca-kpi ca-kpi-trade" th:if="${planResults != null}" th:with="r=${planResults}">
+      <span class="ca-kpi-label"><span class="learn-term" data-learn="customAlerts.tradeKpi" th:attr="data-learn-title=#{customAlerts.kpi.trade}"
+            th:text="${#messages.msg('customAlerts.kpi.trade') + ' · ' + #messages.msg('customAlerts.kpi.tradeLabel', #messages.msg('customAlerts.trade.side.' + r.side()),
+                #messages.msg('customAlerts.kpi.stop.' + r.stopKind(), r.stopValue()), #messages.msg('customAlerts.kpi.target.' + r.targetKind(), r.targetValue()))}">Trade plan · Buy · 2× ATR stop · no target</span></span>
+      <th:block th:if="${r.showMean()}">
+        <strong class="ca-kpi-value is-lead" th:classappend="${r.meanNetR() >= 0} ? ' is-up' : ' is-down'"
+                th:text="#{customAlerts.kpi.tradeMean(${#messages.msg('customAlerts.trade.r', (r.meanNetR() >= 0 ? '+' : '−') + #numbers.formatDecimal(T(java.lang.Math).abs(r.meanNetR()), 1, 'DEFAULT', 2, 'DEFAULT'))})}">−0.12 R per trade after costs</strong>
+        <span class="ca-kpi-note" th:text="${#messages.msg('customAlerts.kpi.tradeMedian', #messages.msg('customAlerts.trade.r', (r.medianNetR() >= 0 ? '+' : '−') + #numbers.formatDecimal(T(java.lang.Math).abs(r.medianNetR()), 1, 'DEFAULT', 2, 'DEFAULT')))
+              + ' · ' + #messages.msg('customAlerts.kpi.tradeWorst', #messages.msg('customAlerts.trade.r', (r.worstNetR() >= 0 ? '+' : '−') + #numbers.formatDecimal(T(java.lang.Math).abs(r.worstNetR()), 1, 'DEFAULT', 2, 'DEFAULT')))}">median −0.31 R · worst −1.40 R</span>
+      </th:block>
+      <strong class="ca-kpi-value is-pending" th:unless="${r.showMean()}"
+              th:text="${r.counted() == 0} ? #{customAlerts.kpi.tradeNone} : #{customAlerts.kpi.tradeTooFew(${r.counted()}, ${T(org.example.stockwatch247.service.customalert.CustomAlertTradePlans.PlanResults).MINIMUM})}">Too few trades for an average yet (4 of 10)</strong>
+      <span class="ca-kpi-note" th:if="${r.counted() > 0}" th:text="${r.targetKind() == 'TIME'} ? #{customAlerts.kpi.tradeCountsTime(${r.counted()}, ${r.stops()}, ${r.timeExits()})} : #{customAlerts.kpi.tradeCounts(${r.counted()}, ${r.stops()}, ${r.targets()}, ${r.timeExits()})}">21 counted · 9 stopped · 0 target · 12 time exit</span>
+      <span class="ca-kpi-note" th:if="${r.showMean() and r.holdNetR() != null}"
+            th:with="held=${#messages.msg('customAlerts.trade.r', (r.holdNetR() >= 0 ? '+' : '−') + #numbers.formatDecimal(T(java.lang.Math).abs(r.holdNetR()), 1, 'DEFAULT', 2, 'DEFAULT'))}"
+            th:text="${r.holdCount() == r.counted()} ? #{customAlerts.kpi.tradeHeld(${held})} : #{customAlerts.kpi.tradeHeldFew(${held}, ${r.holdCount()})}">Held to the time limit instead: −0.08 R · not trading: 0 R</span>
+      <span class="ca-kpi-note" th:if="${r.showMean() and r.few()}" th:text="#{customAlerts.kpi.tradeFew}">Few trades so far: these figures can still change a lot.</span>
+      <span class="ca-kpi-note ca-kpi-apart" th:if="${!#lists.isEmpty(r.apart())}"><span th:text="#{customAlerts.kpi.tradeApart('')}">Not counted: </span><th:block
+            th:each="part, at : ${r.apart()}"><th:block th:unless="${at.first}"> · </th:block><span th:text="${part.r() == null ? #messages.msg(part.key(), part.count())
+              : #messages.msg(part.key(), part.count(), #messages.msg('customAlerts.trade.r', (part.r() >= 0 ? '+' : '−') + #numbers.formatDecimal(T(java.lang.Math).abs(part.r()), 1, 'DEFAULT', 2, 'DEFAULT')))}">3 not entered</span></th:block></span>
+    </div>
   </section>
 
   <section id="ca-alert-stocks" class="ca-alert-stocks" aria-labelledby="ca-alert-stocks-title" hidden>
@@ -129,6 +151,7 @@
             <th scope="col" class="ca-col-company" th:text="#{customAlerts.alert.col.company}">Company</th>
             <th scope="col" class="ca-col-fired" aria-sort="descending"><button type="button" class="ca-sort" data-ca-sort="fired"><span th:text="#{customAlerts.alert.col.fired}">Fired</span><svg viewBox="0 0 24 24" class="ca-icon" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg></button></th>
             <th scope="col" class="ca-col-after" aria-sort="none" th:each="mark, at : ${checkpoints}"><button type="button" class="ca-sort" data-ca-sort="after" th:attr="data-ca-after=${at.index}"><span th:text="${#messages.msg(T(org.example.stockwatch247.i18n.Plurals).key(#locale, 'customAlerts.alert.col.after', mark), mark)}">+5 candles</span><svg viewBox="0 0 24 24" class="ca-icon" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg></button></th>
+            <th scope="col" class="ca-col-trade" aria-sort="none" th:unless="${#maps.isEmpty(trades)}"><button type="button" class="ca-sort" data-ca-sort="trade"><span th:text="#{customAlerts.alert.col.trade}">Trade</span><svg viewBox="0 0 24 24" class="ca-icon" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg></button></th>
             <th scope="col" class="ca-col-open"><span class="visually-hidden" th:text="#{customAlerts.alert.open}">Open</span></th>
           </tr>
         </thead>
@@ -174,6 +197,21 @@
                        th:text="#{customAlerts.alert.pendingDate(${#temporals.format(nextResults[t.id()], #messages.msg('customAlerts.shortDatePattern'))})}">after the Nov 10 close</small>
               </th:block>
               <span th:if="${value == null and !next}" class="ca-change is-pending" aria-hidden="true">—</span>
+            </td>
+            <td class="ca-col-trade" th:unless="${#maps.isEmpty(trades)}" th:with="tp=${trades[t.id()]}"
+                th:attr="data-value=${tp == null or tp.rNet() == null ? null : tp.rNet()}">
+              <th:block th:if="${tp != null and tp.rNet() != null}" th:with="rText=${#messages.msg('customAlerts.trade.r', (tp.rNet() >= 0 ? '+' : '−') + #numbers.formatDecimal(T(java.lang.Math).abs(tp.rNet()), 1, 'DEFAULT', 2, 'DEFAULT'))}">
+                <span class="ca-change" th:classappend="${tp.projection() ? ' is-projection' : (tp.rNet() >= 0 ? ' is-up' : ' is-down')}"
+                      th:text="${tp.active() ? #messages.msg('customAlerts.alert.trade.open', rText)
+                        : (tp.projection() ? #messages.msg('customAlerts.alert.trade.projection', rText)
+                        : #messages.msg('customAlerts.alert.trade.ended', rText, #messages.msg('customAlerts.alert.trade.exit.' + tp.status())))}">−0.30 R · time exit</span>
+                <small class="ca-cell-note" th:if="${alert.plan() == null or tp.spec() != alert.plan().text() or tp.horizon() != alert.outcomeCandles()}"
+                       th:text="#{customAlerts.alert.trade.otherSettings}">Earlier settings</small>
+              </th:block>
+              <span th:if="${tp != null and tp.awaitingFill()}" class="ca-change is-waiting" th:text="#{customAlerts.alert.trade.waits}">Waits for the open</span>
+              <span th:if="${tp != null and tp.notFilled()}" class="ca-change is-pending" th:text="#{customAlerts.alert.trade.notEntered}">Not entered</span>
+              <span th:if="${tp != null and tp.unavailable()}" class="ca-change is-pending" th:text="#{customAlerts.alert.trade.none}">No trade</span>
+              <span th:if="${tp == null}" class="ca-change is-pending" aria-hidden="true">—</span>
             </td>
             <td class="ca-col-open"><svg viewBox="0 0 24 24" class="ca-icon" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg></td>
           </tr>

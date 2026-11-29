@@ -321,4 +321,128 @@ class CustomAlertTradePlanIntegrationTest {
                 select count(*) from custom_alert_trade_plans p join custom_alert_events e on e.id = p.event_id where e.alert_id = ?
                 """, Integer.class, alert.id())).isZero();
     }
+
+    @Autowired private CustomAlertTradePlans tradePlans;
+    @Autowired private org.example.stockwatch247.service.AlertRuleService archive;
+
+    private static final long DAY = 86_400L;
+    private static final long START = 1_767_225_600L;
+
+    /** A trigger of {@code alertId} for {@code symbol} on day {@code day}, recorded directly. */
+    private long event(long alertId, String symbol, int day, String kind) {
+        return jdbc.queryForObject("""
+                insert into custom_alert_events (alert_id, stock_asset_id, interval, candle_timestamp, kind, close_price, revision,
+                                                 rule_text, evidence, matched_conditions, total_conditions, outcome_candles, outcome_status)
+                select ?, id, 'DAILY', ?, ?, 100, 1, 'rule', '{}', 1, 1, 3, 'COMPLETE' from stock_assets where ticker_symbol = ?
+                returning id
+                """, Long.class, alertId, START + day * DAY, kind, symbol);
+    }
+
+    /** An ended long trade entered at 100 with a stop at 98 (risk 2), filled the day after its trigger. */
+    private void ended(long eventId, String spec, int day, int exitDay, String status, boolean qualified, double exit) {
+        double rNet = ExitPlanPolicy.netR(ExitPlan.Side.LONG, 100, exit, 2, 10);
+        jdbc.update("""
+                insert into custom_alert_trade_plans (event_id, plan_version, spec, side, horizon_candles, cost_bps, status, reason,
+                    planned_entry, planned_stop, fill_timestamp, fill_open, entry_price, stop_price, qualified, qualification,
+                    exit_timestamp, exit_price, candles_held, horizon_close, return_percent, r_gross, r_net)
+                values (?, 'EXIT_PLAN_V1', ?, 'BUY', 3, 10, ?, 'TIME', 100, 98, ?, 100, 100, 98, ?, ?, ?, ?, 3, 101, ?, ?, ?)
+                """, eventId, spec, status, START + (day + 1) * DAY, qualified, qualified ? "QUALIFIED" : "RISK_ATR",
+                START + exitDay * DAY, exit, (exit - 100), (exit - 100) / 2, rNet);
+    }
+
+    @Test
+    void theHeadlineCountsQualifiedEndedTradesOnePositionPerStockAndCountsTheRestApart() {
+        User owner = user();
+        String first = stock();
+        String second = stock();
+        long list = watchlist(owner, first);
+        jdbc.update("insert into watchlist_members (watchlist_id, stock_asset_id) select ?, id from stock_assets where ticker_symbol = ?", list, second);
+        var alert = alerts.create(owner, command(list, LONG_ATR_TIME, 3));
+        ExitPlan plan = alert.plan();
+        String spec = plan.text();
+
+        ended(event(alert.id(), first, 1, "TRIGGERED"), spec, 1, 4, "TIME_STOPPED", true, 102);
+        // Entered while the first trade of the same stock was still running: not counted in the headline.
+        ended(event(alert.id(), first, 2, "TRIGGERED"), spec, 2, 5, "TIME_STOPPED", true, 104);
+        ended(event(alert.id(), first, 6, "TRIGGERED"), spec, 6, 7, "STOPPED", true, 98);
+        ended(event(alert.id(), second, 1, "MATCHED_ON_APPLY"), spec, 1, 4, "TIME_STOPPED", true, 110);
+        ended(event(alert.id(), second, 5, "TRIGGERED"), spec, 5, 8, "TIME_STOPPED", false, 90);
+        ended(event(alert.id(), second, 9, "TRIGGERED"), "{\"version\":1,\"side\":\"LONG\",\"stop\":{\"kind\":\"PERCENT\",\"percent\":5.0},"
+                + "\"target\":{\"kind\":\"TIME\"}}", 9, 12, "TIME_STOPPED", true, 120);
+        long notEntered = event(alert.id(), second, 13, "TRIGGERED");
+        jdbc.update("""
+                insert into custom_alert_trade_plans (event_id, plan_version, spec, side, horizon_candles, cost_bps, status, reason,
+                    planned_entry, planned_stop, qualified, qualification, fill_timestamp, fill_open)
+                values (?, 'EXIT_PLAN_V1', ?, 'BUY', 3, 10, 'NOT_FILLED', 'BEYOND_STOP', 100, 98, true, 'QUALIFIED', ?, 97)
+                """, notEntered, spec, START + 14 * DAY);
+
+        var results = tradePlans.results(alert.id(), plan, 3);
+        assertThat(results.counted()).isEqualTo(2);
+        assertThat(results.overlapped()).isEqualTo(1);
+        assertThat(results.atSave()).isEqualTo(1);
+        assertThat(results.projections()).isEqualTo(1);
+        assertThat(results.notEntered()).isEqualTo(1);
+        assertThat(results.otherPlans()).isEqualTo(1);
+        assertThat(results.stops()).isEqualTo(1);
+        assertThat(results.timeExits()).isEqualTo(1);
+        assertThat(results.showMean()).as("no average below 10 trades").isFalse();
+        assertThat(results.apart()).extracting(CustomAlertTradePlans.Part::key).containsExactly("customAlerts.kpi.apart.overlapped",
+                "customAlerts.kpi.apart.atSave", "customAlerts.kpi.apart.projectionsNoMean", "customAlerts.kpi.apart.notEntered",
+                "customAlerts.kpi.apart.other");
+
+        // Ten more stocks' trades: now the mean shows, with "held to the time limit" next to it.
+        for (int stock = 0; stock < 10; stock++) {
+            String symbol = stock();
+            jdbc.update("insert into watchlist_members (watchlist_id, stock_asset_id) select ?, id from stock_assets where ticker_symbol = ?", list, symbol);
+            ended(event(alert.id(), symbol, 1, "TRIGGERED"), spec, 1, 4, "TIME_STOPPED", true, 101);
+        }
+        results = tradePlans.results(alert.id(), plan, 3);
+        assertThat(results.counted()).isEqualTo(12);
+        assertThat(results.showMean()).isTrue();
+        assertThat(results.few()).isTrue();
+        double expected = (ExitPlanPolicy.netR(ExitPlan.Side.LONG, 100, 102, 2, 10) + ExitPlanPolicy.netR(ExitPlan.Side.LONG, 100, 98, 2, 10)
+                + 10 * ExitPlanPolicy.netR(ExitPlan.Side.LONG, 100, 101, 2, 10)) / 12;
+        assertThat(results.meanNetR()).isCloseTo(expected, within(0.005));
+        assertThat(results.holdNetR()).isCloseTo(ExitPlanPolicy.netR(ExitPlan.Side.LONG, 100, 101, 2, 10), within(0.005));
+        assertThat(results.holdCount()).isEqualTo(12);
+    }
+
+    @Test
+    void theArchiveShowsATradesReturnAndKeepsItRunningWhileTheTradeIs() {
+        User owner = user();
+        String symbol = stock();
+        long list = watchlist(owner, symbol);
+        var alert = alerts.create(owner, command(list, LONG_ATR_TIME, 3));
+        String spec = alert.plan().text();
+        long endedEvent = event(alert.id(), symbol, 1, "TRIGGERED");
+        ended(endedEvent, spec, 1, 4, "TIME_STOPPED", true, 103);
+        long notEntered = event(alert.id(), symbol, 6, "TRIGGERED");
+        jdbc.update("""
+                insert into custom_alert_trade_plans (event_id, plan_version, spec, side, horizon_candles, cost_bps, status, reason,
+                    planned_entry, planned_stop, qualified, qualification, fill_timestamp, fill_open)
+                values (?, 'EXIT_PLAN_V1', ?, 'BUY', 3, 10, 'NOT_FILLED', 'BEYOND_STOP', 100, 98, true, 'QUALIFIED', ?, 97)
+                """, notEntered, spec, START + 7 * DAY);
+        long waiting = event(alert.id(), symbol, 10, "TRIGGERED");
+        jdbc.update("""
+                insert into custom_alert_trade_plans (event_id, plan_version, spec, side, horizon_candles, cost_bps, status,
+                    planned_entry, planned_stop, qualified, qualification)
+                values (?, 'EXIT_PLAN_V1', ?, 'BUY', 3, 10, 'AWAITING_FILL', 100, 98, true, 'QUALIFIED')
+                """, waiting, spec);
+
+        var page = archive.getSignalArchive(owner, "date", "desc", 0, new org.example.stockwatch247.service.SignalArchiveFilter(
+                "all", "", null, java.util.Set.of(), alert.id()));
+        Map<Long, org.example.stockwatch247.service.SignalArchiveQuery.AlertTrigger> rows = new java.util.HashMap<>();
+        page.signals().forEach(entry -> rows.put(entry.trigger().id(), entry.trigger()));
+        assertThat(rows.get(endedEvent).outcomeReturn()).isCloseTo(3.0, within(1e-6));
+        assertThat(rows.get(endedEvent).open()).isFalse();
+        assertThat(rows.get(endedEvent).trade().rNet()).isCloseTo(ExitPlanPolicy.netR(ExitPlan.Side.LONG, 100, 103, 2, 10), within(1e-6));
+        assertThat(rows.get(notEntered).outcomeReturn()).isEqualTo(0.0);
+        assertThat(rows.get(notEntered).trade().entered()).isFalse();
+        assertThat(rows.get(waiting).outcomeReturn()).as("pending until the next open").isNull();
+        assertThat(rows.get(waiting).open()).isTrue();
+
+        var active = archive.getSignalArchive(owner, "date", "desc", 0, new org.example.stockwatch247.service.SignalArchiveFilter(
+                "active", "", null, java.util.Set.of(), alert.id()));
+        assertThat(active.signals()).extracting(entry -> entry.trigger().id()).containsExactly(waiting);
+    }
 }

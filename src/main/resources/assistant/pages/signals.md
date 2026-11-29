@@ -31,7 +31,8 @@ suggestions: [assistant.suggest.signals.1, assistant.suggest.signals.2]
   solid dot while its projection is still followed. "{{msg:signals.atSave}}": {{msg:signals.atSaveTitle}}.
   Click a column title to sort; signals are grouped by day. Custom alert triggers are marked
   **{{msg:signals.type.custom}}** with "{{msg:signals.conditionsMet}}"; chart alert triggers
-  **{{msg:signals.type.chart}}**.
+  **{{msg:signals.type.chart}}**. A custom alert trigger with a trade plan shows its paper trade's change before
+  costs, with R after costs under it.
 - **{{msg:signals.markAllRead}}**, and **{{msg:signals.howLink}}**: {{msg:signals.how.unread}}
   **{{msg:signals.column.setupScore}}** {{msg:signals.how.scoreText}} **{{msg:signals.column.tradeOutcome}}**
   {{msg:signals.how.outcomeText}}

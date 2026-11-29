@@ -33,6 +33,7 @@ public class CustomAlertController {
     private final CustomAlertTriggerChart triggerChart;
     private final UserRepository users;
     private final tools.jackson.databind.ObjectMapper json;
+    private org.example.stockwatch247.service.customalert.CustomAlertTradePlans tradePlans;
 
     public CustomAlertController(CustomAlertService alerts, CustomAlertPreview preview, CustomAlertTriggerChart triggerChart,
                                  UserRepository users, tools.jackson.databind.ObjectMapper json) {
@@ -41,6 +42,11 @@ public class CustomAlertController {
         this.triggerChart = triggerChart;
         this.users = users;
         this.json = json;
+    }
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void configureTradePlans(org.example.stockwatch247.service.customalert.CustomAlertTradePlans tradePlans) {
+        this.tradePlans = tradePlans;
     }
 
     // ------------------------------------------------------------------ pages
@@ -84,6 +90,10 @@ public class CustomAlertController {
             if (!day.isBefore(today)) nextResults.put(trigger.id(), day);
         });
         model.addAttribute("nextResults", nextResults);
+        // With a trade plan: how its trades did, and each trigger's trade for the table.
+        model.addAttribute("planResults", tradePlans == null ? null
+                : tradePlans.results(id, header.alert().plan(), header.alert().outcomeCandles()));
+        model.addAttribute("trades", tradePlans == null ? Map.of() : tradePlans.forAlert(id));
         model.addAttribute("alertJson", json.writeValueAsString(header.alert()));
         model.addAttribute("ticker", ticker.length() <= 20 && ticker.matches("[A-Za-z0-9.^=_,\\s-]*") ? ticker.trim().toUpperCase() : "");
         return "custom-alert";
@@ -144,6 +154,7 @@ public class CustomAlertController {
         model.addAttribute("place", alerts.place(user, id));
         model.addAttribute("alertPerformance", alerts.performance(user, trigger.alertId()));
         model.addAttribute("triggerEvidence", json.writeValueAsString(trigger.evidence()));
+        model.addAttribute("tradePlan", tradePlans == null ? null : tradePlans.forTrigger(trigger.id()));
         if (returnTo.length() <= 1024 && returnTo.matches("^/(signals|custom-alerts(/\\d+)?)(\\?[^\\r\\n#]*)?$")) {
             model.addAttribute("returnUrl", returnTo);
         }
