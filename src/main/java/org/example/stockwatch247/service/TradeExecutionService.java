@@ -14,6 +14,11 @@ import java.util.List;
 public class TradeExecutionService {
     private final CandleRepository repository;
     public TradeExecutionService(CandleRepository repository) { this.repository = repository; }
+
+    /** The bar check {@link ExitPlanPolicy} uses for this symbol: a weekly or monthly candle is decided on its reconciled daily bars. */
+    public ExitPlanPolicy.BarRefiner refiner(String symbol, TimeInterval interval) {
+        return (side, stop, target, candle) -> ExitPlanPolicy.exit(evaluate(symbol, interval, side.signal(), stop, target, candle));
+    }
     TradeOutcomePolicy.Outcome evaluate(String symbol, TimeInterval interval, TradeSignal side,
                                          double stop, Double target, Candle parent) {
         var coarse = TradeOutcomePolicy.evaluate(side, stop, target, parent);

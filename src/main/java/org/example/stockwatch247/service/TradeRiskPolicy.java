@@ -78,17 +78,29 @@ final class TradeRiskPolicy {
         double risk = risk(side, entry, stop);
         double percent = positive(entry) && Double.isFinite(risk) ? risk / entry * 100 : 0;
         Double units = positive(atr) && Double.isFinite(risk) ? risk / atr : null;
-        String reason = null;
-        if ((side != TradeSignal.BUY && side != TradeSignal.SELL) || !positive(entry)
-                || !positive(stop) || !positive(target) || risk < increment(entry) * .999)
-            reason = "Projection only: invalid prices or stop closer than one price increment.";
-        else if (!positive(atr)) reason = "Projection only: insufficient valid volatility history.";
-        else if (percent > profile(interval).maximumRiskPercent() || units > profile(interval).maximumRiskAtr())
-            reason = "Valid pattern; entry risk too wide. Structural stop has been preserved.";
-        else if (reward(side, entry, target) / risk + .000001 < requiredRr)
-            reason = "Projection only: the primary target does not meet the minimum reward/risk.";
+        String reason = switch (positive(target) ? checkRisk(side, entry, stop, atr, interval) : RiskCheck.INVALID) {
+            case INVALID -> "Projection only: invalid prices or stop closer than one price increment.";
+            case NO_VOLATILITY -> "Projection only: insufficient valid volatility history.";
+            case TOO_WIDE_PERCENT, TOO_WIDE_ATR -> "Valid pattern; entry risk too wide. Structural stop has been preserved.";
+            case OK -> reward(side, entry, target) / risk + .000001 < requiredRr
+                    ? "Projection only: the primary target does not meet the minimum reward/risk." : null;
+        };
         return new Qualification(reason == null, reason == null
                 ? "Qualified against the primary target and interval risk limits." : reason, units, percent);
+    }
+
+    /** The checks a stop must pass before any target is considered, in the order {@link #qualify} applies them. */
+    enum RiskCheck { OK, INVALID, NO_VOLATILITY, TOO_WIDE_PERCENT, TOO_WIDE_ATR }
+
+    /** Valid prices and a stop at least one increment away, known volatility, then the interval's risk ceilings. */
+    static RiskCheck checkRisk(TradeSignal side, double entry, double stop, double atr, TimeInterval interval) {
+        double risk = risk(side, entry, stop);
+        if ((side != TradeSignal.BUY && side != TradeSignal.SELL) || !positive(entry)
+                || !positive(stop) || risk < increment(entry) * .999) return RiskCheck.INVALID;
+        if (!positive(atr)) return RiskCheck.NO_VOLATILITY;
+        if (risk / entry * 100 > profile(interval).maximumRiskPercent()) return RiskCheck.TOO_WIDE_PERCENT;
+        if (risk / atr > profile(interval).maximumRiskAtr()) return RiskCheck.TOO_WIDE_ATR;
+        return RiskCheck.OK;
     }
     /** Wilder ATR seeded from the first complete period; never reads beyond the supplied index. */
     static double atr(List<Candle> candles, int through, int period) {
