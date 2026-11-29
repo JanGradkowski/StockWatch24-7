@@ -177,6 +177,10 @@ public class RateLimitFilter extends OncePerRequestFilter {
         if (path.startsWith("/api/push/")) {
             return new Limit("push-subscriptions", 30, Duration.ofHours(1));
         }
+        // The hindsight comparison replays up to a thousand triggers seven times; results are kept until one completes.
+        if (path.startsWith("/api/custom-alerts/") && path.endsWith("/exit-comparison")) {
+            return new Limit("exit-comparison", 20, Duration.ofMinutes(1), true);
+        }
         return null;
     }
 

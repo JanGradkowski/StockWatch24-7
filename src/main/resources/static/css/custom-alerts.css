@@ -1193,3 +1193,24 @@ th.ca-col-trade .ca-sort .ca-icon { position: absolute; top: 50%; left: 100%; ma
     .ca-plan-row { grid-template-columns: minmax(0, 1fr); row-gap: 6px; }
     .ca-plan-targets > legend { float: none; width: auto; padding: 0 0 6px; }
 }
+
+/* ---- Alert page: other settings, in hindsight ---- */
+.ca-hindsight { margin: 0 0 var(--space-6); border: 1px solid var(--glass-border); border-radius: var(--radius-md); background: var(--surface); }
+.ca-hindsight > details > summary { display: flex; align-items: center; gap: 8px; padding: var(--space-4) var(--space-5); cursor: pointer; list-style: none; }
+.ca-hindsight > details > summary::-webkit-details-marker { display: none; }
+.ca-hindsight > details > summary::after { content: ''; width: 8px; height: 8px; margin-left: auto; border-right: 2px solid var(--text-soft);
+    border-bottom: 2px solid var(--text-soft); transform: rotate(45deg); }
+.ca-hindsight > details[open] > summary::after { transform: rotate(-135deg); }
+.ca-hindsight > details > summary:focus-visible { outline: 2px solid var(--primary-color); outline-offset: -2px; border-radius: var(--radius-md); }
+.ca-hindsight h2 { margin: 0; font-size: var(--fs-base); font-weight: 600; }
+.ca-hindsight-body { display: grid; gap: var(--space-3); padding: 0 var(--space-5) var(--space-5); }
+.ca-hindsight-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
+.ca-hindsight-table { width: 100%; border-collapse: collapse; font-size: var(--fs-sm); font-variant-numeric: tabular-nums; }
+.ca-hindsight-table caption { padding: 0 0 var(--space-2); color: var(--text-soft); text-align: left; line-height: var(--lh-normal); }
+.ca-hindsight-table th, .ca-hindsight-table td { padding: 8px 10px; border-bottom: 1px solid var(--glass-border); text-align: left; white-space: nowrap; }
+.ca-hindsight-table thead th { color: var(--text-soft); font-weight: 500; }
+.ca-hindsight-table tbody th { font-weight: 600; }
+.ca-hindsight-table tbody tr:last-child > * { border-bottom: 0; }
+.ca-hindsight-table .ca-hindsight-num { text-align: right; }
+.ca-hindsight-yours { display: block; color: var(--text-soft); font-weight: 500; }
+.ca-hindsight-wrap { overflow-x: auto; }

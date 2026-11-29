@@ -409,6 +409,94 @@
         href: `/custom-alerts/triggers/${row.dataset.id}?returnTo=${encodeURIComponent(window.location.pathname)}` })));
   }
 
+  // ------------------------------------------------------------------ other settings, in hindsight
+
+  const hindsight = document.querySelector('[data-ca-hindsight]');
+  const signedR = value => i18n.t('ca.hindsight.r', `${value >= 0 ? '+' : '−'}${text.number(Math.abs(value))}`);
+  const day = value => i18n.date(new Date(`${value}T00:00:00Z`).getTime(), { day: 'numeric', month: 'short', year: 'numeric' });
+
+  /** One half's cell: how many trades counted and their mean net R, which is left out below ten trades. */
+  function halfCell(half) {
+    const cell = el('td', 'ca-hindsight-num');
+    cell.textContent = half.meanNetR == null ? i18n.t('ca.hindsight.noMean', half.trades)
+      : i18n.t('ca.hindsight.cell', half.trades, signedR(half.meanNetR));
+    return cell;
+  }
+
+  /**
+   * The settings in their fixed order (never sorted or highlighted by result), each with a link that opens the builder
+   * with it filled in: nothing changes until the alert is saved.
+   */
+  function renderComparison(result, view) {
+    if (!view.available) {
+      result.replaceChildren(el('p', 'ca-muted', view.reason === 'FEW_DAYS' ? i18n.t('ca.hindsight.fewDays', view.minimumDays)
+        : i18n.t('ca.hindsight.fewTriggers', view.minimum, view.completed)));
+      return;
+    }
+    const table = el('table', 'ca-hindsight-table');
+    table.append(el('caption', null, i18n.t(`ca.hindsight.caption.${view.side}`, view.completed, day(view.earlierFrom), day(view.earlierTo),
+      day(view.laterFrom), day(view.laterTo))));
+    const head = el('tr');
+    ['setting', 'qualified', 'earlier', 'later', 'notEntered'].forEach(key => {
+      const th = el('th', key === 'setting' ? null : 'ca-hindsight-num', i18n.t(`ca.hindsight.col.${key}`));
+      th.scope = 'col';
+      head.append(th);
+    });
+    const use = el('th', null);
+    use.scope = 'col';
+    use.append(el('span', 'visually-hidden', i18n.t('ca.hindsight.col.use')));
+    head.append(use);
+    const thead = el('thead');
+    thead.append(head);
+    const body = el('tbody');
+    view.rows.forEach(row => {
+      const tr = el('tr', row.yours ? 'is-yours' : null);
+      const name = el('th', null, text.planLabel(row.plan));
+      name.scope = 'row';
+      if (row.yours) name.append(el('small', 'ca-hindsight-yours', i18n.t('ca.hindsight.yours')));
+      const link = el('a', 'ca-text-button', i18n.t('ca.hindsight.use'));
+      link.href = `/custom-alerts/${alert.id}/edit?plan=${encodeURIComponent(JSON.stringify(row.plan))}`;
+      link.setAttribute('aria-label', i18n.t('ca.hindsight.useAria', text.planLabel(row.plan)));
+      const action = el('td');
+      action.append(link);
+      tr.append(name, el('td', 'ca-hindsight-num', row.qualifiedPercent == null ? '—' : `${row.qualifiedPercent}%`), halfCell(row.earlier),
+        halfCell(row.later), el('td', 'ca-hindsight-num', String(row.notEntered)), action);
+      body.append(tr);
+    });
+    table.append(thead, body);
+    const wrap = el('div', 'ca-table-wrap ca-hindsight-wrap');
+    wrap.append(table);
+    const notes = [el('p', 'ca-disclaimer', i18n.t('ca.hindsight.note'))];
+    if (view.unstable) notes.unshift(el('p', 'ca-row-warning', i18n.t('ca.hindsight.unstable')));
+    result.replaceChildren(wrap, ...notes);
+  }
+
+  if (hindsight) {
+    const result = hindsight.querySelector('[data-ca-hindsight-result]');
+    const show = hindsight.querySelector('[data-ca-hindsight-show]');
+    const sides = hindsight.querySelector('[data-ca-hindsight-side]');
+    let side = hindsight.dataset.side || 'LONG';
+    const load = async () => {
+      if (!result) return;
+      result.setAttribute('aria-busy', 'true');
+      result.replaceChildren(el('p', 'ca-loading', i18n.t('ca.hindsight.loading')));
+      try {
+        renderComparison(result, await api(`/api/custom-alerts/${alert.id}/exit-comparison?side=${side}`));
+        if (show) show.hidden = true;
+      } catch (error) {
+        result.replaceChildren(el('p', 'ca-row-warning', error.message));
+      } finally {
+        result.removeAttribute('aria-busy');
+      }
+    };
+    show?.addEventListener('click', load);
+    sides?.querySelectorAll('button').forEach(button => button.addEventListener('click', () => {
+      side = button.dataset.side;
+      sides.querySelectorAll('button').forEach(other => other.setAttribute('aria-pressed', String(other === button)));
+      if (show?.hidden) load();
+    }));
+  }
+
   header();
   rule();
   history();
