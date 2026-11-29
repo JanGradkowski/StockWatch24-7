@@ -1069,9 +1069,10 @@ body:has(.ca-page) .sw-assistant .sw-assistant-fab { display: none; }
     .ca-sequence-footer > .ca-field, .ca-sequence-completed, .ca-sequence-completed .ca-segmented { width: 100%; }
     .ca-sequence-completed .ca-segmented button { flex: 1 1 0; }
     .ca-triggers-head { flex-wrap: wrap; }
-    /* Row one: the filters across the width; row two: the ticker field and the menu. */
+    /* Row one: the filters across the width, wrapping onto a second line where the labels are long (Polish);
+       row two: the ticker field and the menu. */
     .ca-triggers-tools { flex-wrap: wrap; row-gap: var(--space-2); }
-    .ca-triggers-tools .ca-filter { flex: 1 1 100%; flex-wrap: nowrap; }
+    .ca-triggers-tools .ca-filter { flex: 1 1 100%; flex-wrap: wrap; }
     .ca-triggers-tools .ca-filter button { flex: 1 1 auto; justify-content: center; padding: 0 8px; white-space: nowrap; }
     .ca-triggers-tools .ca-search { order: 3; flex: 1 1 0; }
     .ca-triggers-menu { order: 4; }
