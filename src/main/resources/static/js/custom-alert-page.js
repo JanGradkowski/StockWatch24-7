@@ -256,7 +256,8 @@
     sort = { key: id, direction: sort.key === id ? -sort.direction : key === 'symbol' ? 1 : -1 };
     const number = text => text === undefined || text === '' ? -Infinity : Number(text);
     const value = row => key === 'symbol' ? row.dataset.symbol : key === 'fired' ? Number(row.dataset.fired)
-      : key === 'after' ? number(row.querySelectorAll('.ca-col-after')[column]?.dataset.value) : number(row.dataset.change);
+      : key === 'after' ? number(row.querySelectorAll('.ca-col-after')[column]?.dataset.value)
+        : key === 'trade' ? number(row.querySelector('.ca-col-trade')?.dataset.value) : number(row.dataset.change);
     rows.sort((a, b) => {
       const left = value(a);
       const right = value(b);

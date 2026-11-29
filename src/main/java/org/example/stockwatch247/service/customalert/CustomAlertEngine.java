@@ -661,13 +661,24 @@ public class CustomAlertEngine {
         Map<String, Object> alert = db.queryForMap("select user_id, name, email_enabled from custom_alerts where id = ?", alertId);
         List<Map<String, Object>> events = db.queryForList("""
                 select e.id, e.interval, e.candle_timestamp, e.close_price, e.matched_conditions, e.total_conditions, e.evidence,
-                       e.rule_text, s.ticker_symbol, s.company_name
+                       e.rule_text, s.ticker_symbol, s.company_name, p.spec plan_spec, p.side plan_side, p.status plan_status,
+                       p.reason plan_reason, p.horizon_candles plan_horizon, p.planned_entry, p.planned_stop, p.planned_target,
+                       p.uncapped_target_price plan_uncapped, p.reward_risk plan_reward_risk, p.qualified plan_qualified,
+                       p.qualification plan_qualification
                 from custom_alert_events e join stock_assets s on s.id = e.stock_asset_id
+                left join custom_alert_trade_plans p on p.event_id = e.id
                 where e.alert_id = ? and e.email_status = 'PENDING' and e.deleted_at is null
                 order by s.ticker_symbol, array_position(array['DAILY', 'WEEKLY', 'MONTHLY']::varchar[], e.interval),
                          e.candle_timestamp desc for update of e skip locked
                 """, alertId);
         if (events.isEmpty()) return false;
+        if (tradePlans != null) {
+            events = events.stream().map(event -> {
+                Map<String, Object> withPlan = new HashMap<>(event);
+                withPlan.put("plan", tradePlans.plan((String) event.get("plan_spec")));
+                return withPlan;
+            }).toList();
+        }
         Long[] ids = events.stream().map(row -> ((Number) row.get("id")).longValue()).toArray(Long[]::new);
         User owner = users.findById(((Number) alert.get("user_id")).longValue()).orElse(null);
         // The alert's own switch is "Notify me": it covers email and the account's alert channels. The account's
@@ -686,7 +697,8 @@ public class CustomAlertEngine {
             String body = digestBody(name, events);
             String path = events.size() == 1 ? "/custom-alerts/triggers/" + ids[0] : "/custom-alerts/" + alertId;
             String key = "custom-alert:" + alertId + ":" + ids[ids.length - 1];
-            if (channel) sent = notifications.sendCustomAlertToChannels(owner, subject, body, path, key, ids[ids.length - 1]);
+            if (channel) sent = notifications.sendCustomAlertToChannels(owner, subject, body, path, key, ids[ids.length - 1],
+                    direction(events), stocks == 1 ? planFacts(events.getFirst()) : Map.of());
             if (allowed) sent |= notifications.sendCustomAlertEmail(owner, subject, body, path, key);
         }
         boolean queued = sent;
@@ -701,6 +713,91 @@ public class CustomAlertEngine {
             return statement;
         });
         return queued;
+    }
+
+    /**
+     * The channels' direction: the side every trigger's trade plan shares, so a channel taking buys only skips short
+     * plans. Null when any trigger has no plan or the sides differ: such a digest goes to every channel, as before.
+     */
+    static String direction(List<Map<String, Object>> events) {
+        java.util.Set<Object> sides = new java.util.HashSet<>();
+        for (Map<String, Object> event : events) sides.add(event.get("plan_side"));
+        return sides.size() == 1 && sides.iterator().next() instanceof String side ? side : null;
+    }
+
+    /**
+     * A single stock's plan as structured facts for webhooks. None of the names is one {@code ChannelText.tradeFields}
+     * prints, so no channel shows the trigger close labelled as an entry: the entry is the next open.
+     */
+    static Map<String, Object> planFacts(Map<String, Object> event) {
+        if (!(event.get("plan") instanceof org.example.stockwatch247.service.ExitPlan plan)) return Map.of();
+        Map<String, Object> facts = new LinkedHashMap<>();
+        facts.put("planSide", plan.side().name());
+        facts.put("planStopRule", plan.stop().code());
+        facts.put("planTargetRule", plan.target().code());
+        if (event.get("planned_stop") instanceof Number stop) facts.put("planStopAtClose", stop.doubleValue());
+        if (event.get("planned_target") instanceof Number target) facts.put("planTarget", target.doubleValue());
+        if (event.get("plan_qualified") instanceof Boolean qualified) facts.put("planQualified", qualified);
+        if (event.get("plan_status") instanceof String status) facts.put("planStatus", status);
+        facts.put("entryReference", "NEXT_OPEN");
+        if (event.get("plan_horizon") instanceof Number horizon) facts.put("horizonCandles", horizon.intValue());
+        return facts;
+    }
+
+    /**
+     * A trigger's trade plan in plain lines for the email and the channels: the side, the stop as a rule with its level
+     * at the trigger close as an example (the trade enters at the next open), the target and whether it qualified.
+     */
+    static List<String> planLines(Map<String, Object> event) {
+        if (!(event.get("plan") instanceof org.example.stockwatch247.service.ExitPlan plan)) return List.of();
+        boolean buy = plan.side() == org.example.stockwatch247.service.ExitPlan.Side.LONG;
+        List<String> lines = new ArrayList<>();
+        lines.add(buy ? "Trade plan: buy at the next open" : "Trade plan: sell short at the next open");
+        if ("UNAVAILABLE".equals(event.get("plan_status"))) {
+            lines.add(switch (String.valueOf(event.get("plan_reason"))) {
+                case "NO_ATR_HISTORY" -> "No trade for this trigger: not enough history for the 14-candle ATR.";
+                case "NO_POSITIVE_TARGET" -> "No trade for this trigger: the target would be below zero.";
+                case "INVALID_STOP" -> "No trade for this trigger: the stop would be below zero.";
+                default -> "No trade for this trigger: the candles for the stop are incomplete.";
+            });
+            return lines;
+        }
+        String stop = event.get("planned_stop") instanceof Number value ? CustomAlertText.number(value.doubleValue()) : "?";
+        String close = event.get("planned_entry") instanceof Number value ? CustomAlertText.number(value.doubleValue()) : "?";
+        lines.add(switch (plan.stop()) {
+            case org.example.stockwatch247.service.ExitPlan.AtrStop atr -> (buy ? "Stop: {0} × ATR below the entry ({1} if it opens at {2})"
+                    : "Stop: {0} × ATR above the entry ({1} if it opens at {2})")
+                    .replace("{0}", CustomAlertText.number(atr.multiple())).replace("{1}", stop).replace("{2}", close);
+            case org.example.stockwatch247.service.ExitPlan.PercentStop percent -> (buy ? "Stop: {0}% below the entry ({1} if it opens at {2})"
+                    : "Stop: {0}% above the entry ({1} if it opens at {2})")
+                    .replace("{0}", CustomAlertText.number(percent.percent())).replace("{1}", stop).replace("{2}", close);
+            case org.example.stockwatch247.service.ExitPlan.StructureStop structure -> (buy ? "Stop: below the lowest low of the last {0} candles ({1})"
+                    : "Stop: above the highest high of the last {0} candles ({1})")
+                    .replace("{0}", String.valueOf(structure.candles())).replace("{1}", stop);
+        });
+        if (plan.target() instanceof org.example.stockwatch247.service.ExitPlan.RewardRiskTarget rr) {
+            String target = event.get("planned_target") instanceof Number value ? CustomAlertText.number(value.doubleValue()) : "?";
+            if (event.get("plan_uncapped") instanceof Number) {
+                String reward = event.get("plan_reward_risk") instanceof Number value ? CustomAlertText.number(Math.round(value.doubleValue() * 100) / 100.0) : "?";
+                lines.add((buy ? "Target: {0}, capped by a nearer resistance ({1} R)" : "Target: {0}, capped by a nearer support ({1} R)")
+                        .replace("{0}", target).replace("{1}", reward));
+            } else {
+                lines.add("Target: {0} R ({1} if it opens at {2})".replace("{0}", CustomAlertText.number(rr.multiple()))
+                        .replace("{1}", target).replace("{2}", close));
+            }
+        } else {
+            int horizon = event.get("plan_horizon") instanceof Number value ? value.intValue() : 0;
+            lines.add("Target: none, the trade closes at the close of candle {0} after the trigger".replace("{0}", String.valueOf(horizon)));
+        }
+        lines.add(switch (String.valueOf(event.get("plan_qualification"))) {
+            case "QUALIFIED" -> "Within the interval's risk limits.";
+            case "TOO_CLOSE" -> "Projection only: the stop is closer than one price increment.";
+            case "NO_ATR" -> "Projection only: not enough history for the 14-candle ATR.";
+            case "RISK_PERCENT" -> "Projection only: the stop is further away than the interval's percent limit.";
+            case "RISK_ATR" -> "Projection only: the stop is further away than the interval's ATR limit.";
+            default -> "Projection only: the capped target is below the reward/risk you chose.";
+        });
+        return lines;
     }
 
     static String digestBody(String name, List<Map<String, Object>> events) {
@@ -737,6 +834,7 @@ public class CustomAlertEngine {
                     .append("Close: ").append(CustomAlertText.number(((Number) latest.get("close_price")).doubleValue())).append('\n')
                     .append("Conditions met: ").append(latest.get("matched_conditions")).append(" of ").append(latest.get("total_conditions"))
                     .append('\n');
+            planLines(latest).forEach(line -> body.append(line).append('\n'));
             if (triggers.size() > 1) {
                 List<String> dates = triggers.subList(1, Math.min(triggers.size(), 9)).stream().map(CustomAlertEngine::emailDate).toList();
                 body.append("Earlier triggers (").append(triggers.size() - 1).append("): ").append(String.join(", ", dates))

@@ -73,13 +73,36 @@ public class CustomAlertTriggerChart {
         this.indicators = indicators;
     }
 
+    private CustomAlertTradePlans tradePlans;
+
+    @Autowired(required = false)
+    void configureTradePlans(CustomAlertTradePlans tradePlans) {
+        this.tradePlans = tradePlans;
+    }
+
     /**
      * {@code candles}: [time, open, high, low, close, volume] oldest first, completed candles only. {@code series}:
      * the indicator lines the rule read. {@code conditions}: by condition id, what to draw for it. {@code triggers}:
-     * this alert's other triggers on the stock within the chart.
+     * this alert's other triggers on the stock within the chart. {@code trade}: the trigger's paper trade once
+     * entered, or null.
      */
     public record ChartView(String interval, long trigger, List<Number[]> candles, List<SeriesView> series,
-                            Map<String, ConditionView> conditions, List<OtherTrigger> triggers) { }
+                            Map<String, ConditionView> conditions, List<OtherTrigger> triggers, TradeView trade) { }
+
+    /**
+     * An entered trade's levels from its entry candle ({@code from}) to its exit candle, or the latest one while it runs
+     * ({@code to}). {@code target} is null for a time exit; {@code exit} is the exit price once it ended.
+     */
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    public record TradeView(String side, double entry, double stop, Double target, long from, long to, Double exit, String status) { }
+
+    private TradeView trade(long eventId) {
+        var plan = tradePlans == null ? null : tradePlans.forTrigger(eventId);
+        if (plan == null || !plan.entered() || plan.fillTimestamp() == null) return null;
+        Long to = plan.exitTimestamp() != null ? plan.exitTimestamp() : plan.markTimestamp();
+        return new TradeView(plan.isLong() ? "BUY" : "SELL", plan.entry(), plan.stop(), plan.target(), plan.fillTimestamp(),
+                to == null ? plan.fillTimestamp() : to, plan.exitPrice(), plan.status());
+    }
 
     /** One indicator line: drawn over the candles (PRICE), in its own pane (PANEL) or over volume (VOLUME). */
     @JsonInclude(JsonInclude.Include.NON_NULL)
@@ -164,7 +187,7 @@ public class CustomAlertTriggerChart {
                   and id <> ? and deleted_at is null and candle_timestamp between ? and ? order by candle_timestamp, id
                 """, (row, index) -> new OtherTrigger(row.getLong(1), row.getLong(2)), trigger.alertId(), asset.getId(),
                 trigger.interval().name(), trigger.id(), shown.getFirst()[0].longValue(), shown.getLast()[0].longValue());
-        return new ChartView(trigger.interval().name(), at, shown, series, conditions, others);
+        return new ChartView(trigger.interval().name(), at, shown, series, conditions, others, trade(trigger.id()));
     }
 
     private List<Number[]> candles(String where, String symbol, String interval, long at, int limit) {

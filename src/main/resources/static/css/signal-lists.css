@@ -83,6 +83,7 @@
 .sa-table th:is(.sa-col-score, .sa-col-outcome) { text-align: right; }
 .sa-table th:is(.sa-col-score, .sa-col-outcome) .ca-sort { position: relative; }
 .sa-table th:is(.sa-col-score, .sa-col-outcome) .ca-sort .ca-icon { position: absolute; top: 50%; left: 100%; margin: -6px 0 0 1px; }
+.sa-trade-note { display: block; margin-top: 1px; color: var(--text-soft); font-size: var(--fs-sm); font-weight: 500; white-space: nowrap; }
 .sa-table a.ca-sort { color: inherit; text-decoration: none; }
 .sa-table .ca-sort .ca-icon { opacity: .3; }
 .sa-table td { height: 58px; }

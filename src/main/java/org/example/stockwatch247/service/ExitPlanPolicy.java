@@ -69,6 +69,12 @@ public final class ExitPlanPolicy {
         public boolean available() { return levels != null; }
     }
 
+    /** The interval's risk ceilings: {maximum stop distance in ATR, maximum stop distance in % of the entry}. */
+    public static double[] limits(TimeInterval interval) {
+        var profile = TradeRiskPolicy.profile(interval);
+        return new double[]{profile.maximumRiskAtr(), profile.maximumRiskPercent()};
+    }
+
     /** Wilder ATR(14) through {@code index}, over at most the {@value #ATR_WINDOW} candles ending there; NaN without it. */
     public static double atr(List<Candle> candles, int index) {
         if (candles == null || index < 0 || index >= candles.size()) return Double.NaN;

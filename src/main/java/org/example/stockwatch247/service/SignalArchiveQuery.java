@@ -422,17 +422,24 @@ public class SignalArchiveQuery {
             where += " and exists(select 1 from watchlist_notification_origins origin where origin.kind='CUSTOM'"
                     + " and origin.notification_id=e.id and origin.watchlist_id=" + filter.watchlistId() + ")";
         }
+        // A trigger followed as a paper trade runs while its trade does, and its result is the trade's (0% when the next
+        // open prevented the entry, nothing while it waits for that open); otherwise its close-to-close change.
+        String open = "(case when p.status is null or p.status='UNAVAILABLE' then e.outcome_status='PENDING'"
+                + " else p.status in ('AWAITING_FILL','ACTIVE') end)";
         switch (filter.state()) {
             case "unread" -> where += " and e.read_at is null";
-            case "active" -> where += " and e.outcome_status='PENDING'";
-            case "completed" -> where += " and e.outcome_status<>'PENDING'";
+            case "active" -> where += " and " + open;
+            case "completed" -> where += " and not " + open;
             default -> { }
         }
-        return new Branch("select 'CUSTOM'::text kind,(e.outcome_status='PENDING') is_open,e.id,a.ticker_symbol ticker,a.company_name company,e.interval,null::integer confidence,"
+        return new Branch("select 'CUSTOM'::text kind," + open + " is_open,e.id,a.ticker_symbol ticker,a.company_name company,e.interval,null::integer confidence,"
                 + "e.kind status,e.created_at::timestamp received,e.read_at::timestamp,c.name title,"
                 + "(e.matched_conditions||'/'||e.total_conditions) actor,"
-                + "(to_timestamp(e.candle_timestamp) at time zone 'UTC')::date transaction_date,e.outcome_return trade_return"
+                + "(to_timestamp(e.candle_timestamp) at time zone 'UTC')::date transaction_date,"
+                + "(case when p.status is null or p.status='UNAVAILABLE' then e.outcome_return when p.status='NOT_FILLED' then 0"
+                + " when p.status='AWAITING_FILL' then null else p.return_percent end) trade_return"
                 + " from custom_alert_events e join custom_alerts c on c.id=e.alert_id join stock_assets a on a.id=e.stock_asset_id"
+                + " left join custom_alert_trade_plans p on p.event_id=e.id"
                 + " where " + where, params);
     }
 
@@ -466,7 +473,27 @@ public class SignalArchiveQuery {
         params.add(size); params.add(page*size);
         var rows = jdbc.query("select * from (" + union(branches) + ") archive order by "+column+(ascending?" asc":" desc")+" nulls last,received desc,kind,id desc limit ? offset ?",
                 (r,n) -> row(r), params.toArray());
+        rows = withTrades(rows);
         return new Result(rows.stream().filter(row -> row.kind().equals("TECHNICAL")).map(ArchiveRow::id).toList(),page,pages,count,rows);
+    }
+
+    /** Custom alert triggers followed as paper trades also say how the trade stands, from one query for the page. */
+    private List<ArchiveRow> withTrades(List<ArchiveRow> rows) {
+        Long[] ids = rows.stream().filter(row -> row.trigger() != null && row.trigger().custom()).map(ArchiveRow::id).toArray(Long[]::new);
+        if (ids.length == 0) return rows;
+        java.util.Map<Long, TradeNote> notes = new java.util.HashMap<>();
+        jdbc.query(connection -> {
+            var statement = connection.prepareStatement(
+                    "select event_id, side, status, qualified, r_net from custom_alert_trade_plans where event_id = any(?)");
+            statement.setArray(1, connection.createArrayOf("bigint", ids));
+            return statement;
+        }, (org.springframework.jdbc.core.RowCallbackHandler) r -> notes.put(r.getLong("event_id"), new TradeNote(r.getString("side"),
+                r.getString("status"), (Boolean) r.getObject("qualified"), r.getObject("r_net") == null ? null : r.getDouble("r_net"))));
+        if (notes.isEmpty()) return rows;
+        return rows.stream().map(row -> {
+            TradeNote note = row.trigger() == null ? null : notes.get(row.id());
+            return note == null ? row : new ArchiveRow(row.kind(), row.id(), row.activity(), row.trigger().withTrade(note));
+        }).toList();
     }
 
     private static String union(List<Branch> branches) {
@@ -497,6 +524,15 @@ public class SignalArchiveQuery {
         };
     }
 
+    /**
+     * A custom alert trigger's paper trade: BUY or SELL, its status, whether it qualified, and net R (so far while it
+     * runs; null when nothing was entered).
+     */
+    public record TradeNote(String side, String status, Boolean qualified, Double rNet) {
+        public boolean entered() { return rNet != null; }
+        public boolean projection() { return !Boolean.TRUE.equals(qualified); }
+    }
+
     public record ActivitySignal(String kind,long id,String symbol,String companyName,String transaction,String actor,
                                  java.time.LocalDate transactionDate,java.time.LocalDateTime received,boolean hasBeenRead) {
         public String familyLabel() { return kind.equals("CONGRESS")?"Congressional activity":"Insider activity"; }
@@ -519,7 +555,19 @@ public class SignalArchiveQuery {
     public record AlertTrigger(String kind, long id, String symbol, String companyName, String title, String detail,
                                TimeInterval interval, String status, java.time.LocalDate candleDate,
                                java.time.LocalDateTime received, boolean hasBeenRead, Double outcomeReturn, Integer score,
-                               boolean open) {
+                               boolean open, TradeNote trade) {
+        public AlertTrigger(String kind, long id, String symbol, String companyName, String title, String detail,
+                            TimeInterval interval, String status, java.time.LocalDate candleDate,
+                            java.time.LocalDateTime received, boolean hasBeenRead, Double outcomeReturn, Integer score, boolean open) {
+            this(kind, id, symbol, companyName, title, detail, interval, status, candleDate, received, hasBeenRead, outcomeReturn,
+                    score, open, null);
+        }
+
+        AlertTrigger withTrade(TradeNote note) {
+            return new AlertTrigger(kind, id, symbol, companyName, title, detail, interval, status, candleDate, received, hasBeenRead,
+                    outcomeReturn, score, open, note);
+        }
+
         public boolean custom() { return kind.equals("CUSTOM"); }
         public boolean outlook() { return kind.equals("OUTLOOK"); }
         public String key() { return kind + ":" + id; }
