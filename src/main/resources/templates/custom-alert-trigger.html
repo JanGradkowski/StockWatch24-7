@@ -131,7 +131,7 @@
           <div>
             <dt th:text="#{customAlerts.trade.stop}">Stop</dt>
             <dd>
-              <strong class="ca-mono" th:if="${p.entered()}" th:text="${#numbers.formatDecimal(p.stop(), 1, 'DEFAULT', 2, 'DEFAULT')}">89.64</strong>
+              <strong th:if="${p.entered()}" th:text="${#numbers.formatDecimal(p.stop(), 1, 'DEFAULT', 2, 'DEFAULT')}">89.64</strong>
               <span th:text="${p.stopKind() == 'ATR' ? #messages.msg('customAlerts.trade.stopRule.ATR.' + side, #numbers.formatDecimal(p.stopValue(), 1, 'DEFAULT', 1, 'DEFAULT'),
                     p.atr() == null ? '—' : #numbers.formatDecimal(p.atr(), 1, 'DEFAULT', 2, 'DEFAULT'))
                   : (p.stopKind() == 'PERCENT' ? #messages.msg('customAlerts.trade.stopRule.PERCENT.' + side, #numbers.formatDecimal(p.stopValue(), 1, 'DEFAULT', 1, 'DEFAULT'))

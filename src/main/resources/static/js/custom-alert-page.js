@@ -416,8 +416,9 @@
   const day = value => i18n.date(new Date(`${value}T00:00:00Z`).getTime(), { day: 'numeric', month: 'short', year: 'numeric' });
 
   /** One half's cell: how many trades counted and their mean net R, which is left out below ten trades. */
-  function halfCell(half) {
+  function halfCell(half, column) {
     const cell = el('td', 'ca-hindsight-num');
+    cell.dataset.label = i18n.t(`ca.hindsight.col.${column}`);
     cell.textContent = half.meanNetR == null ? i18n.t('ca.hindsight.noMean', half.trades)
       : i18n.t('ca.hindsight.cell', half.trades, signedR(half.meanNetR));
     return cell;
@@ -434,8 +435,10 @@
       return;
     }
     const table = el('table', 'ca-hindsight-table');
-    table.append(el('caption', null, i18n.t(`ca.hindsight.caption.${view.side}`, view.completed, day(view.earlierFrom), day(view.earlierTo),
-      day(view.laterFrom), day(view.laterTo))));
+    // The long explanation reads above the table; the table keeps a short caption for screen readers.
+    const about = el('p', 'ca-hindsight-caption', i18n.t(`ca.hindsight.caption.${view.side}`, view.completed, day(view.earlierFrom),
+      day(view.earlierTo), day(view.laterFrom), day(view.laterTo)));
+    table.append(el('caption', 'visually-hidden', document.getElementById('ca-hindsight-title')?.textContent || ''));
     const head = el('tr');
     ['setting', 'qualified', 'earlier', 'later', 'notEntered'].forEach(key => {
       const th = el('th', key === 'setting' ? null : 'ca-hindsight-num', i18n.t(`ca.hindsight.col.${key}`));
@@ -459,8 +462,14 @@
       link.setAttribute('aria-label', i18n.t('ca.hindsight.useAria', text.planLabel(row.plan)));
       const action = el('td');
       action.append(link);
-      tr.append(name, el('td', 'ca-hindsight-num', row.qualifiedPercent == null ? '—' : `${row.qualifiedPercent}%`), halfCell(row.earlier),
-        halfCell(row.later), el('td', 'ca-hindsight-num', String(row.notEntered)), action);
+      // Each figure carries its column's name, which phones show beside it.
+      const labelled = (value, column) => {
+        const cell = el('td', 'ca-hindsight-num', value);
+        cell.dataset.label = i18n.t(`ca.hindsight.col.${column}`);
+        return cell;
+      };
+      tr.append(name, labelled(row.qualifiedPercent == null ? '—' : `${row.qualifiedPercent}%`, 'qualified'), halfCell(row.earlier, 'earlier'),
+        halfCell(row.later, 'later'), labelled(String(row.notEntered), 'notEntered'), action);
       body.append(tr);
     });
     table.append(thead, body);
@@ -468,7 +477,7 @@
     wrap.append(table);
     const notes = [el('p', 'ca-disclaimer', i18n.t('ca.hindsight.note'))];
     if (view.unstable) notes.unshift(el('p', 'ca-row-warning', i18n.t('ca.hindsight.unstable')));
-    result.replaceChildren(wrap, ...notes);
+    result.replaceChildren(about, wrap, ...notes);
   }
 
   if (hindsight) {
