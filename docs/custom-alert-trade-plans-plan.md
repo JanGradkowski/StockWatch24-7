@@ -2,8 +2,8 @@
 
 Date: 2026-11-27
 
-Status: proposed. Names marked *(new)* do not exist yet; every other class, method, column and file named here
-was checked in the current code (main `20c3f7e`).
+Status: built on the branch `custom-alert-trade-plans` (phases 1–5, 2026-11-29). Names marked *(new)* were added by
+it; the sections below describe what was built where it differs from the first draft.
 
 > **Review status (2026-11-29):** this plan won an independent comparison of four plans (7.65 of 10; the
 > runner-up scored 7.58). [The verdict](custom-alert-trade-plans-verdict.md), section (g), listed changes it needed
@@ -195,53 +195,66 @@ their own horizons. `SaveCommand` and `PreviewCommand` gain `JsonNode exitPlan` 
 `toJson` writes the normalized form, so two equal plans have equal text; that text is how results are grouped by
 settings.
 
-## Data model: `V109__custom_alert_exit_plans.sql`
+## Data model: `V109__custom_alert_trade_plans.sql`
 
 ```sql
--- An optional trade plan per alert (null: triggers are measured close to close only, as before).
+-- Stop losses and price targets for custom alerts: an optional trade plan per alert, and each trigger followed as a
+-- paper trade under the rules of service/ExitPlanPolicy (entry at the next open, not entered on a gap beyond the
+-- announced stop or target, stop first on an ambiguous candle, close at the follow-up window's last candle).
+-- Design: docs/custom-alert-trade-plans-plan.md. Triggers recorded before this migration have no plan row.
+
+-- The alert's plan as normalized JSON (service/ExitPlan); null: triggers are measured close to close only, as before.
 alter table custom_alerts add column exit_plan text check (exit_plan is null or length(exit_plan) <= 1000);
 
--- One plan per trigger, opened when the trigger is recorded and followed by later checks. Its settings are copied
--- from the alert, so editing the alert never rewrites a plan. Triggers from before plans have no row.
+-- One row per trigger whose alert had a plan. Its settings are copied from the alert, so editing the alert never
+-- rewrites a plan. Prices are on the candles' basis and are rescaled with them on a split; R and percentages are not.
 create table custom_alert_trade_plans (
     event_id bigint primary key references custom_alert_events(id) on delete cascade,
     plan_version varchar(16) not null check (plan_version = 'EXIT_PLAN_V1'),
-    spec text not null,                       -- the alert's exit_plan at the trigger (normalized JSON)
+    spec text not null check (length(spec) <= 1000),
     side varchar(4) not null check (side in ('BUY', 'SELL')),
     horizon_candles integer not null check (horizon_candles between 1 and 60),
     cost_bps integer not null check (cost_bps between 0 and 100),
     status varchar(16) not null check (status in ('UNAVAILABLE', 'AWAITING_FILL', 'ACTIVE', 'TARGET_REACHED',
                                                   'STOPPED', 'TIME_STOPPED', 'NOT_FILLED')),
-    reason varchar(32),                       -- code: why no plan / not entered / how it ended (worded on display)
+    -- A code: why there is no plan, why the trade was not entered, or how it ended (worded where it is shown).
+    reason varchar(32),
     atr double precision,
-    planned_entry double precision,           -- the trigger close, and the levels announced with it
+    -- Announced at the trigger close: the levels a notification could give.
+    planned_entry double precision,
     planned_stop double precision,
-    planned_target double precision,          -- null: time exit
-    fill_timestamp bigint,                    -- the next candle, entered or not
-    fill_open double precision,               -- its open (for NOT_FILLED: the open that prevented the entry)
-    entry_price double precision,             -- set only when the trade was entered
+    planned_target double precision,
+    -- The next candle, entered or not, and its open (for NOT_FILLED the open that prevented the entry).
+    fill_timestamp bigint,
+    fill_open double precision,
+    -- Set only once the trade was entered, at the levels rebuilt at that open.
+    entry_price double precision,
     stop_price double precision,
     target_price double precision,
-    uncapped_target_price double precision,   -- the reward/risk target before a nearer pivot capped it
+    uncapped_target_price double precision,
     reward_risk double precision,
     risk_atr double precision,
     risk_percent double precision,
     qualified boolean,
-    qualification varchar(32),                -- code: QUALIFIED or the first failed check
+    qualification varchar(32),
     exit_timestamp bigint,
     exit_price double precision,
     candles_held integer,
-    mark_price double precision,              -- latest close while ACTIVE
-    horizon_close double precision,           -- the close of t+H, for "held to the time limit"
-    return_percent double precision,          -- before costs; drives archive sorting
+    mark_price double precision,
+    mark_timestamp bigint,
+    -- The close of the window's last candle, for "held to the time limit".
+    horizon_close double precision,
+    return_percent double precision,
     r_gross double precision,
     r_net double precision,
-    updated_at timestamptz not null default current_timestamp,
+    updated_at timestamp with time zone not null default current_timestamp,
     constraint ck_custom_plan_levels check (status = 'UNAVAILABLE'
         or (planned_entry > 0 and planned_stop > 0 and qualified is not null and qualification is not null)),
     constraint ck_custom_plan_entry check ((status in ('ACTIVE', 'TARGET_REACHED', 'STOPPED', 'TIME_STOPPED'))
-        = (entry_price is not null)),
-    constraint ck_custom_plan_exit check ((status in ('TARGET_REACHED', 'STOPPED', 'TIME_STOPPED')) = (exit_price is not null))
+        = (entry_price is not null and stop_price > 0)),
+    constraint ck_custom_plan_exit check ((status in ('TARGET_REACHED', 'STOPPED', 'TIME_STOPPED'))
+        = (exit_price is not null and exit_timestamp is not null and r_net is not null)),
+    constraint ck_custom_plan_fill check (status <> 'NOT_FILLED' or (fill_timestamp is not null and reason is not null))
 );
 create index ix_custom_alert_trade_plans_open on custom_alert_trade_plans (event_id) where status in ('AWAITING_FILL', 'ACTIVE');
 ```
@@ -264,7 +277,7 @@ their plans; `AccountDataExportService` exports the plan rows; account and alert
 | `CustomAlertEngine` | `Target` gains `exitPlan` (read in `TARGETS`). `record(...)` calls `CustomAlertTradePlans.open` in the same transaction as the event insert, with the candles up to the trigger. `updateOutcomes(...)` calls `advance` after the forward returns, so a trigger found during a 60-candle catch-up is filled and resolved in that same check. `digestBody` adds plan lines; `sendDigest` passes the side and facts. |
 | `CustomAlertTradePlans` *(new)* | `advance` selects open plans of the stock and interval, then for each: fill if `AWAITING_FILL` and the next candle exists, re-run `resolve` from the entry candle over at most H candles, update the row. Re-running gives the same answer, so retries and missed-run replays (which load only candles before `scheduledFor`) are safe. A plan whose trigger candle is older than the 1,000 loaded candles reads stored history from 200 candles before it, once, the way `ScheduledAlertService.catchUpStaleSignals` does; while checks run this cannot happen (60 catch-up + 60 horizon ≪ 1,000). |
 | `CustomAlertService` | `save`/`update`/duplicate copy `exit_plan`; a plan edit does **not** bump `revision` (the rule is the same, so nothing re-baselines). `Performance` gains a `PlanResults` *(new)* part; `TriggerView` gains a `PlanView` *(new)*. |
-| `CustomAlertPreview` | Replays apply `followThrough` to each history point; `HistoryPoint` gains `rNet` and `planStatus`; `PreviewView` gains plan statistics and the levels a trigger at the latest close would get. |
+| `CustomAlertPreview` | `PreviewCommand` gains `exitPlan`; `PreviewView` gains `plan` (`PlanPreview`): the levels a trigger at the latest close would get, and the replayed triggers in counts only (triggers, entered, within the risk limits, not entered). No R: that would be ungated hindsight on one stock. |
 | `SignalArchiveQuery.customRows` | `left join custom_alert_trade_plans p on p.event_id = e.id`; `trade_return` = `coalesce(p.return_percent, case when p.status = 'NOT_FILLED' then 0 end, e.outcome_return)`; `is_open` = open plan, else `outcome_status = 'PENDING'`. Sorting and rendering keep using the same expression (`SignalOutcomeCoverageIntegrationTest`). |
 | `AlertNotificationService.sendCustomAlertToChannels` | Gains `direction` and `facts` parameters (today it passes null and `Map.of()`). The facts use names that `ChannelText.tradeFields` does not print (`planSide`, `planStopRule`, `planStopAtClose`, …), so no channel labels the trigger close as "Entry". |
 | `CustomAlertTriggerChart.ChartView` | Gains the plan's levels and entry/exit times. |
@@ -340,7 +353,7 @@ panel repeats every value, so the chart is never needed to read the result. Stat
 open", "Open · +0.4 R so far", "Not entered: the next candle opened below the stop (87.10)", "No plan: not enough
 history for the 14-candle ATR". Triggers without a plan show no panel.
 
-**Alert page** (`custom-alert.html`): a fourth KPI before *After N candles*:
+**Alert page** (`custom-alert.html`): a trade-plan figure as a full-width row under the three existing KPIs:
 
 ```
 ┌ Trade plan · Long · 2× ATR · no target ──────┐   (illustrative numbers)
@@ -364,16 +377,26 @@ needs no KPI line of its own.)
 **Dashboard**: the custom-alert trigger rows add one `hm-note` text, "Long plan · 1.85 R · projection only". No
 chart, no new query beyond a join already keyed by event id.
 
-**Email** (`digestBody`, one line per stock under "Conditions met"), translated through `server-labels.txt`:
-"Trade plan: buy at the next open · stop 2× ATR below the entry (88.73 if it opens at 95.72) · target 108.64,
-capped by resistance (1.85 R) · projection only." A time exit reads "…· no target: closes after 10 candles ·
-qualified". The closing line stays "Informational only, not financial advice."
+**Email** (`CustomAlertEngine.planLines`, under "Conditions met" for each stock's latest trigger), one line each so
+`server-labels.txt` translates them:
+
+```
+Trade plan: buy at the next open
+Stop: 2 × ATR below the entry (88.73 if it opens at 95.72)
+Target: 108.64, capped by a nearer resistance (1.85 R)        or: Target: none, the trade closes at the close of candle 10 after the trigger
+Projection only: the capped target is below the reward/risk you chose.        or: Within the interval's risk limits.
+```
+
+A trigger without a possible trade says why ("No trade for this trigger: not enough history for the 14-candle
+ATR."). The closing line stays "Informational only, not financial advice."
 
 **Telegram, push, Discord, webhook**: they carry the same body text. The digest's `AlertNotice` gets `direction`
 = the alert's side (BUY/SELL; null for alerts without a plan), so a channel set to buys only skips short plans,
-which custom alerts could not offer before; the builder says so. A single-stock digest also gets the facts
-`planSide`, `planStopRule` (`ATR_2`, `PERCENT_5`, `STRUCTURE_10`), `planStopAtClose`, `planTarget` (absent for a
-time exit), `planQualified`, `entryReference` (`NEXT_OPEN`) and `horizonCandles`. None of them is a name
+which custom alerts could not offer before; the builder says so. A digest whose triggers do not all share one plan
+side keeps a null direction and goes to every channel, as before. A single-stock digest also gets the facts
+`planSide`, `planStopRule` (`ATR_2`, `PERCENT_5`, `STRUCTURE_10`), `planTargetRule` (`TIME`, `RR_2`),
+`planStopAtClose`, `planTarget` (absent for a time exit), `planQualified`, `planStatus`, `entryReference`
+(`NEXT_OPEN`) and `horizonCandles`. None of them is a name
 `ChannelText.tradeFields` prints, so Telegram, push and Discord never show a trigger close labelled "Entry"; the
 webhook's `alert` object carries them (additive, so its `version` stays 1). No message is sent when a plan ends
 (open question 2).
@@ -386,7 +409,7 @@ shared `custom-alerts/reference.md`: it goes into every prompt and the Polish st
 
 ## Results in R
 
-Per alert, `CustomAlertTradePlans.summary` runs one aggregate over plan rows of non-deleted triggers whose `spec`
+Per alert, `CustomAlertTradePlans.results` reads the plan rows of non-deleted triggers and counts those whose `spec`
 and `horizon_candles` equal the alert's current settings:
 
 - **Headline**: qualified trades that ended, from triggers recorded after the alert was saved, **one position
@@ -418,27 +441,33 @@ that many, which is a reason to build this last and keep it gated.
 
 ```
 Other stop and target settings, in hindsight                     (illustrative numbers)
-On this alert's own 142 completed triggers, long. Earlier half: 4 Sep – 14 Oct · later half: 15 Oct – 24 Nov.
-Setting                 Qualified   Earlier: trades · mean R   Later: trades · mean R   Not entered
-Your plan: 2× ATR, 2 R     58%          40 · −0.21 R              42 · +0.05 R              2   [Use]
-1.5× ATR, 2 R              61%          43 · −0.30 R              44 · −0.02 R              2   [Use]
-3× ATR, 2 R                35%          25 · −0.12 R              24 · −0.19 R              1   [Use]
-2× ATR, 3 R                41%          29 · −0.25 R              30 · +0.11 R              2   [Use]
-2× ATR, time exit          88%          62 · −0.08 R              63 · −0.04 R              0   [Use]
-5% stop, 2 R               70%          49 · −0.16 R              50 · −0.07 R              1   [Use]
-10-candle low, 2 R         66%          47 · −0.44 R              46 · −0.35 R              3   [Use]
+Buying on this alert's own 142 completed triggers. Earlier half: 4 Sep – 14 Oct; later half: 15 Oct – 24 Nov.
+Setting                       Within risk limits   Earlier: trades · mean   Later: trades · mean   Not entered
+Buy · 3% stop · no target       (your plan)  97%     40 · −0.21 R             42 · +0.05 R            2   [Use]
+Buy · 2× ATR · no target                    100%     43 · −0.30 R             44 · −0.02 R            2   [Use]
+Buy · 1.5× ATR · no target                  100%     45 · −0.12 R             44 · −0.19 R            1   [Use]
+Buy · 2.5× ATR · no target                   98%     41 · −0.25 R             40 · +0.11 R            2   [Use]
+Buy · 2× ATR · 2 R target                    14%      7 · —                    9 · —                  5   [Use]
+Buy · 5% stop · no target                    93%     49 · −0.16 R             50 · −0.07 R            1   [Use]
+Buy · 10-candle low · no target              88%     47 · −0.44 R             46 · −0.35 R            3   [Use]
 These settings were tried on past triggers after the fact. A row that looks best here was picked by looking at
 the results and will probably do worse on future triggers; a setting that only works in one half is likely noise.
 Informational, not financial advice.
 ```
 
-- Computed on request (a **Show** button, `GET /api/custom-alerts/{id}/exit-comparison` *(new)*, owner-checked and
-  rate-limited like the preview) by `CustomAlertExitComparison` *(new)*: the newest 1,000 completed triggers
-  (with or without a stored plan), stored candles only, `ExitPlanPolicy.followThrough` per setting. About 140k bar
-  checks for 1,000 triggers × 7 rows: well under a second; memoized per alert until a new trigger completes.
-- A fixed menu of six settings plus the user's own plan; rows always in this order, never sorted or highlighted
-  by result. The halves split at the median trigger date. An alert without a plan picks the side in the table.
-- **Use** opens the builder with that plan filled in; nothing changes until **Save**, and only new triggers use it.
+- Computed on request (a **Show** button, `GET /api/custom-alerts/{id}/exit-comparison`, owner-checked, with its
+  own rate limit of 20 a minute) by `CustomAlertExitComparison`: the newest 1,000 completed triggers recorded after
+  the alert was saved (with or without a stored plan), stored candles only, `ExitPlanPolicy.followThrough` per
+  setting, counted like the headline (qualified, ended, one position per stock; no mean below 10). Kept per alert
+  until another trigger completes.
+- A fixed menu of six settings (2×, 1.5× and 2.5× ATR with no target; 2× ATR with a 2 R target; a 5% stop; the
+  10-candle low or high), with the user's own plan first when it is not one of them; rows always in this order,
+  never sorted or highlighted by result. 2.5× rather than 3× ATR: a stop of exactly the daily ceiling is rounded
+  against the trader and lands just past it, so a 3× row would always read 0% within the limits. The halves split
+  at the median trigger. An alert without a plan picks the side above the table.
+- The gate is configurable (`custom-alerts.hindsight.minimum-triggers`, default 100; `minimum-days`, default 20).
+- **Use** opens the builder with that plan filled in (`?plan=`); nothing changes until **Save**, and only new
+  triggers use it.
 
 ## Language, learning mode, accessibility and performance
 

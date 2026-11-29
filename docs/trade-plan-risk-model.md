@@ -95,3 +95,19 @@ The diagnostic separates dates before 2019 from 2019 onward. Cached samples were
 
 
 The checked-in [17 September 2026 diagnostic](trade-plan-validation-2026-09-17.md) covers eight cached symbols. Later-period mean net R for candlesticks changed from -0.533 to -0.361 daily, +0.319 to +0.343 weekly, and +0.217 to -0.401 monthly (only three completed refined monthly trades). Almost all harmonic proposals were filtered out, leaving one daily and one weekly completed trade. This is mixed, sparse evidence; improved predictive accuracy and an optimal acceptance rate have not been established.
+
+## Custom alert trade plans (`EXIT_PLAN_V1`)
+
+Custom alerts can follow each trigger as a paper trade with a plan the user chooses: a side, a stop (an ATR
+multiple, a fixed percent, or the last N candles' lowest low or highest high plus the interval's ATR buffer) and
+either no target (the trade closes at the end of the alert's follow-up window) or a reward/risk target capped by the
+nearer confirmed pivot, as above. The rules live in `ExitPlanPolicy` and reuse `TradeRiskPolicy` (ATR, pivots,
+buffer, adverse rounding, the interval risk ceilings above) and `TradeOutcomePolicy`; equivalence tests pin its
+levels to `CandlestickSignalLifecyclePolicy.planAtStop` and its resolution to `resolveProtective`.
+
+One deliberate difference from `CANDLE_RR_V5`: the next open is checked against the stop and target **announced at
+the trigger close** before the levels are rebuilt at that open. V5 rebuilds a fixed-percent stop from the open first,
+so a gap through that stop can never make its plan "not filled"; for custom alerts a gap beyond the announced stop or
+target means the trade is not entered. After a valid open, ATR and percent stops are rebuilt so the risk stays
+k × ATR or p % of the real entry. Candlestick behaviour is unchanged. Results are R after 10 basis points per side.
+Design and counting rules: [custom-alert-trade-plans-plan.md](custom-alert-trade-plans-plan.md).
