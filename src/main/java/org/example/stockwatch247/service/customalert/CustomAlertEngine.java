@@ -110,7 +110,7 @@ public class CustomAlertEngine {
     /** One alert covering one stock on one of its intervals, with where its state stands. */
     record Target(long alertId, TimeInterval interval, long userId, String name, String definition, int revision, String triggerMode,
                   int quietCandles, int outcomeCandles, boolean emailEnabled, Integer stateRevision, Long lastEvaluated,
-                  Boolean lastResult, Long lastTriggered, boolean triggeredOnce, boolean notifyOnBaseline) {
+                  Boolean lastResult, Long lastTriggered, boolean triggeredOnce, boolean notifyOnBaseline, String exitPlan) {
         boolean needsBaseline() {
             return stateRevision == null || stateRevision != revision || lastEvaluated == null;
         }
@@ -120,7 +120,7 @@ public class CustomAlertEngine {
             select a.id, a.user_id, a.name, a.definition, a.revision, a.trigger_mode, a.quiet_candles, a.outcome_candles,
                    a.email_enabled, s.revision state_revision, s.last_evaluated_timestamp, s.last_result,
                    s.last_triggered_timestamp, coalesce(s.triggered_once, false) triggered_once,
-                   coalesce(s.notify_on_baseline, false) notify_on_baseline
+                   coalesce(s.notify_on_baseline, false) notify_on_baseline, a.exit_plan
             from custom_alert_effective_targets t
             join custom_alerts a on a.id = t.alert_id
             left join custom_alert_states s on s.alert_id = t.alert_id and s.stock_asset_id = t.stock_asset_id and s.interval = ?
@@ -134,7 +134,7 @@ public class CustomAlertEngine {
                 row.getBoolean("email_enabled"), (Integer) row.getObject("state_revision"),
                 (Long) row.getObject("last_evaluated_timestamp"), (Boolean) row.getObject("last_result"),
                 (Long) row.getObject("last_triggered_timestamp"), row.getBoolean("triggered_once"),
-                row.getBoolean("notify_on_baseline")), interval.name(), assetId, interval.name());
+                row.getBoolean("notify_on_baseline"), row.getString("exit_plan")), interval.name(), assetId, interval.name());
     }
 
     // ------------------------------------------------------------------ scheduled checks
@@ -180,6 +180,13 @@ public class CustomAlertEngine {
     @Autowired(required = false)
     void configureSharedStore(SharedAnalysisStore sharedStore) {
         this.sharedStore = sharedStore;
+    }
+
+    private CustomAlertTradePlans tradePlans;
+
+    @Autowired(required = false)
+    void configureTradePlans(CustomAlertTradePlans tradePlans) {
+        this.tradePlans = tradePlans;
     }
 
     /**
@@ -293,7 +300,8 @@ public class CustomAlertEngine {
                 target.revision(), target.triggerMode(), target.quietCandles(), target.outcomeCandles(), target.emailEnabled(),
                 row.getInt("revision"), (Long) row.getObject("last_evaluated_timestamp"), (Boolean) row.getObject("last_result"),
                 (Long) row.getObject("last_triggered_timestamp"), row.getBoolean("triggered_once"),
-                row.getBoolean("notify_on_baseline")), target.alertId(), assetId, target.interval().name()).stream().findFirst().orElse(null);
+                row.getBoolean("notify_on_baseline"), target.exitPlan()), target.alertId(), assetId, target.interval().name())
+                .stream().findFirst().orElse(null);
         // The stock stopped being covered since the targets were read.
         if (current == null) return 0;
         List<Candle> candles = data.candles();
@@ -443,6 +451,10 @@ public class CustomAlertEngine {
                 result.matchedConditions(), result.totalConditions(), target.outcomeCandles(),
                 target.emailEnabled() ? "PENDING" : "NONE");
         if (inserted.isEmpty()) return false;
+        // With a trade plan the trigger is also followed as a paper trade, announced at this close.
+        if (tradePlans != null && target.exitPlan() != null) {
+            tradePlans.open(inserted.getFirst(), target.exitPlan(), target.outcomeCandles(), data.candles(), index, target.interval());
+        }
         db.update("update custom_alerts set last_triggered_at = current_timestamp where id = ?", target.alertId());
         log.info("Custom alert {} triggered for {} on {} candle {}", target.alertId(), data.asset().getTickerSymbol(), target.interval(),
                 candle.getTimestamp());
@@ -451,7 +463,10 @@ public class CustomAlertEngine {
 
     // ------------------------------------------------------------------ outcomes
 
-    /** Fills in the price change after each pending trigger of this stock as later candles complete. */
+    /**
+     * Fills in the price change after each pending trigger of this stock as later candles complete, and moves the
+     * trades of triggers with a trade plan on: filled at the next open, then followed to the stop, target or window end.
+     */
     private void updateOutcomes(StockAsset asset, TimeInterval interval, CustomAlertFactsLoader.StockData loaded) {
         List<Object[]> pending = db.query("""
                 select e.id, e.candle_timestamp, e.close_price, e.outcome_candles from custom_alert_events e
@@ -459,9 +474,20 @@ public class CustomAlertEngine {
                 order by e.id limit 500
                 """, (row, index) -> new Object[]{row.getLong(1), row.getLong(2), row.getDouble(3), row.getInt(4)},
                 asset.getId(), interval.name());
-        if (pending.isEmpty()) return;
+        boolean trades = tradePlans != null && tradePlans.hasOpen(asset.getId(), interval);
+        if (pending.isEmpty() && !trades) return;
         CustomAlertFactsLoader.StockData data = loaded != null ? loaded : facts.load(asset, interval, null);
         List<Candle> candles = data.candles();
+        measure(pending, candles);
+        if (trades) {
+            try (var stage = org.example.stockwatch247.service.CheckTimings.enter("custom alerts: trade plans")) {
+                tradePlans.advance(asset, interval, candles);
+            }
+        }
+    }
+
+    private void measure(List<Object[]> pending, List<Candle> candles) {
+        if (pending.isEmpty()) return;
         Map<Long, Integer> indexByTime = new HashMap<>();
         for (int at = 0; at < candles.size(); at++) indexByTime.put(candles.get(at).getTimestamp(), at);
         for (Object[] event : pending) {
