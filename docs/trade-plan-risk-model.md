@@ -110,4 +110,6 @@ the trigger close** before the levels are rebuilt at that open. V5 rebuilds a fi
 so a gap through that stop can never make its plan "not filled"; for custom alerts a gap beyond the announced stop or
 target means the trade is not entered. After a valid open, ATR and percent stops are rebuilt so the risk stays
 k × ATR or p % of the real entry. Candlestick behaviour is unchanged. Results are R after 10 basis points per side.
+A plan saved after some triggers is replayed on them from the stored candles under exactly these rules (V110); those
+results are marked as replayed, because nobody could have followed them at the time.
 Design and counting rules: [custom-alert-trade-plans-plan.md](custom-alert-trade-plans-plan.md).

@@ -84,6 +84,7 @@
       <strong class="ca-kpi-value is-pending" th:unless="${r.showMean()}"
               th:text="${r.counted() == 0} ? #{customAlerts.kpi.tradeNone} : #{customAlerts.kpi.tradeTooFew(${r.counted()}, ${T(org.example.stockwatch247.service.customalert.CustomAlertTradePlans.PlanResults).MINIMUM})}">Too few trades for an average yet (4 of 10)</strong>
       <span class="ca-kpi-note" th:if="${r.counted() > 0}" th:text="${r.targetKind() == 'TIME'} ? #{customAlerts.kpi.tradeCountsTime(${r.counted()}, ${r.stops()}, ${r.timeExits()})} : #{customAlerts.kpi.tradeCounts(${r.counted()}, ${r.stops()}, ${r.targets()}, ${r.timeExits()})}">21 counted · 9 stopped · 0 target · 12 time exit</span>
+      <span class="ca-kpi-note" th:if="${r.replayed() > 0}" th:text="#{customAlerts.kpi.tradeReplayed(${r.replayed()}, ${r.live()})}">12 replayed after the fact · 9 followed live. Replayed results are hindsight: a plan tuned to past triggers usually does worse on new ones.</span>
       <span class="ca-kpi-note" th:if="${r.showMean() and r.holdNetR() != null}"
             th:with="held=${#messages.msg('customAlerts.trade.r', (r.holdNetR() >= 0 ? '+' : '−') + #numbers.formatDecimal(T(java.lang.Math).abs(r.holdNetR()), 1, 'DEFAULT', 2, 'DEFAULT'))}"
             th:text="${r.holdCount() == r.counted()} ? #{customAlerts.kpi.tradeHeld(${held})} : #{customAlerts.kpi.tradeHeldFew(${held}, ${r.holdCount()})}">Held to the time limit instead: −0.08 R · not trading: 0 R</span>
@@ -228,8 +229,7 @@
                       th:text="${tp.active() ? #messages.msg('customAlerts.alert.trade.open', rText)
                         : (tp.projection() ? #messages.msg('customAlerts.alert.trade.projection', rText)
                         : #messages.msg('customAlerts.alert.trade.ended', rText, #messages.msg('customAlerts.alert.trade.exit.' + tp.status())))}">−0.30 R · time exit</span>
-                <small class="ca-cell-note" th:if="${alert.plan() == null or tp.spec() != alert.plan().text() or tp.horizon() != alert.outcomeCandles()}"
-                       th:text="#{customAlerts.alert.trade.otherSettings}">Earlier settings</small>
+                <small class="ca-cell-note" th:if="${tp.replayed()}" th:text="#{customAlerts.alert.trade.replayed}">Replayed</small>
               </th:block>
               <span th:if="${tp != null and tp.awaitingFill()}" class="ca-change is-waiting" th:text="#{customAlerts.alert.trade.waits}">Waits for the open</span>
               <span th:if="${tp != null and tp.notFilled()}" class="ca-change is-pending" th:text="#{customAlerts.alert.trade.notEntered}">Not entered</span>

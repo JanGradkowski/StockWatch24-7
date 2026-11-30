@@ -947,7 +947,7 @@
       keys.push(el('span', 'ca-chart-key forward', i18n.plural('ca.chart.forwardKey', forward.at(-1), counts)));
     }
     if ([...others.values()].some(other => indexOf.has(Number(other.candle)))) keys.push(el('span', 'ca-chart-key other', i18n.t('ca.chart.others')));
-    if (trade) keys.push(el('span', 'ca-chart-key trade', i18n.t('ca.chart.tradeKey')));
+    if (trade) keys.push(el('span', 'ca-chart-key trade', i18n.t(trade.replayed ? 'ca.chart.tradeKeyReplayed' : 'ca.chart.tradeKey')));
     legend.replaceChildren(...chips, ...keys);
 
     // Pointing at a condition, on the chart or in "Why it triggered", lights up both, and its brackets and frames.

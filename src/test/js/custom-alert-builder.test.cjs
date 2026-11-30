@@ -253,8 +253,11 @@ async function planBuilder(template) {
   return { dom, window, doc, plan, side, choose, warnings, summary, sent };
 }
 
-/** The builder editing saved alert 7 (no trade plan), with step 4 folding like on the page, opened with {@code query}. */
-async function editBuilder(query) {
+/**
+ * The builder editing saved alert 7 (no trade plan unless {@code saved} says otherwise), with step 4 folding like on the
+ * page, opened with {@code query}.
+ */
+async function editBuilder(query, saved = {}) {
   const plan = `<section data-ca-step="plan" data-ca-collapsible><div data-ca-step-summary hidden><p data-ca-step-summary-text></p>
     <button type="button" data-ca-step-edit>Edit</button></div><div data-ca-step-body><p data-ca-outcome-hint></p><div data-ca-plan></div></div></section>`;
   const dom = new JSDOM(PAGE.replace(' data-start-template="TEMPLATE"', ' data-alert-id="7"').replace('<div data-ca-targets>', `${plan}<div data-ca-targets>`),
@@ -265,7 +268,7 @@ async function editBuilder(query) {
   const alert = { id: 7, name: 'Breakout', description: '', intervals: ['DAILY'], triggerMode: 'BECOMES_TRUE', quietCandles: 0,
     outcomeCandles: 10, emailEnabled: true, exitPlan: null, targets: [],
     definition: { version: 1, match: 'ALL', groups: [{ id: 'g1', match: 'ALL', conditions: [{ id: 'c1', kind: 'VALUE',
-      subject: { kind: 'PRICE', field: 'CLOSE' }, operator: 'ABOVE', compare: { kind: 'VALUE', value: 105 } }] }] } };
+      subject: { kind: 'PRICE', field: 'CLOSE' }, operator: 'ABOVE', compare: { kind: 'VALUE', value: 105 } }] }] }, ...saved };
   window.fetch = async url => {
     const value = url.includes('/catalog') ? CATALOG : url.includes('/preview')
       ? { available: false, unavailableReason: 'Choose a stock to test the rule on.', coverage: null, conditions: [], groups: [] }
@@ -277,8 +280,33 @@ async function editBuilder(query) {
     window.eval(fs.readFileSync(`src/main/resources/static/js/${file}.js`, 'utf8'));
   }
   await settle();
-  return { dom, doc: window.document, section: () => window.document.querySelector('[data-ca-step="plan"]') };
+  return { dom, window, doc: window.document, section: () => window.document.querySelector('[data-ca-step="plan"]') };
 }
+
+test('a plan saved on an alert with triggers says it applies to those triggers too', async () => {
+  const past = () => page.doc.querySelector('.ca-plan-past')?.textContent;
+  let page = await editBuilder('', { triggers: 19 });
+  assert.equal(past(), undefined, 'no plan, nothing to apply');
+  const choose = value => {
+    const input = page.doc.querySelector(`input[name="ca-plan-side"][value="${value}"]`);
+    input.checked = true;
+    input.dispatchEvent(new page.window.Event('change'));
+  };
+  choose('LONG');
+  assert.equal(past(), "Saving also applies this plan to the alert's 19 past triggers, worked out after the fact.");
+  choose('NONE');
+  assert.equal(past(), undefined);
+  page.dom.window.close();
+
+  page = await editBuilder('', { triggers: 1, exitPlan: { version: 1, side: 'LONG', stop: { kind: 'ATR', multiple: 2 }, target: { kind: 'TIME' } } });
+  assert.equal(past(), "Saving also applies this plan to the alert's 1 past trigger, worked out after the fact.");
+  page.dom.window.close();
+
+  page = await editBuilder('', { triggers: 0 });
+  choose('LONG');
+  assert.equal(past(), undefined, 'an alert without triggers has nothing to apply it to');
+  page.dom.window.close();
+});
 
 test('"Add a trade plan" from a trigger page opens the folded plan step of a saved alert', async () => {
   const plain = await editBuilder('');

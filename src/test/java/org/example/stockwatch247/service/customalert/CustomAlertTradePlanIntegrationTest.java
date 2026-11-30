@@ -209,7 +209,7 @@ class CustomAlertTradePlanIntegrationTest {
     }
 
     @Test
-    void aPlanEditAppliesToNewTriggersOnlyAndDoesNotStartTheRuleAgain() {
+    void aPlanEditIsAppliedToTheTriggersSoFarAndDoesNotStartTheRuleAgain() {
         User owner = user();
         String symbol = stock();
         calm(symbol);
@@ -218,7 +218,9 @@ class CustomAlertTradePlanIntegrationTest {
         engine.establishBaselines();
         candle(symbol, 101, 106, 100.5, 106);
         engine.evaluate(symbol, TimeInterval.DAILY, null);
-        String firstSpec = (String) plan(alert.id()).get("spec");
+        var announced = plan(alert.id());
+        String firstSpec = (String) announced.get("spec");
+        assertThat(announced.get("origin")).isEqualTo("LIVE");
         int revision = jdbc.queryForObject("select revision from custom_alerts where id = ?", Integer.class, alert.id());
 
         String shortPlan = "{\"side\":\"SHORT\",\"stop\":{\"kind\":\"STRUCTURE\",\"candles\":5}}";
@@ -226,19 +228,166 @@ class CustomAlertTradePlanIntegrationTest {
         assertThat(jdbc.queryForObject("select revision from custom_alerts where id = ?", Integer.class, alert.id())).isEqualTo(revision);
         assertThat(jdbc.queryForObject("select last_evaluated_timestamp is not null from custom_alert_states where alert_id = ?",
                 Boolean.class, alert.id())).as("no new baseline").isTrue();
-        assertThat(plan(alert.id()).get("spec")).isEqualTo(firstSpec);
+        var replayed = plan(alert.id());
+        assertThat(replayed.get("spec")).isEqualTo(ExitPlan.parse(json.readTree(shortPlan)).text());
+        assertThat(replayed.get("side")).isEqualTo("SELL");
+        assertThat(replayed.get("origin")).isEqualTo("REPLAY");
+        // What was announced at the trigger close under the first plan stays readable.
+        assertThat(replayed.get("sent_spec")).isEqualTo(firstSpec);
+        assertThat(replayed.get("sent_stop")).isEqualTo(announced.get("planned_stop"));
+        assertThat(replayed.get("sent_entry")).isEqualTo(announced.get("planned_entry"));
 
-        // An update that leaves the field out keeps the plan; JSON null removes it.
+        // An update that leaves the field out keeps the plan (and its trades); JSON null removes both.
         alerts.update(owner, alert.id(), new SaveCommand("Breakout", "", List.of("DAILY"), json.readTree(CLOSE_ABOVE_105), "BECOMES_TRUE",
                 0, 3, false, null, false, true, null));
         assertThat(alerts.get(owner, alert.id()).plan()).isEqualTo(ExitPlan.parse(json.readTree(shortPlan)));
+        assertThat(plan(alert.id()).get("updated_at")).isEqualTo(replayed.get("updated_at"));
         alerts.update(owner, alert.id(), command(list, "null", 3));
         assertThat(alerts.get(owner, alert.id()).plan()).isNull();
         assertThat(alerts.get(owner, alert.id()).exitPlan()).isNull();
+        assertThat(trades(alert.id())).as("no plan, no trades").isZero();
 
         // A copy keeps the plan.
         alerts.update(owner, alert.id(), command(list, shortPlan, 3));
         assertThat(alerts.duplicate(owner, alert.id(), null).plan()).isEqualTo(ExitPlan.parse(json.readTree(shortPlan)));
+    }
+
+    private int trades(long alertId) {
+        return jdbc.queryForObject("""
+                select count(*) from custom_alert_trade_plans p join custom_alert_events e on e.id = p.event_id where e.alert_id = ?
+                """, Integer.class, alertId);
+    }
+
+    @Test
+    void aPlanSavedAfterTheTriggersIsWorkedOutOnThemAsALiveTradeWouldHaveGone() {
+        User owner = user();
+        String symbol = stock();
+        calm(symbol);
+        long list = watchlist(owner, symbol);
+        var alert = alerts.create(owner, command(list, null, 3));
+        engine.establishBaselines();
+        candle(symbol, 101, 106, 100.5, 106);
+        int triggerIndex = written.size() - 1;
+        engine.evaluate(symbol, TimeInterval.DAILY, null);
+        candle(symbol, 106.5, 107.5, 105.5, 107);
+        candle(symbol, 107, 108, 106, 107.5);
+        candle(symbol, 107.5, 109, 107, 108.5);
+        engine.evaluate(symbol, TimeInterval.DAILY, null);
+        assertThat(trades(alert.id())).as("no plan yet").isZero();
+        var emails = jdbc.queryForList("select id, email_status, read_at from custom_alert_events where alert_id = ? order by id", alert.id());
+
+        alerts.update(owner, alert.id(), command(list, LONG_ATR_TIME, 3));
+        var row = plan(alert.id());
+        var expected = ExitPlanPolicy.followThrough(ExitPlan.parse(json.readTree(LONG_ATR_TIME)), written, triggerIndex,
+                TimeInterval.DAILY, 3, null);
+        assertThat(row.get("origin")).isEqualTo("REPLAY");
+        assertThat(row.get("sent_spec")).as("nothing was announced at the time").isNull();
+        assertThat(row.get("status")).isEqualTo(expected.status().name());
+        assertThat(number(row, "planned_stop")).isEqualTo(expected.announced().stop());
+        assertThat(number(row, "entry_price")).isEqualTo(expected.entered().entry());
+        assertThat(number(row, "stop_price")).isEqualTo(expected.entered().stop());
+        assertThat(number(row, "exit_price")).isEqualTo(expected.resolution().exitPrice());
+        assertThat(number(row, "r_net")).isCloseTo(expected.netR(ExitPlanPolicy.COST_BPS), within(1e-4));
+        assertThat(row.get("qualified")).isEqualTo(expected.qualified());
+        assertThat(jdbc.queryForList("select id, email_status, read_at from custom_alert_events where alert_id = ? order by id", alert.id()))
+                .as("a replay notifies no one").isEqualTo(emails);
+
+        // The headline counts it, and says it was worked out after the fact.
+        var results = tradePlans.results(alert.id(), ExitPlan.parse(json.readTree(LONG_ATR_TIME)), 3);
+        assertThat(results.counted()).isEqualTo(1);
+        assertThat(results.replayed()).isEqualTo(1);
+        assertThat(results.live()).isZero();
+        assertThat(results.otherPlans()).isZero();
+
+        // A longer follow-up window is worked out again.
+        alerts.update(owner, alert.id(), command(list, LONG_ATR_TIME, 5));
+        assertThat(((Number) plan(alert.id()).get("horizon_candles")).intValue()).isEqualTo(5);
+        assertThat(plan(alert.id()).get("status")).as("the fifth candle is still to come").isEqualTo("ACTIVE");
+    }
+
+    @Test
+    void goingBackToThePlanThatWasAnnouncedMakesTheTradeLiveAgain() {
+        User owner = user();
+        String symbol = stock();
+        calm(symbol);
+        long list = watchlist(owner, symbol);
+        var alert = alerts.create(owner, command(list, LONG_ATR_TIME, 3));
+        engine.establishBaselines();
+        candle(symbol, 101, 106, 100.5, 106);
+        engine.evaluate(symbol, TimeInterval.DAILY, null);
+        candle(symbol, 106.5, 107.5, 105.5, 107);
+        candle(symbol, 107, 108, 106, 107.5);
+        candle(symbol, 107.5, 109, 107, 108.5);
+        engine.evaluate(symbol, TimeInterval.DAILY, null);
+        var live = plan(alert.id());
+        assertThat(live.get("status")).isEqualTo("TIME_STOPPED");
+
+        alerts.update(owner, alert.id(), command(list, "{\"side\":\"LONG\",\"stop\":{\"kind\":\"PERCENT\",\"percent\":3},"
+                + "\"target\":{\"kind\":\"REWARD_RISK\",\"multiple\":1}}", 3));
+        assertThat(plan(alert.id()).get("origin")).isEqualTo("REPLAY");
+        assertThat(plan(alert.id()).get("sent_stop")).isEqualTo(live.get("planned_stop"));
+
+        alerts.update(owner, alert.id(), command(list, LONG_ATR_TIME, 3));
+        var back = plan(alert.id());
+        assertThat(back.get("origin")).isEqualTo("LIVE");
+        assertThat(back.get("sent_spec")).isNull();
+        for (String column : List.of("spec", "status", "reason", "planned_entry", "planned_stop", "entry_price", "stop_price",
+                "exit_price", "exit_timestamp", "candles_held", "r_net", "qualified", "horizon_close")) {
+            assertThat(back.get(column)).as(column).isEqualTo(live.get(column));
+        }
+    }
+
+    @Test
+    void aReplayedTradeStillOpenIsCarriedOnByTheChecks() {
+        User owner = user();
+        String symbol = stock();
+        calm(symbol);
+        long list = watchlist(owner, symbol);
+        var alert = alerts.create(owner, command(list, null, 3));
+        engine.establishBaselines();
+        candle(symbol, 101, 106, 100.5, 106);
+        engine.evaluate(symbol, TimeInterval.DAILY, null);
+        alerts.update(owner, alert.id(), command(list, LONG_ATR_TIME, 3));
+        assertThat(plan(alert.id()).get("status")).as("the next open is still to come").isEqualTo("AWAITING_FILL");
+
+        candle(symbol, 106.5, 107.5, 105.5, 107);
+        engine.evaluate(symbol, TimeInterval.DAILY, null);
+        var entered = plan(alert.id());
+        assertThat(entered.get("status")).isEqualTo("ACTIVE");
+        assertThat(number(entered, "entry_price")).isEqualTo(106.5);
+        assertThat(entered.get("origin")).isEqualTo("REPLAY");
+    }
+
+    @Test
+    void savingAPlanOnAnAlertWithManyTriggersStaysQuick() {
+        User owner = user();
+        String first = stock();
+        long list = watchlist(owner, first);
+        var alert = alerts.create(owner, command(list, null, 10));
+        // 50 stocks with 300 daily candles each, and 40 triggers on each: 2,000 triggers.
+        List<String> symbols = new ArrayList<>();
+        for (int s = 0; s < 50; s++) symbols.add(s == 0 ? first : stock());
+        for (String symbol : symbols) {
+            jdbc.update("""
+                    insert into candles (symbol, time_interval, timestamp, open_price, high_price, low_price, close_price, volume, updated_at)
+                    select ?, '1d', ? + d * 86400, 100 + sin(d / 7.0) * 5, 102 + sin(d / 7.0) * 5, 98 + sin(d / 7.0) * 5,
+                           100.5 + sin(d / 7.0) * 5, 1000000, current_timestamp from generate_series(0, 299) d
+                    """, symbol, START);
+            jdbc.update("""
+                    insert into custom_alert_events (alert_id, stock_asset_id, interval, candle_timestamp, kind, close_price, revision,
+                                                     rule_text, evidence, matched_conditions, total_conditions, outcome_candles, outcome_status)
+                    select ?, s.id, 'DAILY', ? + d * 86400, 'TRIGGERED', 100, 1, 'rule', '{}', 1, 1, 10, 'COMPLETE'
+                    from stock_assets s, generate_series(20, 254, 6) d where s.ticker_symbol = ? limit 40
+                    """, alert.id(), START, symbol);
+        }
+        assertThat(jdbc.queryForObject("select count(*) from custom_alert_events where alert_id = ?", Integer.class, alert.id()))
+                .isEqualTo(2_000);
+        long started = System.nanoTime();
+        alerts.update(owner, alert.id(), command(list, LONG_ATR_TIME, 10));
+        long millis = (System.nanoTime() - started) / 1_000_000;
+        assertThat(trades(alert.id())).isEqualTo(2_000);
+        assertThat(millis).as("saving with 2,000 past triggers took %d ms", millis).isLessThan(5_000);
+        System.out.println("REPLAYTIMING 2000 triggers, 50 stocks: " + millis + " ms");
     }
 
     @Test

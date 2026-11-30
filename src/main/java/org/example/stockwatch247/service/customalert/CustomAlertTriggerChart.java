@@ -91,17 +91,19 @@ public class CustomAlertTriggerChart {
 
     /**
      * An entered trade's levels from its entry candle ({@code from}) to its exit candle, or the latest one while it runs
-     * ({@code to}). {@code target} is null for a time exit; {@code exit} is the exit price once it ended.
+     * ({@code to}). {@code target} is null for a time exit; {@code exit} is the exit price once it ended; {@code replayed}
+     * is true when it was worked out after the fact with the alert's current plan.
      */
     @JsonInclude(JsonInclude.Include.NON_NULL)
-    public record TradeView(String side, double entry, double stop, Double target, long from, long to, Double exit, String status) { }
+    public record TradeView(String side, double entry, double stop, Double target, long from, long to, Double exit, String status,
+                            Boolean replayed) { }
 
     private TradeView trade(long eventId) {
         var plan = tradePlans == null ? null : tradePlans.forTrigger(eventId);
         if (plan == null || !plan.entered() || plan.fillTimestamp() == null) return null;
         Long to = plan.exitTimestamp() != null ? plan.exitTimestamp() : plan.markTimestamp();
         return new TradeView(plan.isLong() ? "BUY" : "SELL", plan.entry(), plan.stop(), plan.target(), plan.fillTimestamp(),
-                to == null ? plan.fillTimestamp() : to, plan.exitPrice(), plan.status());
+                to == null ? plan.fillTimestamp() : to, plan.exitPrice(), plan.status(), plan.replayed() ? Boolean.TRUE : null);
     }
 
     /** One indicator line: drawn over the candles (PRICE), in its own pane (PANEL) or over volume (VOLUME). */

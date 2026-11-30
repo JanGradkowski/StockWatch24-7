@@ -274,7 +274,8 @@
                     <small class="sa-trade-note" th:if="${trigger.trade() != null and trigger.trade().entered()}"
                            th:text="${#messages.msg('signals.trade.afterCosts', #messages.msg('customAlerts.trade.r', (trigger.trade().rNet() >= 0 ? '+' : '−')
                              + #numbers.formatDecimal(T(java.lang.Math).abs(trigger.trade().rNet()), 1, 'DEFAULT', 2, 'DEFAULT')))
-                             + (trigger.trade().projection() ? ' · ' + #messages.msg('signals.trade.projection') : '')}">−0.30 R after costs · projection</small>
+                             + (trigger.trade().projection() ? ' · ' + #messages.msg('signals.trade.projection') : '')
+                             + (trigger.trade().replayed() ? ' · ' + #messages.msg('signals.trade.replayed') : '')}">−0.30 R after costs · projection</small>
                     <small class="sa-trade-note" th:if="${trigger.trade() != null and trigger.trade().status() == 'NOT_FILLED'}"
                            th:text="#{signals.trade.notEntered}">Not entered</small>
                   </th:block>

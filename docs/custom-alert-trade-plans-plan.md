@@ -5,6 +5,15 @@ Date: 2026-11-27
 Status: built on the branch `custom-alert-trade-plans` (phases 1–5, 2026-11-29). Names marked *(new)* were added by
 it; the sections below describe what was built where it differs from the first draft.
 
+> **Changed 2026-11-30 (V110): a plan applies to every trigger.** Decision 5 below ("plans are snapshots") was
+> reversed at the user's request: saving a new plan or follow-up window replays it on all the alert's triggers so far
+> (`CustomAlertTradeReplay`, same rules and bar refiner as a live trade), so every trigger shows the current plan.
+> Those rows are `origin = 'REPLAY'`, labelled "Replayed" wherever a trade is shown; the headline counts them with the
+> live ones and says how many were replayed, with a hindsight caution. A live trade replaced by another plan keeps the
+> levels announced at its close in `sent_*`, shown on the trigger page; going back to that plan makes it `LIVE` again.
+> Removing the plan removes the trades. Replays never notify. The live checks' updates carry `and spec = ?`, so a
+> check running while the plan changed cannot write old-plan results onto a replayed row.
+
 > **Review status (2026-11-29):** this plan won an independent comparison of four plans (7.65 of 10; the
 > runner-up scored 7.58). [The verdict](custom-alert-trade-plans-verdict.md), section (g), listed changes it needed
 > before building. They are folded in below: the target defaults to a time exit; the side suggestion maps Elliott
@@ -503,8 +512,8 @@ Informational, not financial advice.
 | *Every candle while true* | A trade per trigger; overlaps counted and noted |
 | Indexes, ETFs | Plans allowed (price-only). The trigger page notes an index cannot be bought directly. Index bars without volume never reconcile, so the parent bar decides |
 | Rule edited | Re-baselines as today; open plans continue under their own snapshot |
-| Plan edited or switched off | New triggers use the new plan or none; existing plans finish; the KPI shows the current settings and counts the others |
-| Horizon edited | Each trigger keeps its own `outcome_candles` and `horizon_candles` |
+| Plan edited or switched off | Since V110: every trigger is replayed with the new plan (marked "Replayed"), or its trade removed |
+| Horizon edited | Since V110: the trades are replayed over the new window; each trigger keeps its own close-to-close `outcome_candles` |
 | Alert paused, stock stopped | Open plans keep being followed, as forward returns are |
 | Trigger deleted | Its plan is no longer followed or counted; deleting the alert cascades |
 | Triggers from before this feature | No plan row; shown exactly as today; covered by the hindsight table |
@@ -566,8 +575,10 @@ Phase 3 lands before the builder so that the first user-made plan already shows 
    resistance can therefore make a plan projection only. That is why the **default target is a time exit**,
    which qualifies on risk alone.
 4. **Gap check against the announced levels** (rule 5), with the candlestick difference written down, not copied.
-5. **Plans are snapshots**: plan edits affect new triggers only and never re-baseline; old triggers are not
-   back-filled, because a plan computed later would look as if it had been announced. Hindsight covers them.
+5. **Plans are snapshots** *(reversed 2026-11-30, see the note at the top)*: plan edits affected new triggers only;
+   old triggers were not back-filled, because a plan computed later would look as if it had been announced. Now they
+   are back-filled, and the "Replayed" label and the headline's replayed count keep that difference visible.
+   Plan edits still never re-baseline the rule.
 6. **Augment, not replace**, the close-to-close summary.
 7. **Costs** are 10 basis points per side, stored per plan so a later change cannot rewrite history.
 8. **Shared code, family storage**: one pure policy in `service`; a 1:1 table for custom alerts; no cross-family table.
