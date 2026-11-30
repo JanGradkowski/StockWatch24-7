@@ -253,6 +253,46 @@ async function planBuilder(template) {
   return { dom, window, doc, plan, side, choose, warnings, summary, sent };
 }
 
+/** The builder editing saved alert 7 (no trade plan), with step 4 folding like on the page, opened with {@code query}. */
+async function editBuilder(query) {
+  const plan = `<section data-ca-step="plan" data-ca-collapsible><div data-ca-step-summary hidden><p data-ca-step-summary-text></p>
+    <button type="button" data-ca-step-edit>Edit</button></div><div data-ca-step-body><p data-ca-outcome-hint></p><div data-ca-plan></div></div></section>`;
+  const dom = new JSDOM(PAGE.replace(' data-start-template="TEMPLATE"', ' data-alert-id="7"').replace('<div data-ca-targets>', `${plan}<div data-ca-targets>`),
+    { runScripts: 'outside-only', url: `https://stockwatch.test/custom-alerts/7/edit${query}` });
+  const window = dom.window;
+  window.HTMLDialogElement.prototype.showModal = function () { this.open = true; };
+  window.Element.prototype.scrollIntoView = () => {};
+  const alert = { id: 7, name: 'Breakout', description: '', intervals: ['DAILY'], triggerMode: 'BECOMES_TRUE', quietCandles: 0,
+    outcomeCandles: 10, emailEnabled: true, exitPlan: null, targets: [],
+    definition: { version: 1, match: 'ALL', groups: [{ id: 'g1', match: 'ALL', conditions: [{ id: 'c1', kind: 'VALUE',
+      subject: { kind: 'PRICE', field: 'CLOSE' }, operator: 'ABOVE', compare: { kind: 'VALUE', value: 105 } }] }] } };
+  window.fetch = async url => {
+    const value = url.includes('/catalog') ? CATALOG : url.includes('/preview')
+      ? { available: false, unavailableReason: 'Choose a stock to test the rule on.', coverage: null, conditions: [], groups: [] }
+      : url === '/api/custom-alerts/7' ? alert : [];
+    return { ok: true, status: 200, json: async () => JSON.parse(JSON.stringify(value)) };
+  };
+  window.StockWatchI18n = StockWatchI18n;
+  for (const file of ['watchlist-picker', 'custom-alert-text', 'custom-alert-builder']) {
+    window.eval(fs.readFileSync(`src/main/resources/static/js/${file}.js`, 'utf8'));
+  }
+  await settle();
+  return { dom, doc: window.document, section: () => window.document.querySelector('[data-ca-step="plan"]') };
+}
+
+test('"Add a trade plan" from a trigger page opens the folded plan step of a saved alert', async () => {
+  const plain = await editBuilder('');
+  assert.ok(plain.section().classList.contains('is-folded'), 'a saved alert starts with the plan step folded');
+  plain.dom.window.close();
+
+  const page = await editBuilder('?step=plan');
+  assert.equal(page.section().classList.contains('is-folded'), false);
+  assert.equal(page.section().querySelector('[data-ca-step-body]').hidden, false);
+  assert.equal(page.doc.activeElement?.getAttribute('name'), 'ca-plan-side');
+  assert.equal(page.doc.activeElement?.value, 'NONE', 'nothing is chosen for the user');
+  page.dom.window.close();
+});
+
 test('a directional template starts with a buy plan, and "not trade it" removes it', async () => {
   const page = await planBuilder('oversold-bounce');
   assert.equal(page.side(), 'LONG');

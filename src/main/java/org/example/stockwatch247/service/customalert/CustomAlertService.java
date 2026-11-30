@@ -853,6 +853,12 @@ public class CustomAlertService {
                 view.outcomeReturn(), view.outcomeCandles(), view.outcomeStatus(), view.ruleText(), origins);
     }
 
+    /** Whether the user's alert has a trade plan now; only triggers recorded since then are followed as paper trades. */
+    public boolean hasExitPlan(User user, long alertId) {
+        return Boolean.TRUE.equals(db.query("select exit_plan is not null from custom_alerts where id = ? and user_id = ?",
+                result -> result.next() ? result.getBoolean(1) : null, alertId, user.getId()));
+    }
+
     @Transactional
     public void setRead(User user, long eventId, boolean read) {
         int updated = db.update("""
