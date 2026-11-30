@@ -7,6 +7,8 @@ import org.example.stockwatch247.model.enums.InstrumentType;
 import org.example.stockwatch247.model.enums.TimeInterval;
 import org.example.stockwatch247.repository.StockAssetRepository;
 import org.example.stockwatch247.security.SecurityInputValidator;
+import org.example.stockwatch247.service.ExitPlan;
+import org.example.stockwatch247.service.ExitPlanPolicy;
 import org.example.stockwatch247.service.MarketDataService;
 import org.example.stockwatch247.service.TrackedInstrumentGuard;
 import org.example.stockwatch247.service.UserInputException;
@@ -73,9 +75,25 @@ public class CustomAlertPreview {
      */
     public record PreviewCommand(String interval, JsonNode definition, String symbol, String triggerMode, Integer quietCandles,
                                  Integer outcomeCandles, List<CustomAlertService.TargetCommand> targets, Long alertId,
-                                 List<String> intervals) { }
+                                 List<String> intervals, JsonNode exitPlan) {
+        public PreviewCommand(String interval, JsonNode definition, String symbol, String triggerMode, Integer quietCandles,
+                              Integer outcomeCandles, List<CustomAlertService.TargetCommand> targets, Long alertId,
+                              List<String> intervals) {
+            this(interval, definition, symbol, triggerMode, quietCandles, outcomeCandles, targets, alertId, intervals, null);
+        }
+    }
 
     public record HistoryPoint(long timestamp, double close, Double outcomeReturn) { }
+
+    /**
+     * The trade plan on the test stock: its levels if a trigger came at the latest close (or why there would be none),
+     * and how the replayed triggers would have gone in counts only — triggers, entered, within the risk limits, not
+     * entered. No results: R on one stock's past is hindsight the builder does not offer.
+     */
+    @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
+    public record PlanPreview(String unavailable, Double stop, Double target, Double uncappedTarget, Double riskPercent, Double riskAtr,
+                              Double rewardRisk, String check, int triggers, int entered, int qualified, int notEntered, int noTrade,
+                              int waiting) { }
 
     public record Coverage(long stocks, long newToMonitoring, long tracked, int maximum, long nonStocks) { }
 
@@ -88,12 +106,13 @@ public class CustomAlertPreview {
                               List<ConditionResult> conditions, List<CustomAlertEvaluator.GroupResult> groups, List<HistoryPoint> history,
                               long firstReplayed, long replayedCandles,
                               Double medianReturn, Double positiveShare, Coverage coverage, String shortenedBy,
-                              String elliottHistory) { }
+                              String elliottHistory, PlanPreview plan) { }
 
     public PreviewView preview(User user, PreviewCommand command) {
         if (command == null) throw new UserInputException("Add at least one condition.");
         TimeInterval interval = CustomAlertService.interval(command.interval());
         CustomAlertDefinition definition = CustomAlertDefinition.parse(command.definition(), catalog, interval);
+        ExitPlan exitPlan = ExitPlan.parse(command.exitPlan());
         if (command.intervals() != null) {
             for (TimeInterval other : CustomAlertService.intervals(command.intervals())) CustomAlertDefinition.parse(command.definition(), catalog, other);
         }
@@ -151,6 +170,7 @@ public class CustomAlertPreview {
         int quiet = command.quietCandles() == null ? 0 : Math.max(0, Math.min(60, command.quietCandles()));
         int window = command.outcomeCandles() == null ? 10 : Math.max(1, Math.min(60, command.outcomeCandles()));
         List<HistoryPoint> history = new ArrayList<>();
+        List<Integer> fired = new ArrayList<>();
         boolean previous = CustomAlertEvaluator.evaluate(definition, ownerFacts, first - 1).matched();
         Integer lastTrigger = null;
         boolean once = false;
@@ -167,6 +187,7 @@ public class CustomAlertPreview {
                 Double outcome = index + window <= last
                         ? Math.round((candles.get(index + window).getClosePrice() - close) / close * 10_000.0) / 100.0 : null;
                 history.add(new HistoryPoint(candles.get(index).getTimestamp(), close, outcome));
+                fired.add(index);
                 lastTrigger = index;
                 once = true;
             }
@@ -180,7 +201,35 @@ public class CustomAlertPreview {
         return new PreviewView(symbol, asset.getCompanyName(), true, null, candles.get(last).getTimestamp(),
                 candles.get(last).getClosePrice(), latest.matched(), latest.applicable(), latest.matchedConditions(),
                 latest.totalConditions(), latest.conditions(), latest.groups(), history, candles.get(first).getTimestamp(), last - first + 1L,
-                median, positive, coverage, shortened ? "ELLIOTT_WAVE" : null, data.elliottHistoryStatus());
+                median, positive, coverage, shortened ? "ELLIOTT_WAVE" : null, data.elliottHistoryStatus(),
+                planPreview(exitPlan, candles, fired, interval, window));
+    }
+
+    /** The plan at the latest close, and the replayed triggers in counts (see {@link PlanPreview}). */
+    static PlanPreview planPreview(ExitPlan plan, List<Candle> candles, List<Integer> fired, TimeInterval interval, int window) {
+        if (plan == null || candles.isEmpty()) return null;
+        int last = candles.size() - 1;
+        var built = ExitPlanPolicy.levels(plan, candles, last, interval, candles.get(last).getClosePrice());
+        int entered = 0, qualified = 0, notEntered = 0, noTrade = 0, waiting = 0;
+        for (int index : fired) {
+            var followed = ExitPlanPolicy.followThrough(plan, candles, index, interval, window, ExitPlanPolicy.PARENT_BARS);
+            switch (followed.status()) {
+                case UNAVAILABLE -> noTrade++;
+                case NOT_FILLED -> notEntered++;
+                case AWAITING_FILL -> waiting++;
+                default -> {
+                    entered++;
+                    if (followed.qualified()) qualified++;
+                }
+            }
+        }
+        if (!built.available()) {
+            return new PlanPreview(built.unavailable().name(), null, null, null, null, null, null, null, fired.size(), entered,
+                    qualified, notEntered, noTrade, waiting);
+        }
+        var levels = built.levels();
+        return new PlanPreview(null, levels.stop(), levels.target(), levels.uncappedTarget(), levels.riskPercent(), levels.riskAtr(),
+                levels.rewardRisk(), levels.check().name(), fired.size(), entered, qualified, notEntered, noTrade, waiting);
     }
 
     private boolean hasMonthlyHistory(String symbol) {
@@ -190,7 +239,7 @@ public class CustomAlertPreview {
 
     private static PreviewView empty(String symbol, String company, String reason, Coverage coverage) {
         return new PreviewView(symbol, company, false, reason, null, null, false, true, 0, 0, List.of(), List.of(), List.of(), 0, 0,
-                null, null, coverage, null, null);
+                null, null, coverage, null, null, null);
     }
 
     /** How many stocks the draft would cover, how many are new to monitoring, and the room left. */

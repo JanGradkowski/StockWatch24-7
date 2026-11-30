@@ -140,3 +140,54 @@ test('an alert on several intervals names them all, and a state names only the i
   assert.equal(text.stateLabel('MATCHING', ['DAILY'], ['DAILY']), 'Matches now');
   dom.window.close();
 });
+
+test('a trade plan side is suggested only when every directional condition points the same way', () => {
+  const { dom, text } = load();
+  const pattern = (family, direction, patterns = [], negate = false) => ({ id: 'p', kind: 'PATTERN', family, direction, patterns, negate });
+  const rule = (...conditions) => ({ version: 1, match: 'ALL', groups: [{ id: 'g1', match: 'ALL', conditions }] });
+  const rsi = { id: 'r', kind: 'VALUE', subject: { kind: 'INDICATOR', type: 'RSI', parameters: {}, output: 'value' }, operator: 'BELOW' };
+  assert.equal(text.suggestedSide(rule(pattern('CANDLESTICK', 'BULLISH'), rsi)), 'LONG');
+  assert.equal(text.suggestedSide(rule(pattern('HARMONIC_FORMATION', 'BEARISH'))), 'SHORT');
+  assert.equal(text.suggestedSide(rule({ id: 'o', kind: 'OUTLOOK', direction: 'SELL', strength: 'MODERATE' })), 'SHORT');
+  assert.equal(text.suggestedSide(rule(rsi)), null, 'indicators never imply a side');
+  assert.equal(text.suggestedSide(rule(pattern('CANDLESTICK', 'ANY'))), null, 'either direction gives no suggestion');
+  assert.equal(text.suggestedSide(rule(pattern('CANDLESTICK', 'BULLISH'), pattern('HARMONIC_FORMATION', 'BEARISH'))), null, 'a conflict gives none');
+  assert.equal(text.suggestedSide(rule(pattern('CANDLESTICK', 'BEARISH', [], true), pattern('CANDLESTICK', 'BULLISH'))), 'LONG',
+    'a negated condition does not count');
+  dom.window.close();
+});
+
+test('an Elliott stage suggests the move the detector expects after it, not the cycle direction', () => {
+  const { dom, text } = load();
+  const elliott = (direction, patterns) => ({ version: 1, match: 'ALL', groups: [{ id: 'g1', match: 'ALL', conditions: [
+    { id: 'e', kind: 'PATTERN', family: 'ELLIOTT_WAVE', direction, patterns }] }] });
+  assert.equal(text.suggestedSide(elliott('BULLISH', ['WAVE_II_END'])), 'LONG');
+  assert.equal(text.suggestedSide(elliott('BULLISH', ['WAVE_IV_END', 'CORRECTION_END'])), 'LONG');
+  assert.equal(text.suggestedSide(elliott('BULLISH', ['WAVE_III_END'])), 'SHORT', 'a pullback follows a bullish Wave III');
+  assert.equal(text.suggestedSide(elliott('BULLISH', ['WAVE_V_END'])), 'SHORT');
+  assert.equal(text.suggestedSide(elliott('BEARISH', ['WAVE_V_END'])), 'LONG');
+  assert.equal(text.suggestedSide(elliott('BEARISH', ['WAVE_II_END'])), 'SHORT');
+  assert.equal(text.suggestedSide(elliott('BULLISH', ['WAVE_II_END', 'WAVE_III_END'])), null, 'stages expecting different moves');
+  assert.equal(text.suggestedSide(elliott('BULLISH', [])), null, 'every stage');
+  dom.window.close();
+});
+
+test('a trade plan reads as a sentence after the rule and as a chip', () => {
+  const { dom, text } = load();
+  const plan = text.defaultPlan('LONG');
+  assert.deepEqual(JSON.parse(JSON.stringify(plan)), { version: 1, side: 'LONG', stop: { kind: 'ATR', multiple: 2 }, target: { kind: 'TIME' } });
+  assert.equal(text.planLabel(plan), 'Buy · 2× ATR · no target');
+  assert.equal(text.planSentence(plan, 10),
+    'Each trigger is followed as a paper trade that buys at the next open, with a stop 2 × ATR below the entry and no target: it closes after 10 candles.');
+  const short = { version: 1, side: 'SHORT', stop: { kind: 'STRUCTURE', candles: 10 }, target: { kind: 'REWARD_RISK', multiple: 2.5 } };
+  assert.equal(text.planLabel(short), 'Sell short · 10-candle high · 2.5 R target');
+  assert.match(text.planSentence(short, 10), /sells short .* above the highest high of the last 10 candles and a target 2\.5 R below the entry/);
+  const summary = text.summary({ intervals: ['DAILY'], triggerMode: 'BECOMES_TRUE', outcomeCandles: 5, exitPlan: plan,
+    definition: { version: 1, match: 'ALL', groups: [{ id: 'g1', match: 'ALL', conditions: [{ id: 'c1', kind: 'PATTERN',
+      family: 'CANDLESTICK', direction: 'BULLISH', patterns: [], window: { mode: 'LATEST' } }] }] } }, definitions);
+  assert.match(summary, /closes after 5 candles\.$/);
+  // Directional templates start with a plan on their side; the others without.
+  assert.equal(text.fromTemplate('oversold-bounce').exitPlan.side, 'LONG');
+  assert.equal(text.fromTemplate('golden-cross').exitPlan, null);
+  dom.window.close();
+});
