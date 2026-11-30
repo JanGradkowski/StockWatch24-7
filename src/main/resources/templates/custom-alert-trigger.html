@@ -152,9 +152,10 @@
             <dd th:if="${p.timeExit()}" th:text="#{customAlerts.trade.targetNone(${p.horizon()})}">None: closes at the close of candle 10</dd>
             <dd th:if="${!p.timeExit()}" th:with="target=${p.entered() ? p.target() : p.plannedTarget()},multiple=${#numbers.formatDecimal(p.targetMultiple(), 1, 'DEFAULT', 1, 'DEFAULT')}">
               <span th:if="${target != null and !p.capped()}" th:text="${#messages.msg('customAlerts.trade.targetRr', multiple, #numbers.formatDecimal(target, 1, 'DEFAULT', 2, 'DEFAULT'))}">2 R, 110.61</span>
-              <span th:if="${target != null and p.capped()}" th:text="${#messages.msg('customAlerts.trade.targetCapped.' + side, multiple,
+              <!-- Four values: #messages.msg takes at most three, so they go in as a list. -->
+              <span th:if="${target != null and p.capped()}" th:text="${#messages.msgWithParams('customAlerts.trade.targetCapped.' + side, {multiple,
                   #numbers.formatDecimal(p.uncappedTarget(), 1, 'DEFAULT', 2, 'DEFAULT'), #numbers.formatDecimal(target, 1, 'DEFAULT', 2, 'DEFAULT'),
-                  #numbers.formatDecimal(p.rewardRisk(), 1, 'DEFAULT', 2, 'DEFAULT'))}">2 R would be 110.61; a nearer resistance makes the target 108.64, 1.72 R</span>
+                  #numbers.formatDecimal(p.rewardRisk(), 1, 'DEFAULT', 2, 'DEFAULT')})}">2 R would be 110.61; a nearer resistance makes the target 108.64, 1.72 R</span>
             </dd>
           </div>
           <div th:if="${p.projection() and p.qualification() != null and p.qualification() != 'QUALIFIED'}"

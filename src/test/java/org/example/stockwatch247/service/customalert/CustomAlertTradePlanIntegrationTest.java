@@ -349,6 +349,14 @@ class CustomAlertTradePlanIntegrationTest {
         engine.evaluate(symbol, TimeInterval.DAILY, null);
         alerts.update(owner, alert.id(), command(list, LONG_ATR_TIME, 3));
         assertThat(plan(alert.id()).get("status")).as("the next open is still to come").isEqualTo("AWAITING_FILL");
+        // The chart draws the stop given at the trigger close until the trade is entered.
+        long eventId = jdbc.queryForObject("select id from custom_alert_events where alert_id = ?", Long.class, alert.id());
+        var given = charts.chart(owner, eventId).trade();
+        assertThat(given.planned()).isTrue();
+        assertThat(given.replayed()).isTrue();
+        assertThat(given.stop()).isEqualTo(number(plan(alert.id()), "planned_stop"));
+        assertThat(given.target()).as("a time exit has no target").isNull();
+        assertThat(given.from()).as("from the trigger candle, which is the latest").isEqualTo(given.to()).isEqualTo(written.getLast().getTimestamp());
 
         candle(symbol, 106.5, 107.5, 105.5, 107);
         engine.evaluate(symbol, TimeInterval.DAILY, null);
@@ -356,6 +364,41 @@ class CustomAlertTradePlanIntegrationTest {
         assertThat(entered.get("status")).isEqualTo("ACTIVE");
         assertThat(number(entered, "entry_price")).isEqualTo(106.5);
         assertThat(entered.get("origin")).isEqualTo("REPLAY");
+        var drawn = charts.chart(owner, eventId).trade();
+        assertThat(drawn.planned()).isNull();
+        assertThat(drawn.entry()).isEqualTo(106.5);
+        assertThat(drawn.stop()).isEqualTo(number(entered, "stop_price"));
+        assertThat(drawn.from()).isEqualTo(written.getLast().getTimestamp());
+        assertThat(drawn.start()).as("the stop is drawn from the trigger candle").isEqualTo(given.start());
+        assertThat(drawn.givenStop()).isEqualTo(given.stop());
+    }
+
+    @Autowired private CustomAlertTriggerChart charts;
+
+    @Test
+    void theChartDrawsBothTheStopAndTheTargetOfAPlanWithATarget() {
+        User owner = user();
+        String symbol = stock();
+        calm(symbol);
+        long list = watchlist(owner, symbol);
+        var alert = alerts.create(owner, command(list, "{\"side\":\"LONG\",\"stop\":{\"kind\":\"ATR\",\"multiple\":2},"
+                + "\"target\":{\"kind\":\"REWARD_RISK\",\"multiple\":2}}", 3));
+        engine.establishBaselines();
+        candle(symbol, 101, 106, 100.5, 106);
+        engine.evaluate(symbol, TimeInterval.DAILY, null);
+        candle(symbol, 106.5, 107.5, 105.5, 107);
+        engine.evaluate(symbol, TimeInterval.DAILY, null);
+        long eventId = jdbc.queryForObject("select id from custom_alert_events where alert_id = ?", Long.class, alert.id());
+        var row = plan(alert.id());
+        var drawn = charts.chart(owner, eventId).trade();
+        assertThat(drawn.stop()).isEqualTo(number(row, "stop_price"));
+        assertThat(drawn.target()).isNotNull().isEqualTo(number(row, "target_price"));
+        assertThat(drawn.target()).isGreaterThan(drawn.entry()).as("a buy's target is above its entry");
+        assertThat(drawn.stop()).isLessThan(drawn.entry());
+        // Until the entry, the levels given at the trigger close.
+        assertThat(drawn.givenStop()).isEqualTo(number(row, "planned_stop"));
+        assertThat(drawn.givenTarget()).isEqualTo(number(row, "planned_target"));
+        assertThat(drawn.start()).isLessThan(drawn.from());
     }
 
     @Test

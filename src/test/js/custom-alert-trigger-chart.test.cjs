@@ -128,3 +128,38 @@ test('a volume condition adds the volume pane right under the price', () => {
   assert.deepEqual([...plan.panes], ['price', 'volume']);
   dom.window.close();
 });
+
+test('the trade legend says whether the trade was entered, has a target and was replayed', () => {
+  const { dom, chart } = load();
+  const key = trade => chart.tradeKey(trade, StockWatchI18n);
+  assert.equal(key({ entry: 100, stop: 96, target: 108 }), 'Trade: dashed stop and target from the trigger on, solid entry line until the exit');
+  assert.equal(key({ entry: 100, stop: 96 }),
+    'Trade: dashed stop from the trigger on, solid entry line until the exit; no target, it closes at the end of the window');
+  assert.equal(key({ entry: 100, stop: 96, target: 108, planned: true }), 'Stop and target given at the trigger close; the trade starts at the next open');
+  assert.equal(key({ entry: 100, stop: 96, planned: true }), 'Stop given at the trigger close (no target); the trade starts at the next open');
+  assert.equal(key({ entry: 100, stop: 96, target: null, replayed: true }),
+    'Trade: dashed stop from the trigger on, solid entry line until the exit; no target, it closes at the end of the window (replayed with your current plan)');
+  dom.window.close();
+});
+
+test('the stop and the target run from the trigger to the latest candle, the entry until the exit', () => {
+  const { dom, chart } = load();
+  const times = [10, 20, 30, 40, 50, 60];
+  // Array.from: the script runs in the page's realm, and its arrays are not this realm's.
+  const pieces = trade => Array.from(chart.tradePieces(trade, times), ({ kind, price, from, to, labelled }) => `${kind} ${price} ${from}-${to}${labelled ? ' labelled' : ''}`);
+  // Entered at 20 and ended at 30: the levels given at the close of 10 until the entry, then those rebuilt at the entry.
+  assert.deepEqual(pieces({ start: 10, from: 20, to: 30, entry: 100, stop: 95, target: 110, givenStop: 96, givenTarget: 112 }), [
+    'entry 100 20-30', 'stop 96 10-20', 'stop 95 20-60 labelled', 'target 112 10-20', 'target 110 20-60 labelled']);
+  // A time exit has no target; a trade that entered and ended on one candle draws no entry line.
+  assert.deepEqual(pieces({ start: 10, from: 20, to: 20, entry: 100, stop: 95, givenStop: 96 }), ['stop 96 10-20', 'stop 95 20-60 labelled']);
+  // Entered on the latest candle: from the trigger at the level the trade holds, not a line across the chart.
+  assert.deepEqual(pieces({ start: 50, from: 60, to: 60, entry: 100, stop: 95, target: 110, givenStop: 96, givenTarget: 112 }),
+    ['stop 95 50-60 labelled', 'target 110 50-60 labelled']);
+  // Waiting for the next open: the given levels from the trigger on; on the latest candle they are lines across the chart.
+  assert.deepEqual(pieces({ start: 40, from: 40, to: 40, entry: 100, stop: 95, target: 110, planned: true }),
+    ['stop 95 40-60 labelled', 'target 110 40-60 labelled']);
+  assert.deepEqual(pieces({ start: 60, from: 60, to: 60, entry: 100, stop: 95, planned: true }), ['stop 95 60-60 labelled']);
+  // A trade whose candles are not on the chart draws nothing.
+  assert.deepEqual(pieces({ start: 5, from: 20, to: 30, entry: 100, stop: 95 }), []);
+  dom.window.close();
+});

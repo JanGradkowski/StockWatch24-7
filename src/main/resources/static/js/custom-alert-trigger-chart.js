@@ -205,8 +205,60 @@
     return { panes, paneOf, volume, hidden };
   }
 
+  /**
+   * The legend's words for the trigger's trade: entered or only given at the trigger close, with or without a target,
+   * and whether it was worked out after the fact with the alert's current plan.
+   */
+  function tradeKey(trade, i18n) {
+    const target = trade.target !== undefined && trade.target !== null;
+    const key = i18n.t(trade.planned ? (target ? 'ca.chart.tradeKeyPlanned' : 'ca.chart.tradeKeyPlannedNoTarget')
+      : (target ? 'ca.chart.tradeKey' : 'ca.chart.tradeKeyNoTarget'));
+    return trade.replayed ? i18n.t('ca.chart.tradeReplayed', key) : key;
+  }
+
+  /**
+   * What the chart draws for the trigger's trade, as horizontal pieces at a price from one candle to another. The stop and
+   * the target run from the trigger candle to the latest one, so they stay visible on a long chart: the levels given at
+   * the trigger close until the entry, then those rebuilt at the entry (the piece with the price-axis label). The entry
+   * runs from its candle to the exit, or the latest candle, so its length is the trade's. A piece that starts and ends
+   * on the same candle (the trigger is the latest one) is drawn as a line across the chart.
+   */
+  function tradePieces(trade, times) {
+    if (!trade || !times.length) return [];
+    const known = new Set(times);
+    const start = Number(trade.start ?? trade.from);
+    const last = times[times.length - 1];
+    if (!known.has(start)) return [];
+    const pieces = [];
+    const add = (kind, price, from, to, labelled) => {
+      if (price === undefined || price === null || !Number.isFinite(Number(price))) return;
+      pieces.push({ kind, price: Number(price), from, to, labelled });
+    };
+    if (trade.planned) {
+      add('stop', trade.stop, start, last, true);
+      add('target', trade.target, start, last, true);
+      return pieces;
+    }
+    const entry = Number(trade.from);
+    if (!known.has(entry)) return [];
+    const exit = known.has(Number(trade.to)) ? Number(trade.to) : entry;
+    if (exit > entry) add('entry', trade.entry, entry, exit, false);
+    for (const [kind, given] of [['stop', trade.givenStop], ['target', trade.givenTarget]]) {
+      if (trade[kind] === undefined || trade[kind] === null) continue;
+      // Entered on the latest candle: one piece from the trigger, at the level the trade holds, rather than a line
+      // across the whole chart.
+      if (entry === last && entry > start) {
+        add(kind, trade[kind], start, entry, true);
+        continue;
+      }
+      if (entry > start) add(kind, given ?? trade[kind], start, entry, false);
+      add(kind, trade[kind], entry, last, true);
+    }
+    return pieces;
+  }
+
   window.StockWatchTriggerChart = Object.freeze({
-    PALETTE, colorAt, conditionsOf, stepsOf, align, holds, passing, windowOf, atOrBefore, panePlan, extremesOf
+    PALETTE, colorAt, conditionsOf, stepsOf, align, holds, passing, windowOf, atOrBefore, panePlan, extremesOf, tradeKey, tradePieces
   });
 
   const page = document.querySelector('.ca-trigger-page');
@@ -297,12 +349,16 @@
     });
     const closeAtTrigger = bars[trigger].close;
     const decimals = Math.abs(closeAtTrigger) < 1 ? 4 : 2;
+    // Prices the axis always names: the trade's stop and target (filled in below).
+    const named = [];
     const candles = chart.addCandlestickSeries({
       upColor: UP, downColor: DOWN, wickUpColor: UP, wickDownColor: DOWN, borderVisible: false, lastValueVisible: false, priceLineVisible: false,
       // Tick labels right beside the trigger close's tag stay blank, so the axis never shows two numbers on top of each other.
+      // The axis formats every label with this, so the trigger close and the trade's levels are always named.
       priceFormat: { type: 'custom', minMove: 10 ** -decimals, formatter: value => {
         const label = text.number(Number(value.toFixed(decimals)));
         if (Math.abs(value - closeAtTrigger) < 10 ** -decimals / 2) return label;
+        if (named.some(price => Math.abs(value - price) < 10 ** -decimals / 2)) return label;
         const at = candles.priceToCoordinate(value);
         const tag = candles.priceToCoordinate(closeAtTrigger);
         return at !== null && tag !== null && Math.abs(at - tag) < 14 ? '' : label;
@@ -325,23 +381,25 @@
       closeItem.title = explanation;
     }
 
-    // The trigger's paper trade: entry, stop and target as short segments from the entry candle to the exit (or the
-    // latest candle while it runs). The Trade plan panel repeats every value, so the chart is never needed to read it.
-    const trade = data.trade && indexOf.has(Number(data.trade.from)) ? data.trade : null;
+    // The trigger's paper trade (see tradePieces): dashed stop and target from the trigger on, named with their price on
+    // the axis, and a solid entry line until the exit. The Trade plan panel repeats every value, so the chart is never
+    // needed to read it.
+    const trade = data.trade && indexOf.has(Number(data.trade.start ?? data.trade.from)) ? data.trade : null;
     if (trade) {
-      const to = indexOf.has(Number(trade.to)) ? Number(trade.to) : Number(trade.from);
-      const segment = (price, color, style, title) => {
-        if (!Number.isFinite(Number(price))) return;
-        const line = chart.addLineSeries({ color, lineWidth: 2, lineStyle: style, lastValueVisible: false, priceLineVisible: false,
-          crosshairMarkerVisible: false, title: '' });
-        const points = [{ time: Number(trade.from), value: Number(price) }];
-        if (to !== Number(trade.from)) points.push({ time: to, value: Number(price) });
-        line.setData(points);
-        line.applyOptions({ title: points.length > 1 ? '' : title });
-      };
-      segment(trade.entry, accent(), LWC.LineStyle.Solid, i18n.t('ca.chart.tradeEntry'));
-      segment(trade.stop, DOWN, LWC.LineStyle.Dashed, i18n.t('ca.chart.tradeStop'));
-      if (trade.target !== undefined && trade.target !== null) segment(trade.target, UP, LWC.LineStyle.Dashed, i18n.t('ca.chart.tradeTarget'));
+      const looks = { entry: [accent(), LWC.LineStyle.Solid, 'ca.chart.tradeEntry'], stop: [DOWN, LWC.LineStyle.Dashed, 'ca.chart.tradeStop'],
+        target: [UP, LWC.LineStyle.Dashed, 'ca.chart.tradeTarget'] };
+      const pieces = tradePieces(trade, times);
+      pieces.filter(piece => piece.labelled).forEach(piece => named.push(piece.price));
+      pieces.forEach(piece => {
+        const [color, style, key] = looks[piece.kind];
+        const title = piece.labelled ? i18n.t(key) : '';
+        // Its own number format: the candles' one leaves the axis blank next to the trigger close's tag, which would hide
+        // a stop or target close to that close. A piece on one candle is drawn across the chart.
+        const line = chart.addLineSeries({ color, lineWidth: 2, lineStyle: style, lastValueVisible: piece.labelled, priceLineVisible: false,
+          crosshairMarkerVisible: false, title, priceFormat: { type: 'custom', minMove: 10 ** -decimals, formatter: value => text.number(Number(value.toFixed(decimals))) } });
+        const [from, to] = piece.from === piece.to ? [times[0], times[times.length - 1]] : [piece.from, piece.to];
+        line.setData(from === to ? [{ time: from, value: piece.price }] : [{ time: from, value: piece.price }, { time: to, value: piece.price }]);
+      });
     }
 
     let volumeSeries = null;
@@ -947,7 +1005,7 @@
       keys.push(el('span', 'ca-chart-key forward', i18n.plural('ca.chart.forwardKey', forward.at(-1), counts)));
     }
     if ([...others.values()].some(other => indexOf.has(Number(other.candle)))) keys.push(el('span', 'ca-chart-key other', i18n.t('ca.chart.others')));
-    if (trade) keys.push(el('span', 'ca-chart-key trade', i18n.t(trade.replayed ? 'ca.chart.tradeKeyReplayed' : 'ca.chart.tradeKey')));
+    if (trade) keys.push(el('span', 'ca-chart-key trade', tradeKey(trade, i18n)));
     legend.replaceChildren(...chips, ...keys);
 
     // Pointing at a condition, on the chart or in "Why it triggered", lights up both, and its brackets and frames.
