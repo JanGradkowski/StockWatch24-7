@@ -44,7 +44,9 @@
     definition: { version: 1, match: 'ALL', groups: [{ id: 'g1', match: 'ALL', conditions: [] }] },
     targets: new Map(), notifyExisting: false, sourceChartAlertId: null, pendingSymbol: null, pendingChoice: null,
     // The trade plan each trigger is followed with (ExitPlan's JSON), or null for none.
-    exitPlan: null
+    exitPlan: null,
+    // The saved alert's triggers so far: saving a plan applies it to them too.
+    pastTriggers: 0
   };
   let catalog = { indicators: [], byType: new Map(), patterns: {}, maxConditions: 12, maxGroups: 4 };
   let lists = [];
@@ -1741,6 +1743,8 @@
     }
     parts.push(question);
     if (plan) parts.push(planDetails(plan));
+    // A saved plan is worked out on the triggers so far too, so they show the same stop and target.
+    if (plan && state.pastTriggers > 0) parts.push(el('p', 'ca-plan-past', i18n.plural('ca.plan.appliesToPast', state.pastTriggers, state.pastTriggers)));
     const readout = el('div', 'ca-plan-readout');
     readout.setAttribute('aria-live', 'polite');
     const warnings = el('ul', 'ca-plan-warnings');
@@ -2434,7 +2438,7 @@
         setIntervals(alert.intervals);
         Object.assign(state, { triggerMode: alert.triggerMode, quietCandles: alert.quietCandles,
           outcomeCandles: alert.outcomeCandles, emailEnabled: alert.emailEnabled, definition: alert.definition,
-          exitPlan: alert.exitPlan || null });
+          exitPlan: alert.exitPlan || null, pastTriggers: alert.triggers || 0 });
         adoptSequences();
         alert.targets.forEach(target => state.targets.set(target.watchlistId, { watchlistId: target.watchlistId, scope: target.scope,
           symbols: [...target.symbols] }));

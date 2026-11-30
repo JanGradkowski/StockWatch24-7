@@ -484,11 +484,12 @@ public class SignalArchiveQuery {
         java.util.Map<Long, TradeNote> notes = new java.util.HashMap<>();
         jdbc.query(connection -> {
             var statement = connection.prepareStatement(
-                    "select event_id, side, status, qualified, r_net from custom_alert_trade_plans where event_id = any(?)");
+                    "select event_id, side, status, qualified, r_net, origin from custom_alert_trade_plans where event_id = any(?)");
             statement.setArray(1, connection.createArrayOf("bigint", ids));
             return statement;
         }, (org.springframework.jdbc.core.RowCallbackHandler) r -> notes.put(r.getLong("event_id"), new TradeNote(r.getString("side"),
-                r.getString("status"), (Boolean) r.getObject("qualified"), r.getObject("r_net") == null ? null : r.getDouble("r_net"))));
+                r.getString("status"), (Boolean) r.getObject("qualified"), r.getObject("r_net") == null ? null : r.getDouble("r_net"),
+                "REPLAY".equals(r.getString("origin")))));
         if (notes.isEmpty()) return rows;
         return rows.stream().map(row -> {
             TradeNote note = row.trigger() == null ? null : notes.get(row.id());
@@ -526,9 +527,9 @@ public class SignalArchiveQuery {
 
     /**
      * A custom alert trigger's paper trade: BUY or SELL, its status, whether it qualified, and net R (so far while it
-     * runs; null when nothing was entered).
+     * runs; null when nothing was entered); {@code replayed} when it was worked out after the plan was set.
      */
-    public record TradeNote(String side, String status, Boolean qualified, Double rNet) {
+    public record TradeNote(String side, String status, Boolean qualified, Double rNet, boolean replayed) {
         public boolean entered() { return rNet != null; }
         public boolean projection() { return !Boolean.TRUE.equals(qualified); }
     }

@@ -31,6 +31,7 @@ public class CustomAlertExitComparison {
     static final int MAX_TRIGGERS = 1000;
 
     private final JdbcTemplate db;
+    private final CustomAlertCandles stored;
     private final int minimumTriggers;
     private final int minimumDays;
     private final Map<String, ComparisonView> memo = java.util.Collections.synchronizedMap(new LinkedHashMap<>(16, .75f, true) {
@@ -40,10 +41,11 @@ public class CustomAlertExitComparison {
         }
     });
 
-    public CustomAlertExitComparison(JdbcTemplate db,
+    public CustomAlertExitComparison(JdbcTemplate db, CustomAlertCandles stored,
                                      @Value("${custom-alerts.hindsight.minimum-triggers:100}") int minimumTriggers,
                                      @Value("${custom-alerts.hindsight.minimum-days:20}") int minimumDays) {
         this.db = db;
+        this.stored = stored;
         this.minimumTriggers = Math.max(2, minimumTriggers);
         this.minimumDays = Math.max(1, minimumDays);
     }
@@ -171,8 +173,8 @@ public class CustomAlertExitComparison {
         Map<String, Long> busyUntil = new HashMap<>();
         for (Trigger trigger : triggers) {
             List<Candle> candles = series.computeIfAbsent(trigger.symbol() + ":" + trigger.interval(),
-                    ignored -> candles(trigger.symbol(), trigger.interval()));
-            int index = indexOf(candles, trigger.candle());
+                    ignored -> stored.completed(trigger.symbol(), trigger.interval()));
+            int index = CustomAlertCandles.indexOf(candles, trigger.candle());
             if (index < 0) continue;
             var followed = ExitPlanPolicy.followThrough(plan, candles, index, trigger.interval(), trigger.horizon(), ExitPlanPolicy.PARENT_BARS);
             if (followed.status() == ExitPlanPolicy.Status.NOT_FILLED) {
@@ -191,26 +193,6 @@ public class CustomAlertExitComparison {
             tally.counted.add(followed.netR(ExitPlanPolicy.COST_BPS));
         }
         return tally;
-    }
-
-    private List<Candle> candles(String symbol, TimeInterval interval) {
-        return db.query("""
-                select timestamp, open_price, high_price, low_price, close_price, volume from candles
-                where symbol = ? and time_interval = ? order by timestamp
-                """, (row, index) -> new Candle(symbol, CustomAlertFactsLoader.apiInterval(interval), row.getLong(1), row.getDouble(2),
-                row.getDouble(3), row.getDouble(4), row.getDouble(5), row.getObject(6) == null ? 0L : row.getLong(6)),
-                symbol, CustomAlertFactsLoader.apiInterval(interval));
-    }
-
-    private static int indexOf(List<Candle> candles, long timestamp) {
-        int low = 0, high = candles.size() - 1;
-        while (low <= high) {
-            int middle = (low + high) >>> 1;
-            long at = candles.get(middle).getTimestamp();
-            if (at == timestamp) return middle;
-            if (at < timestamp) low = middle + 1; else high = middle - 1;
-        }
-        return -1;
     }
 
     private static int days(List<Trigger> triggers) {

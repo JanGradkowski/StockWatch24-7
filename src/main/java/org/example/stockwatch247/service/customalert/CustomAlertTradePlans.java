@@ -27,7 +27,9 @@ import java.util.Map;
  * trade plan gets a row when it is recorded, with the levels announced at its close; every later check of the stock
  * fills it at the next open and follows it until the stop, the target or the end of the alert's follow-up window.
  * The rules are {@link ExitPlanPolicy}'s; this class only stores them. Following again from the stored levels gives
- * the same answer, so retries and missed-run replays are safe.
+ * the same answer, so retries and missed-run replays are safe. A plan saved later is applied to the triggers recorded
+ * before by {@link CustomAlertTradeReplay}; its rows are followed on from there like the others, and a row whose plan
+ * changed while a check ran is left alone ({@code and spec = ?}).
  */
 @Service
 public class CustomAlertTradePlans {
@@ -157,24 +159,24 @@ public class CustomAlertTradePlans {
             if (fill.notFilled() != null) {
                 return db.update("""
                         update custom_alert_trade_plans set status = 'NOT_FILLED', reason = ?, fill_timestamp = ?, fill_open = ?,
-                               updated_at = current_timestamp where event_id = ? and status = 'AWAITING_FILL'
-                        """, fill.notFilled().name(), fill.timestamp(), finite(fill.open()), stored.eventId());
+                               updated_at = current_timestamp where event_id = ? and status = 'AWAITING_FILL' and spec = ?
+                        """, fill.notFilled().name(), fill.timestamp(), finite(fill.open()), stored.eventId(), stored.spec());
             }
             if (!fill.filled()) {
                 return db.update("""
                         update custom_alert_trade_plans set status = 'UNAVAILABLE', reason = ?, fill_timestamp = ?, fill_open = ?,
-                               updated_at = current_timestamp where event_id = ? and status = 'AWAITING_FILL'
-                        """, fill.entered().unavailable().name(), fill.timestamp(), finite(fill.open()), stored.eventId());
+                               updated_at = current_timestamp where event_id = ? and status = 'AWAITING_FILL' and spec = ?
+                        """, fill.entered().unavailable().name(), fill.timestamp(), finite(fill.open()), stored.eventId(), stored.spec());
             }
             Levels entered = fill.entered().levels();
             db.update("""
                     update custom_alert_trade_plans set status = 'ACTIVE', fill_timestamp = ?, fill_open = ?, entry_price = ?,
                            stop_price = ?, target_price = ?, uncapped_target_price = ?, reward_risk = ?, risk_atr = ?, risk_percent = ?,
                            qualified = ?, qualification = ?, updated_at = current_timestamp
-                    where event_id = ? and status = 'AWAITING_FILL'
+                    where event_id = ? and status = 'AWAITING_FILL' and spec = ?
                     """, fill.timestamp(), fill.open(), entered.entry(), entered.stop(), entered.target(), entered.uncappedTarget(),
                     entered.rewardRisk(), entered.riskAtr(), entered.riskPercent(), fill.check() == Check.QUALIFIED, fill.check().name(),
-                    stored.eventId());
+                    stored.eventId(), stored.spec());
             stored = new OpenPlan(stored.eventId(), stored.candle(), stored.spec(), stored.version(), stored.side(), stored.horizon(),
                     stored.costBps(), Status.ACTIVE, stored.atr(), stored.plannedEntry(), stored.plannedStop(), stored.plannedTarget(),
                     fill.check().name(), fill.timestamp(), entered.entry(), entered.stop(), entered.target());
@@ -185,8 +187,8 @@ public class CustomAlertTradePlans {
             // Ended before its window: only the window's last close is still to come.
             int last = entryIndex + stored.horizon() - 1;
             if (last >= candles.size()) return 0;
-            return db.update("update custom_alert_trade_plans set horizon_close = ?, updated_at = current_timestamp where event_id = ?",
-                    candles.get(last).getClosePrice(), stored.eventId());
+            return db.update("update custom_alert_trade_plans set horizon_close = ?, updated_at = current_timestamp where event_id = ? and spec = ?",
+                    candles.get(last).getClosePrice(), stored.eventId(), stored.spec());
         }
         var resolution = ExitPlanPolicy.resolve(side, stored.stop(), stored.target(), candles, entryIndex, stored.horizon(), refiner);
         double risk = side.sign() * (stored.entry() - stored.stop());
@@ -196,12 +198,12 @@ public class CustomAlertTradePlans {
                 update custom_alert_trade_plans set status = ?, reason = ?, exit_timestamp = ?, exit_price = ?, candles_held = ?,
                        mark_price = ?, mark_timestamp = ?, horizon_close = ?, return_percent = ?, r_gross = ?, r_net = ?,
                        updated_at = current_timestamp
-                where event_id = ? and status = 'ACTIVE'
+                where event_id = ? and status = 'ACTIVE' and spec = ?
                 """, resolution.status().name(), ended ? resolution.reason().name() : null, resolution.exitTimestamp(),
                 resolution.exitPrice(), resolution.candlesHeld(), resolution.markPrice(), resolution.markTimestamp(),
                 resolution.horizonClose(), round(ExitPlanPolicy.returnPercent(side, stored.entry(), exit), 4),
                 round(ExitPlanPolicy.grossR(side, stored.entry(), exit, risk), 4),
-                round(ExitPlanPolicy.netR(side, stored.entry(), exit, risk, stored.costBps()), 4), stored.eventId());
+                round(ExitPlanPolicy.netR(side, stored.entry(), exit, risk, stored.costBps()), 4), stored.eventId(), stored.spec());
         return 1;
     }
 
@@ -216,7 +218,12 @@ public class CustomAlertTradePlans {
                            Double fillOpen, Double entry, Double stop, Double target, Double uncappedTarget, Double rewardRisk,
                            Double riskAtr, Double riskPercent, Boolean qualified, String qualification, Long exitTimestamp,
                            Double exitPrice, Integer candlesHeld, Double markPrice, Long markTimestamp, Double horizonClose,
-                           Double returnPercent, Double rGross, Double rNet) {
+                           Double returnPercent, Double rGross, Double rNet, String origin, String sentSpec, Double sentEntry,
+                           Double sentStop, Double sentTarget) {
+        /** Worked out after the fact with the alert's current plan, not followed from the trigger's close. */
+        public boolean replayed() { return "REPLAY".equals(origin); }
+        /** A replay of a trigger whose levels were announced at its close under an earlier plan: those levels. */
+        public boolean sent() { return sentStop != null; }
         public boolean isLong() { return plan == null || plan.side() == ExitPlan.Side.LONG; }
         public boolean unavailable() { return "UNAVAILABLE".equals(status); }
         public boolean awaitingFill() { return "AWAITING_FILL".equals(status); }
@@ -257,7 +264,8 @@ public class CustomAlertTradePlans {
                 number(row, "risk_percent"), (Boolean) row.getObject("qualified"), row.getString("qualification"),
                 (Long) row.getObject("exit_timestamp"), number(row, "exit_price"), (Integer) row.getObject("candles_held"),
                 number(row, "mark_price"), (Long) row.getObject("mark_timestamp"), number(row, "horizon_close"),
-                number(row, "return_percent"), number(row, "r_gross"), number(row, "r_net"));
+                number(row, "return_percent"), number(row, "r_gross"), number(row, "r_net"), row.getString("origin"),
+                row.getString("sent_spec"), number(row, "sent_entry"), number(row, "sent_stop"), number(row, "sent_target"));
     }
 
     /** A trigger's trade, or null when it has none. The caller has checked the trigger is the user's. */
@@ -281,18 +289,22 @@ public class CustomAlertTradePlans {
 
     /**
      * How an alert's trades did under its current plan. The headline counts qualified trades that ended, from triggers
-     * recorded after the alert was saved, one position per stock at a time; everything else is counted apart.
+     * recorded after the alert was saved, one position per stock at a time, whether followed live or replayed after the
+     * plan was set ({@code replayed}); everything else is counted apart.
      *
      * @param counted      trades in the headline
      * @param holdNetR     the same trades held to the time limit instead (mean net R over {@code holdCount} of them)
      * @param overlapped   qualified trades left out because the stock already had a counted trade running
      * @param atSave       ended trades of triggers recorded when the alert was saved
      * @param otherPlans   triggers followed with earlier plan settings or another follow-up window
+     * @param replayed     counted trades worked out after the fact (the plan was set after their trigger)
      */
     public record PlanResults(ExitPlan plan, int horizon, int costBps, int counted, Double meanNetR, Double medianNetR,
                               Double worstNetR, int targets, int stops, int timeExits, Double holdNetR, int holdCount,
                               int overlapped, int atSave, int projections, Double projectionNetR, int notEntered, int open,
-                              int unavailable, int otherPlans) {
+                              int unavailable, int otherPlans, int replayed) {
+        /** Counted trades followed from their trigger's close. */
+        public int live() { return counted - replayed; }
         /** No average is shown below this many counted trades. */
         public static final int MINIMUM = 10;
         /** Below this many the figures come with a warning that they can still change a lot. */
@@ -358,6 +370,7 @@ public class CustomAlertTradePlans {
         List<Double> held = new java.util.ArrayList<>();
         List<Double> projections = new java.util.ArrayList<>();
         int targets = 0, stops = 0, timeExits = 0, overlapped = 0, atSave = 0, notEntered = 0, open = 0, unavailable = 0, other = 0;
+        int replayed = 0;
         Map<String, Long> busyUntil = new HashMap<>();
         for (Row row : rows) {
             PlanView view = row.view();
@@ -382,6 +395,7 @@ public class CustomAlertTradePlans {
                         } else {
                             busyUntil.put(key, view.exitTimestamp());
                             counted.add(view.rNet());
+                            if (view.replayed()) replayed++;
                             switch (view.status()) {
                                 case "TARGET_REACHED" -> targets++;
                                 case "STOPPED" -> stops++;
@@ -397,7 +411,7 @@ public class CustomAlertTradePlans {
         }
         return new PlanResults(plan, horizon, ExitPlanPolicy.COST_BPS, counted.size(), mean(counted), median(counted),
                 counted.stream().min(Double::compare).orElse(null), targets, stops, timeExits, mean(held), held.size(), overlapped,
-                atSave, projections.size(), mean(projections), notEntered, open, unavailable, other);
+                atSave, projections.size(), mean(projections), notEntered, open, unavailable, other, replayed);
     }
 
     private static Double mean(List<Double> values) {

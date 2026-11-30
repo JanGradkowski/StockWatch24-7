@@ -32,8 +32,8 @@ trigger, newest first. Older links to one alert's triggers (`/signals?customAler
   ("{{msg:customAlerts.alert.pending}}" until a candle has closed), and on phones one figure says
   "{{msg:customAlerts.alert.changeSoFar}}" or after how many candles it was taken). Click a column title to sort, a row to open the trigger.
 - With a trade plan, a fourth figure, **{{msg:customAlerts.kpi.trade}}**: {{learn:customAlerts.tradeKpi}} The
-  **{{msg:customAlerts.alert.col.trade}}** column shows each trigger's trade; "{{msg:customAlerts.alert.trade.otherSettings}}"
-  marks trades followed with an earlier plan. The plan is set in the builder's **{{msg:customAlerts.builder.step.plan}}** step.
+  **{{msg:customAlerts.alert.col.trade}}** column shows each trigger's trade; "{{msg:customAlerts.alert.trade.replayed}}"
+  marks one worked out after the fact. The plan is set in the builder's **{{msg:customAlerts.builder.step.plan}}** step; saving applies it to past triggers too.
 - **{{msg:customAlerts.hindsight.title}}** (folded; from 100 completed triggers): a fixed set of other settings
   replayed on this alert's own past triggers, in an earlier and a later half. It is hindsight: the best-looking row
   will probably do worse later. **{{msg:js.ca.hindsight.use}}** opens the builder with that setting; nothing changes until saved.

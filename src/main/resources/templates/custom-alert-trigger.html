@@ -104,7 +104,12 @@
           <span class="ca-pill" th:if="${!p.unavailable()}" th:classappend="${p.projection()} ? ' is-projection' : ' is-qualified'"
                 th:text="${p.projection()} ? #{customAlerts.trade.projection} : #{customAlerts.trade.qualified}">Within risk limits</span>
           <span class="ca-pill is-projection" th:if="${p.unavailable()}" th:text="#{customAlerts.trade.noPlan}">No trade</span>
+          <span class="ca-pill is-replayed" th:if="${p.replayed()}" th:text="#{customAlerts.trade.replayed}">Replayed</span>
         </p>
+        <p class="ca-trade-replay" th:if="${p.replayed()}" th:text="${!p.sent() ? #messages.msg('customAlerts.trade.replayedNote')
+            : (p.sentTarget() == null ? #messages.msg('customAlerts.trade.sent', #numbers.formatDecimal(p.sentStop(), 1, 'DEFAULT', 2, 'DEFAULT'))
+            : #messages.msg('customAlerts.trade.sentTarget', #numbers.formatDecimal(p.sentStop(), 1, 'DEFAULT', 2, 'DEFAULT'),
+                #numbers.formatDecimal(p.sentTarget(), 1, 'DEFAULT', 2, 'DEFAULT')))}">Worked out after the fact with your current plan, which the alert did not have when this triggered.</p>
         <p class="ca-trade-state" th:with="exit=${p.exitPrice() == null ? '' : #numbers.formatDecimal(p.exitPrice(), 1, 'DEFAULT', 2, 'DEFAULT')}">
           <th:block th:if="${p.unavailable()}" th:text="#{'customAlerts.trade.unavailable.' + ${p.reason()}}">No trade: not enough history.</th:block>
           <th:block th:if="${p.awaitingFill()}" th:text="#{customAlerts.trade.state.AWAITING_FILL}">Waits for the next open.</th:block>
@@ -147,9 +152,10 @@
             <dd th:if="${p.timeExit()}" th:text="#{customAlerts.trade.targetNone(${p.horizon()})}">None: closes at the close of candle 10</dd>
             <dd th:if="${!p.timeExit()}" th:with="target=${p.entered() ? p.target() : p.plannedTarget()},multiple=${#numbers.formatDecimal(p.targetMultiple(), 1, 'DEFAULT', 1, 'DEFAULT')}">
               <span th:if="${target != null and !p.capped()}" th:text="${#messages.msg('customAlerts.trade.targetRr', multiple, #numbers.formatDecimal(target, 1, 'DEFAULT', 2, 'DEFAULT'))}">2 R, 110.61</span>
-              <span th:if="${target != null and p.capped()}" th:text="${#messages.msg('customAlerts.trade.targetCapped.' + side, multiple,
+              <!-- Four values: #messages.msg takes at most three, so they go in as a list. -->
+              <span th:if="${target != null and p.capped()}" th:text="${#messages.msgWithParams('customAlerts.trade.targetCapped.' + side, {multiple,
                   #numbers.formatDecimal(p.uncappedTarget(), 1, 'DEFAULT', 2, 'DEFAULT'), #numbers.formatDecimal(target, 1, 'DEFAULT', 2, 'DEFAULT'),
-                  #numbers.formatDecimal(p.rewardRisk(), 1, 'DEFAULT', 2, 'DEFAULT'))}">2 R would be 110.61; a nearer resistance makes the target 108.64, 1.72 R</span>
+                  #numbers.formatDecimal(p.rewardRisk(), 1, 'DEFAULT', 2, 'DEFAULT')})}">2 R would be 110.61; a nearer resistance makes the target 108.64, 1.72 R</span>
             </dd>
           </div>
           <div th:if="${p.projection() and p.qualification() != null and p.qualification() != 'QUALIFIED'}"
@@ -171,10 +177,10 @@
         </dl>
         <p class="ca-trade-note" th:text="#{customAlerts.trade.note(${#numbers.formatDecimal(p.costBps() / 100.0, 1, 'DEFAULT', 1, 'DEFAULT')})}">Entry at the next open · stop first · after 0.1% costs each way.</p>
       </section>
-      <section th:if="${tradePlan == null}" class="ca-trigger-panel ca-trade-empty" aria-labelledby="ca-trade" data-ca-trade-empty>
+      <section th:if="${tradePlan == null and !alertHasPlan}" class="ca-trigger-panel ca-trade-empty" aria-labelledby="ca-trade" data-ca-trade-empty>
         <h2 id="ca-trade"><span th:text="#{customAlerts.trade.title}">Trade plan</span> <span th:replace="~{fragments/learn-help :: learnHelp('customAlerts.trade', #{customAlerts.trade.title})}"></span></h2>
-        <p class="ca-trade-state" th:text="${alertHasPlan} ? #{customAlerts.trade.empty.before} : #{customAlerts.trade.empty.none}">No stop loss or price target: this alert has no trade plan.</p>
-        <a th:unless="${alertHasPlan}" class="ca-link-button" th:href="@{/custom-alerts/{id}/edit(id=${trigger.alertId()},step='plan')}"
+        <p class="ca-trade-state" th:text="#{customAlerts.trade.empty.none}">No stop loss or price target: this alert has no trade plan.</p>
+        <a class="ca-link-button" th:href="@{/custom-alerts/{id}/edit(id=${trigger.alertId()},step='plan')}"
            th:text="#{customAlerts.trade.empty.add}">Add a trade plan</a>
       </section>
 

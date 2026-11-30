@@ -1135,6 +1135,11 @@ body:has(.ca-page) .sw-assistant .sw-assistant-fab { display: none; }
 .ca-pill.is-qualified { background: var(--surface-raised); color: var(--text-color); }
 .ca-pill.is-projection { background: var(--surface-raised); color: var(--text-soft); }
 .ca-pill.is-projection::before { background: transparent; box-shadow: inset 0 0 0 1px currentColor; }
+/* Worked out after the fact with the alert's current plan: a dashed outline, like a level drawn in hindsight. */
+.ca-pill.is-replayed { background: transparent; color: var(--text-soft); box-shadow: inset 0 0 0 1px var(--glass-border); }
+.ca-pill.is-replayed::before { background: transparent; box-shadow: inset 0 0 0 1px currentColor; border-radius: 1px; }
+.ca-trade-replay { margin: 0 0 var(--space-3); color: var(--text-soft); font-size: var(--fs-sm); line-height: var(--lh-normal); }
+.ca-plan-past { margin: 10px 0 0; color: var(--text-soft); font-size: var(--fs-sm); line-height: var(--lh-normal); }
 .ca-trade-state { margin: 0 0 var(--space-3); color: var(--text-color); font-size: var(--fs-sm); line-height: var(--lh-normal); }
 .ca-trade-levels { display: grid; gap: var(--space-2); margin: 0; }
 .ca-trade-levels > div { display: grid; grid-template-columns: minmax(0, 1fr); row-gap: 2px; }

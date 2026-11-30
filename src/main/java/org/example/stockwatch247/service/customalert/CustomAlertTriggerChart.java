@@ -90,18 +90,32 @@ public class CustomAlertTriggerChart {
                             Map<String, ConditionView> conditions, List<OtherTrigger> triggers, TradeView trade) { }
 
     /**
-     * An entered trade's levels from its entry candle ({@code from}) to its exit candle, or the latest one while it runs
-     * ({@code to}). {@code target} is null for a time exit; {@code exit} is the exit price once it ended.
+     * A trade's levels, given at the close of the trigger candle ({@code start}). Entered: rebuilt at its entry candle
+     * ({@code from}), which it held to its exit candle, or the latest one while it runs ({@code to}); {@code givenStop}
+     * and {@code givenTarget} are those given at the trigger close. Not entered yet, or not at all ({@code planned}): as
+     * given at the trigger close, from the trigger candle to the candle that decided. {@code target} is null for a time
+     * exit; {@code exit} is the exit price once it ended; {@code replayed} is true when it was worked out after the fact
+     * with the alert's current plan.
      */
     @JsonInclude(JsonInclude.Include.NON_NULL)
-    public record TradeView(String side, double entry, double stop, Double target, long from, long to, Double exit, String status) { }
+    public record TradeView(String side, double entry, double stop, Double target, long from, long to, Double exit, String status,
+                            Boolean replayed, Boolean planned, long start, Double givenStop, Double givenTarget) { }
 
-    private TradeView trade(long eventId) {
+    private TradeView trade(long eventId, long triggerCandle) {
         var plan = tradePlans == null ? null : tradePlans.forTrigger(eventId);
-        if (plan == null || !plan.entered() || plan.fillTimestamp() == null) return null;
-        Long to = plan.exitTimestamp() != null ? plan.exitTimestamp() : plan.markTimestamp();
-        return new TradeView(plan.isLong() ? "BUY" : "SELL", plan.entry(), plan.stop(), plan.target(), plan.fillTimestamp(),
-                to == null ? plan.fillTimestamp() : to, plan.exitPrice(), plan.status());
+        if (plan == null) return null;
+        String side = plan.isLong() ? "BUY" : "SELL";
+        Boolean replayed = plan.replayed() ? Boolean.TRUE : null;
+        if (plan.entered() && plan.fillTimestamp() != null) {
+            Long to = plan.exitTimestamp() != null ? plan.exitTimestamp() : plan.markTimestamp();
+            return new TradeView(side, plan.entry(), plan.stop(), plan.target(), plan.fillTimestamp(),
+                    to == null ? plan.fillTimestamp() : to, plan.exitPrice(), plan.status(), replayed, null, triggerCandle,
+                    plan.plannedStop(), plan.plannedTarget());
+        }
+        if (plan.plannedEntry() == null || plan.plannedStop() == null) return null;
+        return new TradeView(side, plan.plannedEntry(), plan.plannedStop(), plan.plannedTarget(), triggerCandle,
+                plan.fillTimestamp() != null ? plan.fillTimestamp() : triggerCandle, null, plan.status(), replayed, Boolean.TRUE,
+                triggerCandle, null, null);
     }
 
     /** One indicator line: drawn over the candles (PRICE), in its own pane (PANEL) or over volume (VOLUME). */
@@ -187,7 +201,7 @@ public class CustomAlertTriggerChart {
                   and id <> ? and deleted_at is null and candle_timestamp between ? and ? order by candle_timestamp, id
                 """, (row, index) -> new OtherTrigger(row.getLong(1), row.getLong(2)), trigger.alertId(), asset.getId(),
                 trigger.interval().name(), trigger.id(), shown.getFirst()[0].longValue(), shown.getLast()[0].longValue());
-        return new ChartView(trigger.interval().name(), at, shown, series, conditions, others, trade(trigger.id()));
+        return new ChartView(trigger.interval().name(), at, shown, series, conditions, others, trade(trigger.id(), at));
     }
 
     private List<Number[]> candles(String where, String symbol, String interval, long at, int limit) {

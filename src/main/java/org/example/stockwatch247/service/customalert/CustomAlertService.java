@@ -81,6 +81,13 @@ public class CustomAlertService {
         this.events = events;
     }
 
+    private CustomAlertTradeReplay replay;
+
+    @Autowired(required = false)
+    void configureReplay(CustomAlertTradeReplay replay) {
+        this.replay = replay;
+    }
+
     public int maximumActive() { return maximumActive; }
 
     // ------------------------------------------------------------------ views
@@ -409,9 +416,12 @@ public class CustomAlertService {
         // Another interval is not another rule: the intervals kept go on from where they are, an added one gets its baseline.
         boolean intervalsChanged = !joined(intervals).equals(existing.get("intervals"));
         boolean notify = Boolean.TRUE.equals(command.notifyExisting());
-        // A new trade plan applies to new triggers only: the rule is the same, so nothing starts again from a baseline.
+        // A new trade plan does not start the rule again from a baseline: it is replayed on the triggers so far below.
         // A request without the field keeps the plan; JSON null removes it.
         boolean planGiven = command.exitPlan() != null;
+        String oldPlan = (String) existing.get("exit_plan");
+        String newPlan = planGiven ? exitPlan(command.exitPlan()) : oldPlan;
+        int horizon = outcome(command.outcomeCandles());
         db.update("""
                 update custom_alerts set name = ?, description = ?, intervals = cast(? as varchar(16)[]), definition = ?, trigger_mode = ?,
                        quiet_candles = ?, outcome_candles = ?, email_enabled = ?, revision = revision + ?,
@@ -419,7 +429,12 @@ public class CustomAlertService {
                 """, name(command.name()), description(command.description()), arrayText(intervals), stored, mode,
                 quiet(command.quietCandles()), outcome(command.outcomeCandles()),
                 command.emailEnabled() == null || command.emailEnabled(), ruleChanged ? 1 : 0, planGiven,
-                planGiven ? exitPlan(command.exitPlan()) : null, id);
+                planGiven ? newPlan : null, id);
+        // Every trigger shows the alert's current plan: a new plan or follow-up window is replayed on those so far.
+        boolean horizonChanged = existing.get("outcome_candles") instanceof Number before && before.intValue() != horizon;
+        if (replay != null && (!java.util.Objects.equals(oldPlan, newPlan) || (newPlan != null && horizonChanged))) {
+            replay.replay(id, newPlan == null ? null : ExitPlan.parse(json.readTree(newPlan)), horizon);
+        }
         if (ruleChanged) {
             // A changed rule starts again from the next candle for every stock; history keeps the old rule text.
             db.update("""
@@ -1053,7 +1068,7 @@ public class CustomAlertService {
 
     private Map<String, Object> owned(User user, long id) {
         List<Map<String, Object>> rows = db.queryForList(
-                "select id, definition, array_to_string(intervals, ',') intervals, trigger_mode, active, name from custom_alerts "
+                "select id, definition, array_to_string(intervals, ',') intervals, trigger_mode, active, name, exit_plan, outcome_candles from custom_alerts "
                         + "where id = ? and user_id = ?", id, user.getId());
         if (rows.isEmpty()) throw new UserInputException("The custom alert was not found.");
         return rows.getFirst();

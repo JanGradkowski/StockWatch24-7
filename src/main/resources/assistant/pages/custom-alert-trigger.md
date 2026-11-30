@@ -30,6 +30,8 @@ price did afterwards. Opening it marks it read.
   the old rule.
 - **{{msg:customAlerts.trade.title}}** (only for an alert with a trade plan): {{learn:customAlerts.trade}} The levels
   "{{msg:customAlerts.trade.announced}}" are an example; the stop and target are rebuilt at the real entry.
+  "{{msg:customAlerts.trade.replayed}}": worked out after the fact with the alert's current plan, which is applied to
+  every trigger when saved; any levels the earlier plan gave at the time are listed under it.
   "{{msg:customAlerts.alert.trade.notEntered}}" means the next open was already beyond the stop or target.
 
 ## What the page sends you
