@@ -2483,6 +2483,10 @@
     if (proposed) {
       goToStep('plan', 'input[name="ca-plan-side"]:checked');
       nodes.status.textContent = i18n.t('ca.plan.proposed');
+    } else if (new URLSearchParams(window.location.search).get('step') === 'plan') {
+      // "Add a trade plan" on a trigger page: the plan step opens even when it starts folded. (A #fragment would start
+      // the browser's own smooth scroll before the steps fill in, and that scroll would win.)
+      goToStep('plan', 'input[name="ca-plan-side"]:checked');
     }
     dirty = Boolean(page.dataset.startTemplate || page.dataset.startChartAlert || assistantDraft || proposed);
     draftReady = true;

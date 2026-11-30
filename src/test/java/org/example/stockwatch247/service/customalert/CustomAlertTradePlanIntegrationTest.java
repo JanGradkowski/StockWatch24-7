@@ -242,6 +242,19 @@ class CustomAlertTradePlanIntegrationTest {
     }
 
     @Test
+    void theTriggerPageCanTellWhetherTheAlertHasAPlanNow() {
+        User owner = user();
+        String symbol = stock();
+        calm(symbol);
+        long list = watchlist(owner, symbol);
+        var alert = alerts.create(owner, command(list, null, 3));
+        assertThat(alerts.hasExitPlan(owner, alert.id())).isFalse();
+        alerts.update(owner, alert.id(), command(list, LONG_ATR_TIME, 3));
+        assertThat(alerts.hasExitPlan(owner, alert.id())).isTrue();
+        assertThat(alerts.hasExitPlan(user(), alert.id())).as("another user's alert").isFalse();
+    }
+
+    @Test
     void anInvalidPlanIsRefusedOnSave() {
         User owner = user();
         String symbol = stock();

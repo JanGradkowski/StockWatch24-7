@@ -171,6 +171,12 @@
         </dl>
         <p class="ca-trade-note" th:text="#{customAlerts.trade.note(${#numbers.formatDecimal(p.costBps() / 100.0, 1, 'DEFAULT', 1, 'DEFAULT')})}">Entry at the next open · stop first · after 0.1% costs each way.</p>
       </section>
+      <section th:if="${tradePlan == null}" class="ca-trigger-panel ca-trade-empty" aria-labelledby="ca-trade" data-ca-trade-empty>
+        <h2 id="ca-trade"><span th:text="#{customAlerts.trade.title}">Trade plan</span> <span th:replace="~{fragments/learn-help :: learnHelp('customAlerts.trade', #{customAlerts.trade.title})}"></span></h2>
+        <p class="ca-trade-state" th:text="${alertHasPlan} ? #{customAlerts.trade.empty.before} : #{customAlerts.trade.empty.none}">No stop loss or price target: this alert has no trade plan.</p>
+        <a th:unless="${alertHasPlan}" class="ca-link-button" th:href="@{/custom-alerts/{id}/edit(id=${trigger.alertId()},step='plan')}"
+           th:text="#{customAlerts.trade.empty.add}">Add a trade plan</a>
+      </section>
 
       <section class="ca-trigger-panel" aria-labelledby="ca-next">
         <h2 id="ca-next"><span th:text="#{customAlerts.trigger.next}">What happened next</span> <span th:replace="~{fragments/learn-help :: learnHelp('customAlerts.outcome', #{customAlerts.trigger.next})}"></span></h2>

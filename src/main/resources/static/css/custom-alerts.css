@@ -1145,6 +1145,10 @@ body:has(.ca-page) .sw-assistant .sw-assistant-fab { display: none; }
 .ca-trade-result.is-up { color: var(--accent-color); }
 .ca-trade-result.is-down { color: var(--danger); }
 .ca-trade-note { margin: var(--space-3) 0 0; padding-top: var(--space-3); border-top: 1px solid var(--glass-border); color: var(--muted-text); font-size: var(--fs-sm); line-height: var(--lh-normal); }
+/* A trigger without a trade of its own: why, and (when the alert has no plan) a link to add one, sized for a finger. */
+.ca-trade-empty .ca-trade-state { margin-bottom: var(--space-1); }
+.ca-trade-empty .ca-link-button { display: inline-flex; align-items: center; min-height: 32px; font-size: var(--fs-sm); }
+@media (pointer: coarse) { .ca-trade-empty .ca-link-button { min-height: 44px; } }
 .ca-kpi-trade { grid-column: 1 / -1; border-left: 0; border-top: 1px solid var(--glass-border); }
 .ca-kpi-apart { color: var(--muted-text); }
 .ca-col-trade { width: 170px; text-align: right; white-space: nowrap; }

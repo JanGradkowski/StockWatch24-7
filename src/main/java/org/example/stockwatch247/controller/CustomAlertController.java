@@ -187,7 +187,10 @@ public class CustomAlertController {
         model.addAttribute("place", alerts.place(user, id));
         model.addAttribute("alertPerformance", alerts.performance(user, trigger.alertId()));
         model.addAttribute("triggerEvidence", json.writeValueAsString(trigger.evidence()));
-        model.addAttribute("tradePlan", tradePlans == null ? null : tradePlans.forTrigger(trigger.id()));
+        var tradePlan = tradePlans == null ? null : tradePlans.forTrigger(trigger.id());
+        model.addAttribute("tradePlan", tradePlan);
+        // Without a trade of its own, the page says why: the alert has no plan, or got one after this trigger.
+        if (tradePlan == null) model.addAttribute("alertHasPlan", alerts.hasExitPlan(user, trigger.alertId()));
         if (returnTo.length() <= 1024 && returnTo.matches("^/(signals|custom-alerts(/\\d+)?)(\\?[^\\r\\n#]*)?$")) {
             model.addAttribute("returnUrl", returnTo);
         }
