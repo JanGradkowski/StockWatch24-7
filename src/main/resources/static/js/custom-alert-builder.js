@@ -2214,6 +2214,20 @@
     return true;
   }
 
+  /** A plan passed as {@code ?plan=} (from the hindsight comparison), if it has the plan's shape. */
+  function proposedPlan() {
+    const raw = new URLSearchParams(window.location.search).get('plan');
+    if (!raw || !state.id) return null;
+    try {
+      const plan = JSON.parse(raw);
+      const shaped = plan && (plan.side === 'LONG' || plan.side === 'SHORT') && ['ATR', 'PERCENT', 'STRUCTURE'].includes(plan.stop?.kind)
+        && ['TIME', 'REWARD_RISK'].includes(plan.target?.kind);
+      return shaped ? { version: 1, side: plan.side, stop: { ...plan.stop }, target: { ...plan.target } } : null;
+    } catch (ignored) {
+      return null;
+    }
+  }
+
   /** "Open in builder" from the assistant on another page leaves the rule in this tab's session storage. */
   function draftFromAssistant() {
     if (new URLSearchParams(window.location.search).get('from') !== 'assistant') return null;
@@ -2454,6 +2468,10 @@
         nodes.testSymbol.value = first.symbols[0] || members?.items?.[0]?.symbol || '';
       }
     }
+    // "Use" in the alert page's hindsight comparison opens the builder with that setting filled in (saved only on Save;
+    // the server validates it like any plan).
+    const proposed = proposedPlan();
+    if (proposed) state.exitPlan = proposed;
     syncBasics();
     renderStart();
     renderGroups();
@@ -2462,7 +2480,11 @@
     nodes.summary.textContent = text.summary(snapshot(), catalog.byType);
     renderSteps();
     foldFinishedSteps();
-    dirty = Boolean(page.dataset.startTemplate || page.dataset.startChartAlert || assistantDraft);
+    if (proposed) {
+      goToStep('plan', 'input[name="ca-plan-side"]:checked');
+      nodes.status.textContent = i18n.t('ca.plan.proposed');
+    }
+    dirty = Boolean(page.dataset.startTemplate || page.dataset.startChartAlert || assistantDraft || proposed);
     draftReady = true;
     const blank = !state.id && !page.dataset.startTemplate && !page.dataset.startChartAlert && !page.dataset.startSymbol
       && !page.dataset.startWatchlist && !assistantDraft;

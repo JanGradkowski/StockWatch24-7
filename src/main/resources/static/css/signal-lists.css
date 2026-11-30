@@ -508,3 +508,8 @@
     .sa-table .ca-trigger-row td.ca-col-ticker .ca-trigger-link { padding: 10px 8px; margin: -10px -8px; }
     .sa-table .ca-trigger-row .sa-name-link { padding-block: 10px; margin-block: -10px; }
 }
+/* A followed trade's R note wraps under its percentage on phone cards instead of running into the status. */
+@media (max-width: 900px) {
+    .sa-table .sa-col-outcome .sa-trade-note { white-space: normal; }
+    .sa-table .ca-trigger-row td.sa-col-status { min-width: 0; }
+}

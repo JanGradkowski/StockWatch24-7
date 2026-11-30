@@ -1137,7 +1137,7 @@ body:has(.ca-page) .sw-assistant .sw-assistant-fab { display: none; }
 .ca-pill.is-projection::before { background: transparent; box-shadow: inset 0 0 0 1px currentColor; }
 .ca-trade-state { margin: 0 0 var(--space-3); color: var(--text-color); font-size: var(--fs-sm); line-height: var(--lh-normal); }
 .ca-trade-levels { display: grid; gap: var(--space-2); margin: 0; }
-.ca-trade-levels > div { display: grid; grid-template-columns: 9.5em minmax(0, 1fr); column-gap: var(--space-3); align-items: baseline; }
+.ca-trade-levels > div { display: grid; grid-template-columns: minmax(0, 1fr); row-gap: 2px; }
 .ca-trade-levels dt { color: var(--text-soft); font-size: var(--fs-sm); }
 .ca-trade-levels dd { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 8px; margin: 0; font-size: var(--fs-sm); font-variant-numeric: tabular-nums; }
 .ca-trade-levels dd small { flex-basis: 100%; color: var(--text-soft); font-size: var(--fs-sm); }
@@ -1157,9 +1157,6 @@ th.ca-col-trade .ca-sort .ca-icon { position: absolute; top: 50%; left: 100%; ma
 .ca-chart-key.trade::before { width: 14px; height: 0; border-radius: 0; background: transparent; border-top: 2px dashed var(--text-soft); }
 @media (max-width: 900px) {
     .ca-trigger-row .ca-col-trade { display: none !important; }
-}
-@media (max-width: 520px) {
-    .ca-trade-levels > div { grid-template-columns: minmax(0, 1fr); }
 }
 
 /* ---- Builder: the trade plan step ---- */
@@ -1192,4 +1189,38 @@ th.ca-col-trade .ca-sort .ca-icon { position: absolute; top: 50%; left: 100%; ma
 @media (max-width: 640px) {
     .ca-plan-row { grid-template-columns: minmax(0, 1fr); row-gap: 6px; }
     .ca-plan-targets > legend { float: none; width: auto; padding: 0 0 6px; }
+}
+
+/* ---- Alert page: other settings, in hindsight ---- */
+.ca-hindsight { margin: 0 0 var(--space-6); border: 1px solid var(--glass-border); border-radius: var(--radius-md); background: var(--surface); }
+.ca-hindsight > details > summary { display: flex; align-items: center; gap: 8px; padding: var(--space-4) var(--space-5); cursor: pointer; list-style: none; }
+.ca-hindsight > details > summary::-webkit-details-marker { display: none; }
+.ca-hindsight > details > summary::after { content: ''; width: 8px; height: 8px; margin-left: auto; border-right: 2px solid var(--text-soft);
+    border-bottom: 2px solid var(--text-soft); transform: rotate(45deg); }
+.ca-hindsight > details[open] > summary::after { transform: rotate(-135deg); }
+.ca-hindsight > details > summary:focus-visible { outline: 2px solid var(--primary-color); outline-offset: -2px; border-radius: var(--radius-md); }
+.ca-hindsight h2 { margin: 0; font-size: var(--fs-base); font-weight: 600; }
+.ca-hindsight-body { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-3); padding: 0 var(--space-5) var(--space-5); }
+.ca-hindsight-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
+.ca-hindsight-table { width: 100%; border-collapse: collapse; font-size: var(--fs-sm); font-variant-numeric: tabular-nums; }
+.ca-hindsight-caption { margin: 0; color: var(--text-soft); font-size: var(--fs-sm); line-height: var(--lh-normal); }
+.ca-hindsight-table th, .ca-hindsight-table td { padding: 8px 10px; border-bottom: 1px solid var(--glass-border); text-align: left; white-space: nowrap; }
+.ca-hindsight-table thead th { color: var(--text-soft); font-weight: 500; }
+.ca-hindsight-table tbody th { font-weight: 600; }
+.ca-hindsight-table tbody tr:last-child > * { border-bottom: 0; }
+.ca-hindsight-table .ca-hindsight-num { text-align: right; }
+.ca-hindsight-yours { display: block; color: var(--text-soft); font-weight: 500; }
+.ca-hindsight-wrap { overflow-x: auto; }
+/* On phones each setting is a card: its name, then each figure with its column's name. */
+@media (max-width: 640px) {
+    .ca-hindsight-wrap { overflow: visible; }
+    .ca-hindsight-table thead { display: none; }
+    .ca-hindsight-table, .ca-hindsight-table tbody, .ca-hindsight-table tr { display: block; }
+    .ca-hindsight-table tr { padding: 10px 12px; border-bottom: 1px solid var(--glass-border); }
+    .ca-hindsight-table tbody tr:last-child { border-bottom: 0; }
+    .ca-hindsight-table th, .ca-hindsight-table td { display: flex; justify-content: space-between; gap: 12px; padding: 2px 0; border: 0;
+        white-space: normal; }
+    .ca-hindsight-table tbody th { display: block; padding-bottom: 4px; }
+    .ca-hindsight-table td::before { content: attr(data-label); color: var(--text-soft); text-align: left; }
+    .ca-hindsight-table td:last-child { justify-content: flex-end; }
 }

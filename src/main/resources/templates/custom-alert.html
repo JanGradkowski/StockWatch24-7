@@ -94,6 +94,29 @@
     </div>
   </section>
 
+  <!-- Other plans replayed on this alert's own completed triggers, in hindsight (docs/custom-alert-trade-plans-plan.md). -->
+  <section class="ca-hindsight" th:if="${hindsight != null and performance.triggers() > 0}" aria-labelledby="ca-hindsight-title"
+           th:attr="data-ca-hindsight=${alert.id()},data-side=${alert.plan() == null ? '' : alert.plan().side().name()}">
+    <details>
+      <summary><h2 id="ca-hindsight-title" th:text="#{customAlerts.hindsight.title}">Other stop and target settings, in hindsight</h2></summary>
+      <div class="ca-hindsight-body">
+        <p class="ca-muted" th:unless="${hindsight.enough()}"
+           th:text="#{customAlerts.hindsight.notYet(${hindsight.minimum()}, ${hindsight.completed()})}">Available after 100 completed triggers (36 so far).</p>
+        <th:block th:if="${hindsight.enough()}">
+          <p class="ca-muted" th:text="#{customAlerts.hindsight.lead}">A few settings tried on this alert's own completed triggers after the fact, split into an earlier and a later half.</p>
+          <div class="ca-hindsight-tools">
+            <span class="ca-segmented" role="group" th:aria-label="#{customAlerts.hindsight.sideAria}" th:if="${alert.plan() == null}" data-ca-hindsight-side>
+              <button type="button" aria-pressed="true" data-side="LONG" th:text="#{customAlerts.trade.side.BUY}">Buy</button>
+              <button type="button" aria-pressed="false" data-side="SHORT" th:text="#{customAlerts.trade.side.SELL}">Sell short</button>
+            </span>
+            <button type="button" class="btn-secondary ca-btn-sm" data-ca-hindsight-show th:text="#{customAlerts.hindsight.show}">Show the comparison</button>
+          </div>
+          <div class="ca-hindsight-result" data-ca-hindsight-result aria-live="polite"></div>
+        </th:block>
+      </div>
+    </details>
+  </section>
+
   <section id="ca-alert-stocks" class="ca-alert-stocks" aria-labelledby="ca-alert-stocks-title" hidden>
     <h2 id="ca-alert-stocks-title" th:text="#{customAlerts.alert.stocksTitle(${alert.stocks()})}">The stocks this alert watches (25)</h2>
     <div data-ca-alert-states></div>

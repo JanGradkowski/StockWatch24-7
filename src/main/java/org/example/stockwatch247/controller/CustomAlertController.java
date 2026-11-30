@@ -49,6 +49,37 @@ public class CustomAlertController {
         this.tradePlans = tradePlans;
     }
 
+    private org.example.stockwatch247.service.customalert.CustomAlertExitComparison exitComparison;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void configureExitComparison(org.example.stockwatch247.service.customalert.CustomAlertExitComparison exitComparison) {
+        this.exitComparison = exitComparison;
+    }
+
+    /**
+     * Other stop and target settings replayed on the alert's own completed triggers, in hindsight. {@code side}: LONG or
+     * SHORT for an alert without a plan; an alert with one is compared on its own side unless another is asked for.
+     */
+    @GetMapping("/api/custom-alerts/{id}/exit-comparison")
+    @ResponseBody
+    public org.example.stockwatch247.service.customalert.CustomAlertExitComparison.ComparisonView exitComparison(
+            @PathVariable long id, @RequestParam(required = false) String side, Principal principal) {
+        CustomAlertService.AlertView alert = alerts.get(user(principal), id);
+        if (exitComparison == null) throw new ResponseStatusException(HttpStatus.NOT_FOUND);
+        org.example.stockwatch247.service.ExitPlan own = alert.plan();
+        org.example.stockwatch247.service.ExitPlan.Side chosen;
+        if (side == null || side.isBlank()) {
+            chosen = own == null ? org.example.stockwatch247.service.ExitPlan.Side.LONG : own.side();
+        } else {
+            chosen = switch (side.trim().toUpperCase(java.util.Locale.ROOT)) {
+                case "LONG" -> org.example.stockwatch247.service.ExitPlan.Side.LONG;
+                case "SHORT" -> org.example.stockwatch247.service.ExitPlan.Side.SHORT;
+                default -> throw new org.example.stockwatch247.service.UserInputException("Choose whether the trade plan buys or sells short.");
+            };
+        }
+        return exitComparison.compare(id, own, chosen);
+    }
+
     // ------------------------------------------------------------------ pages
 
     @GetMapping("/custom-alerts")
@@ -94,6 +125,8 @@ public class CustomAlertController {
         model.addAttribute("planResults", tradePlans == null ? null
                 : tradePlans.results(id, header.alert().plan(), header.alert().outcomeCandles()));
         model.addAttribute("trades", tradePlans == null ? Map.of() : tradePlans.forAlert(id));
+        // The hindsight comparison: how many completed triggers the alert has towards it.
+        model.addAttribute("hindsight", exitComparison == null ? null : exitComparison.status(id));
         model.addAttribute("alertJson", json.writeValueAsString(header.alert()));
         model.addAttribute("ticker", ticker.length() <= 20 && ticker.matches("[A-Za-z0-9.^=_,\\s-]*") ? ticker.trim().toUpperCase() : "");
         return "custom-alert";
