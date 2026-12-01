@@ -86,15 +86,12 @@
     return { 'Content-Type': 'application/json', [csrfHeader]: csrfToken };
   }
 
-  let priceChart;
-  let drawingManager = null;
-  let indicatorManager = null;
   const INITIAL_CANDLE_LIMIT = 1000;
   const INITIAL_VISIBLE_CANDLES = 150;
   const HISTORY_PAGE_LIMIT = 500;
   const HISTORY_PREFETCH_THRESHOLD = 120;
 
-  let priceSeries, volumeSeries, elliottConfirmationSeries;
+  let elliottConfirmationSeries;
   let historicalElliottSeries = [];
   let historicalElliottGroups = new Map();
   const ELLIOTT_CANDIDATE_COLOR = '#94a3b8';
@@ -144,8 +141,8 @@
   function visiblePatternRange(paddingCandles = 20) {
     const candles = candleStore.bars();
     if (!candles.length) return null;
-    const visible = priceChart?.timeScale().getVisibleLogicalRange();
-    const times = priceChart?.timeScale().getVisibleRange?.();
+    const visible = chartView.chart?.timeScale().getVisibleLogicalRange();
+    const times = chartView.chart?.timeScale().getVisibleRange?.();
     const boundary = (time, inclusive) => {
       const date = chartTimeKey(time);
       let low = 0;
@@ -193,20 +190,6 @@
   let anchoredVolumeProfileRequestSequence = 0;
   let anchoredVolumeProfileRenderFrame = null;
   const ANCHORED_PROFILE_RIGHT_OFFSET_BARS = 30;
-  let volumeChartEnabled = true;
-  let chartType = 'candles';
-  // The main series' type. A price-only type (Renko, Line break, Kagi, Point & Figure) shows its own
-  // chart over the time-based one and leaves the main series, its indicators and drawings as they are.
-  let seriesType = 'candles';
-  let priceOnlyChart = null;
-  let priceOnlySeries = null;
-  let priceOnlyKind = null;
-  let priceOnlyItems = [];
-  let priceOnlyFitPending = false;
-  const priceOnlySettings = { box: null, lines: 3 };
-  const priceScaleSettings = { mode: 'normal', invert: false, auto: true };
-  let splitMarkersEnabled = true;
-  let splitData = [];
   // The whole chart's height when the user set one with the resize handle; otherwise it fits the window.
   // Panes share it, so adding indicators never makes the chart taller (TradingView works the same way).
   let chosenChartHeight = null;
@@ -221,13 +204,63 @@
   // A press on a resize handle changes nothing until the pointer has moved this far, so a click or a wobble
   // never leaves the chart a few pixels off its default.
   const RESIZE_DRAG_THRESHOLD = 4;
-  let baselineFrame = null;
   let chartResizeObserver = null;
   let generalChartResizeFrame = null;
 
   // Bars, volume and history paging for the chart; every reader goes through candleStore.bars().
   const candleStore = new StockWatchCandleStore();
-  let stockCurrency = 'USD';
+
+  // Colours and number formats shared with the chart instance.
+  const priceColors = StockWatchChartInstance.priceColors;
+  const formatPlainPrice = StockWatchChartInstance.formatPlainPrice;
+
+  // The page's chart: series, chart type, scale, legends and managers. The page keeps the toolbar, the signal overlays,
+  // data loading and the layout around it, and hears about changes through these hooks.
+  const chartView = new StockWatchChartInstance({
+    symbol: ticker,
+    interval: () => currentInterval,
+    store: candleStore,
+    parts: {
+      stage: document.getElementById('priceChartStage'),
+      container: document.getElementById('priceChartContainer'),
+      priceOnlyContainer: document.getElementById('priceOnlyChartContainer'),
+      priceOnlyLegend: document.getElementById('priceOnlyLegend'),
+      body: document.querySelector('.chart-workbench-body'),
+      toolbarHost: document.getElementById('drawingToolbarHost')
+    },
+    hooks: {
+      priceRepaint: () => {
+        scheduleElliottHitTargetPositioning();
+        scheduleHarmonicHitTargetPositioning();
+        scheduleHistoricalCandlestickHitTargetPositioning();
+        if (anchoredVolumeProfileEnabled) scheduleAnchoredVolumeProfileRender();
+      },
+      seriesReplaced: () => {
+        scheduleAnchoredVolumeProfileRender();
+        scheduleElliottHitTargetPositioning();
+        scheduleHistoricalCandlestickHitTargetPositioning();
+        scheduleHarmonicHitTargetPositioning();
+      },
+      // Candlestick signals describe real candles, so they need a chart that draws them.
+      chartTypeChanging: type => {
+        if (historicalCandlestickOverlayEnabled && !StockWatchChartTypes.isOhlc(type)) disableHistoricalCandlestickOverlay();
+      },
+      scaleChanged: () => updatePriceScaleButtons(),
+      stageHeightChanged: () => updateStageHeight(),
+      panesChanged: () => {
+        updateStageHeight();
+        updateChartSizeReset();
+      },
+      paneHeightsChanged: () => updateChartSizeReset(),
+      layoutLoaded: extras => applyChartPreferences(extras),
+      status: message => showChartStatus(message),
+      demoTrade: ({ side, stop, target }) => openStockDemoTradeDialog(side, true, { stop, target }),
+      drawingAlert: drawing => {
+        if (typeof StockWatchChartAlerts !== 'undefined') StockWatchChartAlerts.openForDrawing(drawing);
+      },
+      indicatorAlert: typeof StockWatchChartAlerts === 'undefined' ? null : config => StockWatchChartAlerts.openForIndicator(config)
+    }
+  });
 
 
   const persistedAlertState = new Map();
@@ -256,87 +289,6 @@
     '1mo': 120
   };
 
-  function chartThemeOptions(theme = document.documentElement.dataset.theme) {
-    const light = theme === 'light';
-    return {
-      layout: {
-        textColor: light ? '#526158' : '#858c82',
-        fontFamily: '"Geist", ui-sans-serif, -apple-system, BlinkMacSystemFont, Segoe UI, sans-serif',
-        background: { type: 'solid', color: 'transparent' }
-      },
-      grid: {
-        vertLines: { color: light ? 'rgba(31, 48, 37, 0.09)' : 'rgba(255, 255, 255, 0.035)' },
-        horzLines: { color: light ? 'rgba(31, 48, 37, 0.09)' : 'rgba(255, 255, 255, 0.035)' }
-      },
-      crosshair: { mode: 0 },
-      rightPriceScale: {
-        borderColor: light ? 'rgba(27, 43, 33, 0.14)' : 'rgba(255, 255, 255, 0.07)'
-      },
-      timeScale: {
-        borderColor: light ? 'rgba(27, 43, 33, 0.14)' : 'rgba(255, 255, 255, 0.07)'
-      }
-    };
-  }
-
-  function chartSeriesThemeOptions(theme = document.documentElement.dataset.theme) {
-    const light = theme === 'light';
-    return {
-      candles: {
-        upColor: light ? '#078568' : '#64e8bd',
-        downColor: light ? '#d23f59' : '#ff647c',
-        wickUpColor: light ? '#078568' : '#64e8bd',
-        wickDownColor: light ? '#d23f59' : '#ff647c',
-        borderVisible: false
-      },
-      line: {
-        color: light ? '#477a12' : '#b7f34a',
-        lineWidth: 2,
-        crosshairMarkerVisible: true
-      },
-      volumeUp: light ? 'rgba(7, 133, 104, 0.64)' : 'rgba(100, 232, 189, 0.72)',
-      volumeDown: light ? 'rgba(210, 63, 89, 0.58)' : 'rgba(255, 100, 124, 0.72)'
-    };
-  }
-
-  function themedVolumeData(theme = document.documentElement.dataset.theme) {
-    const seriesTheme = chartSeriesThemeOptions(theme);
-    return candleStore.volume().map(item => ({
-      time: item.time,
-      value: item.value,
-      color: item.isUp ? seriesTheme.volumeUp : seriesTheme.volumeDown
-    }));
-  }
-
-  const chartOptions = chartThemeOptions();
-
-  const PRICE_SCALE_MODES = { normal: 'Normal', log: 'Logarithmic', percent: 'Percentage', indexed: 'IndexedTo100' };
-
-  function priceColors(theme = document.documentElement.dataset.theme) {
-    const seriesTheme = chartSeriesThemeOptions(theme);
-    return {
-      up: seriesTheme.candles.upColor,
-      down: seriesTheme.candles.downColor,
-      line: seriesTheme.line.color,
-      neutral: theme === 'light' ? '#2869bc' : '#60a5fa'
-    };
-  }
-
-  function formatPlainPrice(price) {
-    const value = Number(price);
-    return i18n.number(value, Math.abs(value) < 1 ? 4 : 2);
-  }
-
-  /** Price-pane height in pixels; overlays positioned over the price pane stay inside it. */
-  function pricePaneHeight() {
-    try {
-      const height = priceChart.panes()[0].getHeight();
-      if (Number.isFinite(height) && height > 0) return height;
-    } catch (ignored) {
-      // Before the first layout the stage height is the best estimate.
-    }
-    return document.getElementById('priceChartStage').clientHeight;
-  }
-
   function showChartStatus(message) {
     const status = document.getElementById('chartStatus');
     if (!status) return;
@@ -347,91 +299,9 @@
 
   // ---- main price series and chart types
 
-  function setPriceSeriesData() {
-    if (!priceSeries) return;
-    priceSeries.setData(StockWatchChartTypes.data(seriesType, candleStore.bars(), priceColors()));
-    if (seriesType === 'baseline') scheduleBaselineUpdate();
-    reanchorPriceOverlays();
-    renderPriceOnlyChart();
-  }
-
-  /** Live quotes move only the newest bar; Heikin Ashi needs the whole history to stay consistent. */
-  /** The price axis shows the currency; volume and indicator panes keep their own number formats. */
-  function priceSeriesFormat() {
-    // Phones need the axis width for the chart, so the currency is left off there.
-    const narrow = window.matchMedia?.('(max-width: 600px)');
-    return {
-      type: 'custom',
-      minMove: 0.01,
-      formatter: price => (narrow?.matches ? i18n.number(price, 2) : `${i18n.number(price, 2)} ${stockCurrency}`)
-    };
-  }
-
-  function createPriceSeries() {
-    const series = StockWatchChartTypes.create(priceChart, seriesType, priceColors(), { priceFormat: priceSeriesFormat() });
-    // Indicators and overlays draw above the price.
-    series.setSeriesOrder?.(0);
-    series.attachPrimitive?.(priceRepaintHook);
-    return series;
-  }
-
-  // ---- overlays that follow the price scale
-
-  // Elliott and harmonic points, candlestick hit areas and the volume profile are HTML or their own canvas. The price
-  // pane draws this view on every repaint, scale changes (invert, log, percentage) included, and they follow.
-  const PRICE_REPAINT_VIEWS = [{ zOrder: () => 'bottom', renderer: () => ({ draw: () => followPriceRepaint() }) }];
-  const priceRepaintHook = { paneViews: () => PRICE_REPAINT_VIEWS };
-  let priceRepaintQueued = false;
-
-  function followPriceRepaint() {
-    if (priceRepaintQueued) return;
-    priceRepaintQueued = true;
-    queueMicrotask(() => {
-      priceRepaintQueued = false;
-      scheduleElliottHitTargetPositioning();
-      scheduleHarmonicHitTargetPositioning();
-      scheduleHistoricalCandlestickHitTargetPositioning();
-      if (anchoredVolumeProfileEnabled) scheduleAnchoredVolumeProfileRender();
-    });
-  }
-
-  const anchoredPriceOverlays = new Set();
-  let priceAnchorCache = { candles: null, length: -1, type: null, lastClose: null, anchors: [] };
-
-  /** The main series' bars as {time, close}: what overlay lines on its scale are measured from. */
-  function priceAnchors() {
-    const cache = priceAnchorCache;
-    const lastClose = candleStore.bars()[candleStore.bars().length - 1]?.close ?? null;
-    if (cache.candles !== candleStore.bars() || cache.length !== candleStore.bars().length || cache.type !== seriesType
-            || cache.lastClose !== lastClose) {
-      const points = StockWatchChartTypes.data(seriesType, candleStore.bars(), priceColors());
-      priceAnchorCache = {
-        candles: candleStore.bars(), length: candleStore.bars().length, type: seriesType, lastClose,
-        anchors: points.map(point => ({ time: point.time, close: Number.isFinite(point.close) ? point.close : point.value }))
-      };
-    }
-    return priceAnchorCache.anchors;
-  }
-
-  /**
-   * A line on the price scale (Elliott waves, harmonic patterns, candlestick trends) that stays with the candles in
-   * every scale mode; a plain line series is measured from its own first point in percentage and indexed scales.
-   */
-  function addPriceOverlayLine(options) {
-    const series = StockWatchChartTypes.addAnchoredLine(priceChart, options, priceAnchors);
-    anchoredPriceOverlays.add(series);
-    return series;
-  }
-
-  function reanchorPriceOverlays() {
-    anchoredPriceOverlays.forEach(series => {
-      try { series.reanchor(); } catch (error) { anchoredPriceOverlays.delete(series); }
-    });
-  }
-
+  /** Shows a chart type and marks it in the toolbar; persist saves it with the layout. */
   function setChartType(type, persist = true) {
-    const next = StockWatchChartTypes.TYPES.includes(type) ? type : 'candles';
-    chartType = next;
+    const next = StockWatchChartInstance.chartType(type);
     document.querySelectorAll('[data-chart-type]').forEach(button => {
       const active = button.dataset.chartType === next;
       // Not "active": that class marks menus with an overlay switched on.
@@ -439,200 +309,27 @@
       button.setAttribute('aria-pressed', String(active));
     });
     document.getElementById('chartTypeLabel').textContent = i18n.t(`sw.chartType.${next}`);
-    if (persist) indicatorManager?.setExtra('chartType', next);
-    if (!priceChart) return;
-    // Candlestick signals describe real candles, so they need a chart that draws them.
-    if (historicalCandlestickOverlayEnabled && !StockWatchChartTypes.isOhlc(next)) {
-      disableHistoricalCandlestickOverlay();
-    }
-    if (StockWatchChartTypes.isPriceOnly(next)) {
-      showPriceOnlyView();
-      return;
-    }
-    hidePriceOnlyView();
-    if (next === seriesType) return;
-    seriesType = next;
-    const previous = priceSeries;
-    priceSeries = createPriceSeries();
-    setPriceSeriesData();
-    drawingManager?.setSeries(priceSeries);
-    if (previous) priceChart.removeSeries(previous);
-    indicatorManager?.setPriceSeries(priceSeries);
-    applySplitMarkers();
-    applyPriceScale();
-    scheduleAnchoredVolumeProfileRender();
-    scheduleElliottHitTargetPositioning();
-    scheduleHistoricalCandlestickHitTargetPositioning();
-    scheduleHarmonicHitTargetPositioning();
+    if (persist) chartView.indicatorManager?.setExtra('chartType', next);
+    chartView.setChartType(next);
   }
 
   // ---- price-only view: Renko, Line break, Kagi, Point & Figure
 
-  function priceOnlyActive() {
-    return Boolean(priceOnlyChart) && StockWatchChartTypes.isPriceOnly(chartType);
-  }
-
-  /** Price-only positions are numbered; their labels show the date of the candle that completed each one. */
-  function priceOnlyDate(time) {
-    const item = priceOnlyItems[StockWatchChartTypes.elementIndex(time)];
-    if (!item) return '';
-    // "25 Oct '22", like the drawing tools' date labels.
-    const date = new Date(item.timestamp * 1000);
-    return `${date.getUTCDate()} ${i18n.date(date, { month: 'short', timeZone: 'UTC' })} '${String(date.getUTCFullYear()).slice(-2)}`;
-  }
-
-  function ensurePriceOnlyChart() {
-    if (priceOnlyChart) return;
-    priceOnlyChart = StockWatchCharts.createChart(document.getElementById('priceOnlyChartContainer'), {
-      ...chartOptions,
-      timeScale: { ...chartOptions.timeScale, tickMarkFormatter: time => priceOnlyDate(time) },
-      localization: { timeFormatter: time => priceOnlyDate(time) }
-    });
-  }
-
-  function showPriceOnlyView() {
-    ensurePriceOnlyChart();
-    // Show the newest elements once data is there (it may still be loading).
-    priceOnlyFitPending = true;
-    document.getElementById('priceChartStage').classList.add('price-only-view');
-    document.querySelector('.chart-workbench-body').classList.add('price-only-view');
-    document.getElementById('priceOnlyChartContainer').hidden = false;
-    document.getElementById('priceOnlyLegend').hidden = false;
-    drawingManager?.setMode?.('cursor');
-    priceOnlyKind = null;
-    renderPriceOnlyChart();
-    applyPriceScale();
-    updateStageHeight();
-  }
-
-  function hidePriceOnlyView() {
-    const stage = document.getElementById('priceChartStage');
-    if (!stage.classList.contains('price-only-view')) return;
-    stage.classList.remove('price-only-view');
-    document.querySelector('.chart-workbench-body').classList.remove('price-only-view');
-    document.getElementById('priceOnlyChartContainer').hidden = true;
-    document.getElementById('priceOnlyLegend').hidden = true;
-    updateStageHeight();
-  }
-
-  function renderPriceOnlyChart() {
-    if (!priceOnlyActive() || !candleStore.bars().length) return;
-    const result = StockWatchChartTypes.priceOnly(chartType, candleStore.bars(), priceOnlySettings);
-    priceOnlyItems = result.items;
-    if (priceOnlyKind !== result.series) {
-      if (priceOnlySeries) priceOnlyChart.removeSeries(priceOnlySeries);
-      const colors = priceColors();
-      priceOnlySeries = result.series === 'candles'
-              ? priceOnlyChart.addSeries(LightweightCharts.CandlestickSeries,
-                      { ...StockWatchChartTypes.options('candles', colors), priceFormat: priceSeriesFormat() })
-              : priceOnlyChart.addCustomSeries(result.series === 'kagi'
-                      ? new StockWatchChartTypes.KagiView() : new StockWatchChartTypes.PointFigureView(),
-                      { upColor: colors.up, downColor: colors.down, priceFormat: priceSeriesFormat(), priceLineVisible: false });
-      priceOnlyKind = result.series;
-    }
-    priceOnlySeries.setData(result.data);
-    if (priceOnlyFitPending && priceOnlyItems.length) {
-      priceOnlyFitPending = false;
-      priceOnlyChart.timeScale().setVisibleLogicalRange({ from: Math.max(0, priceOnlyItems.length - 120), to: priceOnlyItems.length - 1 + 3 });
-    }
-    renderPriceOnlyLegend(result);
-  }
-
-  function renderPriceOnlyLegend(result) {
-    const legend = document.getElementById('priceOnlyLegend');
-    const title = document.createElement('strong');
-    title.textContent = `${ticker} · ${i18n.t(`draw.interval.${currentInterval}`)} · ${i18n.t(`sw.chartType.${chartType}`)}`;
-    const field = document.createElement('label');
-    field.className = 'price-only-field';
-    const caption = document.createElement('span');
-    const input = document.createElement('input');
-    input.type = 'number';
-    input.min = chartType === 'lineBreak' ? '1' : '0';
-    input.max = chartType === 'lineBreak' ? '10' : '';
-    input.step = chartType === 'lineBreak' ? '1' : 'any';
-    input.inputMode = 'decimal';
-    if (chartType === 'lineBreak') {
-      caption.textContent = i18n.t('sw.priceOnly.lines');
-      input.value = String(priceOnlySettings.lines);
-    } else {
-      caption.textContent = i18n.t('sw.priceOnly.box');
-      input.placeholder = i18n.t('sw.priceOnly.auto', formatPlainPrice(result.box));
-      input.value = priceOnlySettings.box ? String(priceOnlySettings.box) : '';
-      input.setAttribute('aria-describedby', 'priceOnlyNote');
-    }
-    input.addEventListener('change', () => {
-      const value = Number(input.value);
-      if (chartType === 'lineBreak') {
-        priceOnlySettings.lines = Number.isInteger(value) && value >= 1 && value <= 10 ? value : 3;
-      } else {
-        priceOnlySettings.box = Number.isFinite(value) && value > 0 ? value : null;
-      }
-      indicatorManager?.setExtra('priceOnly', { ...priceOnlySettings });
-      renderPriceOnlyChart();
-    });
-    field.append(caption, input);
-    const note = document.createElement('span');
-    note.id = 'priceOnlyNote';
-    note.className = 'price-only-note';
-    note.textContent = i18n.t(chartType === 'pointFigure' ? 'sw.priceOnly.notePointFigure' : 'sw.priceOnly.note');
-    legend.replaceChildren(title, field, note);
-  }
-
-  /** A baseline chart splits above and below the close of the first visible candle. */
-  function scheduleBaselineUpdate() {
-    if (seriesType !== 'baseline' || baselineFrame !== null) return;
-    baselineFrame = requestAnimationFrame(() => {
-      baselineFrame = null;
-      // Read at frame time: an older page may have been added since this was scheduled.
-      const candles = candleStore.bars();
-      const range = priceChart?.timeScale().getVisibleLogicalRange();
-      if (!range || !candles.length || seriesType !== 'baseline') return;
-      const index = Math.max(0, Math.min(candles.length - 1, Math.ceil(range.from)));
-      priceSeries.applyOptions({ baseValue: { type: 'price', price: candles[index].close } });
-    });
-  }
-
   // ---- price scale
 
-  let logScaleApplied = false;
-
-  function applyPriceScale() {
-    if (!priceChart) return;
-    const mode = LightweightCharts.PriceScaleMode[PRICE_SCALE_MODES[priceScaleSettings.mode] || 'Normal'];
-    const scale = { mode, invertScale: priceScaleSettings.invert, autoScale: priceScaleSettings.auto };
-    priceChart.priceScale('right').applyOptions(scale);
-    priceOnlyChart?.priceScale('right').applyOptions(scale);
-    // Lines on the price scale leave out values at or below zero while it is logarithmic (a Bollinger lower band below
-    // zero otherwise stretches it far below the candles), so they are built again when it switches to or from log.
-    const log = priceScaleSettings.mode === 'log';
-    if (log !== logScaleApplied) {
-      logScaleApplied = log;
-      reanchorPriceOverlays();
-      indicatorManager?.priceScaleChanged();
-    }
-    updatePriceScaleButtons();
-  }
-
   function updatePriceScaleButtons() {
-    if (priceChart) {
-      // Dragging the price axis switches automatic scaling off inside the chart.
-      priceScaleSettings.auto = priceChart.priceScale('right').options().autoScale !== false;
-    }
+    chartView.syncAutoScale();
+    const scale = chartView.scale;
     document.querySelectorAll('[data-chart-scale]').forEach(button => {
       const key = button.dataset.chartScale;
-      const active = key === 'invert' ? priceScaleSettings.invert
-              : (key === 'auto' ? priceScaleSettings.auto : priceScaleSettings.mode === key);
+      const active = key === 'invert' ? scale.invert : (key === 'auto' ? scale.auto : scale.mode === key);
       button.classList.toggle('active', active);
       button.setAttribute('aria-pressed', String(active));
     });
   }
 
   function togglePriceScale(key) {
-    if (key === 'invert') priceScaleSettings.invert = !priceScaleSettings.invert;
-    else if (key === 'auto') priceScaleSettings.auto = true;
-    else priceScaleSettings.mode = priceScaleSettings.mode === key ? 'normal' : key;
-    applyPriceScale();
-    indicatorManager?.setExtra('scale', { mode: priceScaleSettings.mode, invert: priceScaleSettings.invert });
+    chartView.togglePriceScale(key);
   }
 
   // ---- date ranges
@@ -671,18 +368,18 @@
     const last = candleStore.bars()[candleStore.bars().length - 1].timestamp;
     const start = StockWatchChartTypes.rangeStart(preset, last);
     await ensureHistoryFrom(start ?? Number.NEGATIVE_INFINITY);
-    if (priceOnlyActive()) {
-      const first = start === null ? 0 : priceOnlyItems.findIndex(item => item.timestamp >= start);
-      const from = first < 0 ? Math.max(0, priceOnlyItems.length - 1) : first;
-      priceOnlyChart.timeScale().setVisibleLogicalRange({ from, to: priceOnlyItems.length - 1 + 3 });
+    if (chartView.priceOnlyActive()) {
+      const first = start === null ? 0 : chartView.priceOnly.items.findIndex(item => item.timestamp >= start);
+      const from = first < 0 ? Math.max(0, chartView.priceOnly.items.length - 1) : first;
+      chartView.priceOnly.chart.timeScale().setVisibleLogicalRange({ from, to: chartView.priceOnly.items.length - 1 + 3 });
       return;
     }
     if (start === null) {
-      priceChart.timeScale().setVisibleLogicalRange({ from: 0, to: candleStore.bars().length - 1 + 3 });
+      chartView.chart.timeScale().setVisibleLogicalRange({ from: 0, to: candleStore.bars().length - 1 + 3 });
       return;
     }
     const index = StockWatchChartTypes.nearestIndex(candleStore.bars().map(candle => candle.timestamp), start);
-    priceChart.timeScale().setVisibleLogicalRange({ from: index, to: candleStore.bars().length - 1 + 3 });
+    chartView.chart.timeScale().setVisibleLogicalRange({ from: index, to: candleStore.bars().length - 1 + 3 });
   }
 
   /** Opened from a chart alert in Latest signals: show the candle that triggered it, then mark it read. */
@@ -698,9 +395,9 @@
         await ensureHistoryFrom(trigger.candleTimestamp);
         const index = StockWatchChartTypes.nearestIndex(candleStore.bars().map(candle => candle.timestamp), trigger.candleTimestamp);
         if (index >= 0) {
-          const range = priceChart.timeScale().getVisibleLogicalRange();
+          const range = chartView.chart.timeScale().getVisibleLogicalRange();
           const span = range ? Math.max(20, range.to - range.from) : INITIAL_VISIBLE_CANDLES;
-          priceChart.timeScale().setVisibleLogicalRange({ from: index - span * 0.7, to: index + span * 0.3 });
+          chartView.chart.timeScale().setVisibleLogicalRange({ from: index - span * 0.7, to: index + span * 0.3 });
         }
         showChartStatus(i18n.t('alert.status.opened', trigger.label));
         await fetch(`/api/chart-alerts/events/${id}/read`, { method: 'POST', headers: secureJsonHeaders() });
@@ -721,8 +418,8 @@
     if (!Number.isFinite(seconds) || !candleStore.bars().length) return;
     await ensureHistoryFrom(seconds);
     if (seconds < candleStore.bars()[0].timestamp) showChartStatus(i18n.t('sw.dateBeforeHistory'));
-    const chart = priceOnlyActive() ? priceOnlyChart : priceChart;
-    const times = priceOnlyActive() ? priceOnlyItems.map(item => item.timestamp) : candleStore.bars().map(candle => candle.timestamp);
+    const chart = chartView.priceOnlyActive() ? chartView.priceOnly.chart : chartView.chart;
+    const times = chartView.priceOnlyActive() ? chartView.priceOnly.items.map(item => item.timestamp) : candleStore.bars().map(candle => candle.timestamp);
     const index = StockWatchChartTypes.nearestIndex(times, seconds);
     const range = chart.timeScale().getVisibleLogicalRange();
     const span = range ? Math.max(20, range.to - range.from) : INITIAL_VISIBLE_CANDLES;
@@ -731,52 +428,17 @@
 
   // ---- screenshot, full screen, data window
 
-  // The chart as an image: a title line, the chart with its legends, and the market-data credit.
-  function chartImageCanvas() {
-    if (!priceChart) return null;
-    const stage = document.getElementById('priceChartStage');
-    const priceOnly = priceOnlyActive();
-    const container = document.getElementById(priceOnly ? 'priceOnlyChartContainer' : 'priceChartContainer');
-    const light = StockWatchCharts.isLight();
-    const styles = getComputedStyle(document.body);
-    const stamp = i18n.date(new Date(), { year: 'numeric', month: 'short', day: 'numeric' });
-    const typeName = priceOnly ? ` · ${i18n.t(`sw.chartType.${chartType}`)}` : '';
-    const legends = priceOnly ? [] : [...stage.querySelectorAll('.ind-legend:not([hidden])')].map(legend => ({
-      top: parseFloat(legend.style.top) || 0,
-      left: parseFloat(legend.style.left) || 0,
-      lines: [...legend.querySelectorAll('.ind-legend-row')].map(row => {
-        const name = row.querySelector('.ind-legend-name')?.textContent || '';
-        const values = [...row.querySelectorAll('.ind-legend-value')].map(item => item.textContent).join('  ');
-        return `${name}  ${values}`.trim();
-      })
-    }));
-    return StockWatchChartSnapshot.compose({
-      chartCanvas: (priceOnly ? priceOnlyChart : priceChart).takeScreenshot(true),
-      cssWidth: container.clientWidth,
-      title: `${ticker} · ${i18n.t(`draw.interval.${currentInterval}`)}${typeName} · ${stamp} · StockWatch 24/7`,
-      legends,
-      credit: i18n.t('sw.snapshot.credit'),
-      background: light ? '#ffffff' : '#0d1117',
-      color: styles.color || (light ? '#182230' : '#e8edf3'),
-      mutedColor: light ? '#5b6573' : '#9aa4b2'
-    });
-  }
-
-  function chartImageName() {
-    return StockWatchChartSnapshot.fileName(ticker, currentInterval);
-  }
-
   function downloadChartImage() {
-    const canvas = chartImageCanvas();
-    if (canvas) StockWatchChartSnapshot.download(canvas, chartImageName());
+    const canvas = chartView.imageCanvas();
+    if (canvas) StockWatchChartSnapshot.download(canvas, chartView.imageName());
   }
 
   // Runs inside the click, so Safari still counts the clipboard write as the user's own action.
   function copyChartImage() {
-    const canvas = chartImageCanvas();
+    const canvas = chartView.imageCanvas();
     if (!canvas) return;
     const fallBack = () => {
-      StockWatchChartSnapshot.download(canvas, chartImageName());
+      StockWatchChartSnapshot.download(canvas, chartView.imageName());
       showChartStatus(i18n.t('sw.snapshot.copyFallback'));
     };
     if (!StockWatchChartSnapshot.canCopy()) {
@@ -809,10 +471,10 @@
   }
 
   function toggleDataWindow() {
-    if (!indicatorManager) return;
-    const open = indicatorManager.toggleDataWindow();
+    if (!chartView.indicatorManager) return;
+    const open = chartView.indicatorManager.toggleDataWindow();
     document.getElementById('dataWindowToggle').setAttribute('aria-pressed', String(open));
-    indicatorManager.setExtra('dataWindow', open);
+    chartView.indicatorManager.setExtra('dataWindow', open);
   }
 
   // ---- stage height: one height for the whole chart, whatever panes it has
@@ -857,64 +519,32 @@
       // Markers are optional context; the chart works without them.
     }
     if (interval !== currentInterval) return;
-    splitData = Array.isArray(splits) ? splits : [];
-    applySplitMarkers();
-  }
-
-  function applySplitMarkers() {
-    if (!priceSeries?.setMarkers) return;
-    const markers = [];
-    if (splitMarkersEnabled) {
-      splitData.forEach(split => {
-        const candle = candleStore.bars().find(item => item.timestamp > Number(split.lastTimestamp));
-        if (!candle) return;
-        markers.push({
-          time: candle.time,
-          position: 'aboveBar',
-          shape: 'square',
-          size: 0.8,
-          color: '#ffbd59',
-          text: i18n.t('sw.splitMarker', split.numerator, split.denominator)
-        });
-      });
-    }
-    priceSeries.setMarkers(markers);
+    chartView.setSplitData(splits);
   }
 
   function updateSplitMarkersToggle() {
     const button = document.getElementById('splitMarkersToggle');
-    button.classList.toggle('is-selected', splitMarkersEnabled);
-    button.setAttribute('aria-pressed', String(splitMarkersEnabled));
+    button.classList.toggle('is-selected', chartView.splits.enabled);
+    button.setAttribute('aria-pressed', String(chartView.splits.enabled));
   }
 
   function toggleSplitMarkers() {
-    splitMarkersEnabled = !splitMarkersEnabled;
+    chartView.setSplitMarkers(!chartView.splits.enabled);
     updateSplitMarkersToggle();
-    applySplitMarkers();
-    indicatorManager?.setExtra('splits', splitMarkersEnabled);
   }
 
   // ---- volume pane
 
-  function volumeHooks() {
-    return {
-      onCreate: series => { volumeSeries = series; },
-      onRemove: () => { volumeSeries = null; }
-    };
-  }
-
   function updateVolumeChartToggle() {
     const button = document.getElementById('volumeChartToggle');
-    button.classList.toggle('active', volumeChartEnabled);
-    button.setAttribute('aria-pressed', String(volumeChartEnabled));
-    button.textContent = i18n.t(volumeChartEnabled ? 'sw.volumeOn' : 'sw.volume');
+    button.classList.toggle('active', chartView.volumeEnabled);
+    button.setAttribute('aria-pressed', String(chartView.volumeEnabled));
+    button.textContent = i18n.t(chartView.volumeEnabled ? 'sw.volumeOn' : 'sw.volume');
   }
 
   function toggleVolumeChart() {
-    volumeChartEnabled = !volumeChartEnabled;
-    indicatorManager?.setVolume(volumeChartEnabled, volumeHooks());
+    chartView.setVolumeEnabled(!chartView.volumeEnabled);
     updateVolumeChartToggle();
-    indicatorManager?.setExtra('volume', volumeChartEnabled);
   }
 
   // ---- saved chart preferences (kept with the indicator layout)
@@ -928,31 +558,20 @@
       chosenChartHeight = Math.min(1200, extras.priceHeight);
     }
     if (Number.isFinite(extras.sidePanelWidth)) chooseSidePanelWidth(extras.sidePanelWidth, false);
-    if (typeof extras.volume === 'boolean' && extras.volume !== volumeChartEnabled) {
-      volumeChartEnabled = extras.volume;
-      indicatorManager.setVolume(volumeChartEnabled, volumeHooks());
+    if (typeof extras.volume === 'boolean' && extras.volume !== chartView.volumeEnabled) {
+      chartView.setVolumeEnabled(extras.volume, false);
       updateVolumeChartToggle();
     }
-    if (extras.scale && typeof extras.scale === 'object') {
-      priceScaleSettings.mode = Object.hasOwn(PRICE_SCALE_MODES, extras.scale.mode) ? extras.scale.mode : 'normal';
-      priceScaleSettings.invert = extras.scale.invert === true;
-      applyPriceScale();
-    }
+    if (extras.scale && typeof extras.scale === 'object') chartView.setSavedScale(extras.scale);
     if (typeof extras.splits === 'boolean') {
-      splitMarkersEnabled = extras.splits;
+      chartView.setSplitMarkers(extras.splits, false);
       updateSplitMarkersToggle();
-      applySplitMarkers();
     }
     if (extras.dataWindow === true) {
-      indicatorManager.toggleDataWindow(true);
+      chartView.indicatorManager.toggleDataWindow(true);
       document.getElementById('dataWindowToggle').setAttribute('aria-pressed', 'true');
     }
-    if (extras.priceOnly && typeof extras.priceOnly === 'object') {
-      const box = Number(extras.priceOnly.box);
-      const lines = Number(extras.priceOnly.lines);
-      priceOnlySettings.box = Number.isFinite(box) && box > 0 ? box : null;
-      priceOnlySettings.lines = Number.isInteger(lines) && lines >= 1 && lines <= 10 ? lines : 3;
-    }
+    if (extras.priceOnly && typeof extras.priceOnly === 'object') chartView.setPriceOnlySettings(extras.priceOnly);
     if (typeof extras.chartType === 'string') setChartType(extras.chartType, false);
     updateStageHeight();
     updateChartSizeReset();
@@ -980,7 +599,7 @@
         input.focus();
         return;
       }
-      if (!indicatorManager?.add('COMPARE', { inputs: { symbol } })) {
+      if (!chartView.indicatorManager?.add('COMPARE', { inputs: { symbol } })) {
         error.textContent = i18n.t('sw.compare.failed');
         return;
       }
@@ -1041,105 +660,12 @@
 
   // ---- drawings and indicators
 
-  function chartBars() {
-    const volume = candleStore.volume();
-    return candleStore.bars().map((candle, index) => ({
-      time: candle.timestamp,
-      open: candle.open,
-      high: candle.high,
-      low: candle.low,
-      close: candle.close,
-      volume: volume[index]?.value
-    }));
+  function createDrawingManager() {
+    return chartView.createDrawingManager({ alerts: typeof StockWatchChartAlerts !== 'undefined', demoTrade: true });
   }
 
-  function createDrawingManager(stage) {
-    if (typeof StockWatchDrawing === 'undefined') return null;
-    // Drawings used to be kept per interval in this browser; they move into the account once.
-    const legacyKeys = ['1d', '1wk', '1mo'].map(interval => ({ key: `stock:${ticker}:${interval}`, interval }));
-    const manager = new StockWatchDrawing.DrawingManager({
-      chart: priceChart,
-      series: priceSeries,
-      container: stage,
-      store: new StockWatchDrawing.ServerDrawingStore(ticker, legacyKeys),
-      interval: currentInterval,
-      bars: chartBars,
-      priceFormatter: formatPlainPrice,
-      features: { alerts: typeof StockWatchChartAlerts !== 'undefined', demoTrade: true },
-      toolbarHost: document.getElementById('drawingToolbarHost')
-    });
-    manager.on('demo-trade', ({ side, stop, target }) => openStockDemoTradeDialog(side, true, { stop, target }));
-    manager.on('alert-request', drawing => {
-      if (typeof StockWatchChartAlerts !== 'undefined') StockWatchChartAlerts.openForDrawing(drawing);
-    });
-    return manager;
-  }
-
-  function createIndicatorManager(stage) {
-    if (typeof StockWatchIndicatorManager === 'undefined') return null;
-    const manager = new StockWatchIndicatorManager({
-      chart: priceChart,
-      priceSeries,
-      stage,
-      symbol: ticker,
-      interval: currentInterval,
-      candles: () => candleStore.bars(),
-      anchors: priceAnchors,
-      volume: () => themedVolumeData(),
-      priceFormatter: formatPlainPrice,
-      drawings: drawingManager,
-      onPanesChanged: () => {
-        updateStageHeight();
-        updateChartSizeReset();
-      }
-    });
-    manager.onLayoutLoaded = applyChartPreferences;
-    manager.onPaneHeightsChanged = updateChartSizeReset;
-    manager.onStatus = showChartStatus;
-    if (typeof StockWatchChartAlerts !== 'undefined') {
-      manager.onAlertRequest = config => StockWatchChartAlerts.openForIndicator(config);
-    }
-    manager.setVolume(volumeChartEnabled, volumeHooks());
-    manager.setPriceInfo(priceLegendInfo);
-    return manager;
-  }
-
-  function candleIndexAt(time) {
-    const candles = candleStore.bars();
-    const key = chartTimeKey(time);
-    let low = 0;
-    let high = candles.length - 1;
-    while (low <= high) {
-      const middle = (low + high) >> 1;
-      const value = candles[middle].time;
-      if (value === key) return middle;
-      if (value < key) low = middle + 1; else high = middle - 1;
-    }
-    return -1;
-  }
-
-  /** The price legend's first row: symbol, interval and the candle under the crosshair (else the latest). */
-  function priceLegendInfo(param) {
-    const candles = candleStore.bars();
-    const title = `${ticker} · ${i18n.t(`draw.interval.${currentInterval}`)}`;
-    if (!candles.length) return { title };
-    let index = param?.time ? candleIndexAt(param.time) : -1;
-    if (index < 0) index = candles.length - 1;
-    const candle = candles[index];
-    const previous = index > 0 ? candles[index - 1].close : candle.open;
-    const change = previous ? (candle.close - previous) / previous * 100 : 0;
-    const colors = priceColors();
-    const tone = candle.close >= candle.open ? colors.up : colors.down;
-    return {
-      title,
-      values: [
-        { label: i18n.t('sw.legend.open'), value: formatPlainPrice(candle.open), color: tone },
-        { label: i18n.t('sw.legend.high'), value: formatPlainPrice(candle.high), color: tone },
-        { label: i18n.t('sw.legend.low'), value: formatPlainPrice(candle.low), color: tone },
-        { label: i18n.t('sw.legend.close'), value: formatPlainPrice(candle.close), color: tone },
-        { value: `${change > 0 ? '+' : ''}${i18n.number(change, 2)}%`, color: change >= 0 ? colors.up : colors.down }
-      ]
-    };
+  function createIndicatorManager() {
+    return chartView.createIndicatorManager();
   }
 
   /** Overlays toggled from the toolbar appear in the price legend with a remove button. */
@@ -1155,7 +681,7 @@
         }
       });
     }
-    indicatorManager?.setOverlays(items);
+    chartView.indicatorManager?.setOverlays(items);
   }
 
   async function initCharts() {
@@ -1165,27 +691,18 @@
       const stage = document.getElementById('priceChartStage');
       stage.style.height = `${currentChartHeight()}px`;
       // One chart holds the price, volume and indicator panes, so they share the time axis and crosshair.
-      priceChart = StockWatchCharts.createChart(document.getElementById('priceChartContainer'), {
-        ...chartOptions,
-        layout: { ...chartOptions.layout, panes: { enableResize: true } }
-      });
-      const removeChartSeries = priceChart.removeSeries.bind(priceChart);
-      priceChart.removeSeries = series => {
-        anchoredPriceOverlays.delete(series);
-        removeChartSeries(series);
-      };
+      chartView.mount();
 
-      priceChart.timeScale().subscribeVisibleLogicalRangeChange(range => {
+      chartView.chart.timeScale().subscribeVisibleLogicalRangeChange(range => {
         maybeLoadOlderForVisibleRange(range);
         schedulePatternRangeRefresh();
-        scheduleBaselineUpdate();
         scheduleAnchoredVolumeProfileRender();
         scheduleElliottHitTargetPositioning();
         scheduleHistoricalCandlestickHitTargetPositioning();
         scheduleHarmonicHitTargetPositioning();
       });
-      priceChart.subscribeClick(handleAnchoredVolumeProfileChartClick);
-      priceChart.subscribeClick(handleElliottWaveChartClick);
+      chartView.chart.subscribeClick(handleAnchoredVolumeProfileChartClick);
+      chartView.chart.subscribeClick(handleElliottWaveChartClick);
 
       const elliottCard = document.getElementById('elliottWaveHoverCard');
       elliottCard.addEventListener('mouseenter', () => {
@@ -1217,10 +734,9 @@
         if (event.key === 'Escape' && !harmonicCard.hidden) hideHarmonicFormationCard();
       });
 
-      priceSeries = createPriceSeries();
       if (typeof StockWatchElliottHierarchyOverlay !== 'undefined') {
         elliottHierarchyOverlay = new StockWatchElliottHierarchyOverlay({
-          chart: priceChart,
+          chart: chartView.chart,
           container: stage,
           symbol: ticker,
           interval: currentInterval,
@@ -1228,23 +744,23 @@
           renderTime: timestampToChartDate,
           statusElement: document.getElementById('elliottOverlayStatus'),
           onWaveClick: showElliottHierarchyWaveCard,
-          createLine: options => addPriceOverlayLine(options)
+          createLine: options => chartView.addPriceOverlayLine(options)
         });
       }
       // This series exists only to anchor confirmation markers; a transparent line never connects them.
-      elliottConfirmationSeries = addPriceOverlayLine({
+      elliottConfirmationSeries = chartView.addPriceOverlayLine({
         color: 'rgba(0, 0, 0, 0)',
         lastValueVisible: false,
         priceLineVisible: false
       });
-      drawingManager = createDrawingManager(stage);
-      indicatorManager = createIndicatorManager(stage);
+      createDrawingManager();
+      createIndicatorManager();
       if (typeof StockWatchChartAlerts !== 'undefined') {
         void StockWatchChartAlerts.attach({
           symbol: ticker,
           interval: () => currentInterval,
-          drawings: drawingManager,
-          indicators: indicatorManager,
+          drawings: chartView.drawingManager,
+          indicators: chartView.indicatorManager,
           onStatus: showChartStatus
         });
       }
@@ -1269,15 +785,14 @@
             configureInsiderActivity(instrumentType)
           ]);
           if (metaJson.currency) {
-            stockCurrency = metaJson.currency;
-            priceSeries.applyOptions({ priceFormat: priceSeriesFormat() });
+            chartView.setCurrency(metaJson.currency);
           }
         }
       } catch (e) { console.warn("Currency fallback to USD"); }
 
       // The saved indicator layout also holds the chart type, scale and pane heights.
       updateStockLoadingStatus(i18n.t('sw.preparingIndicators'));
-      await indicatorManager?.ready;
+      await chartView.indicatorManager?.ready;
       updateStageHeight();
 
       updateStockLoadingStatus(i18n.t('sw.loadingHistory'));
@@ -1430,7 +945,7 @@
     // A time range is clamped to the old first date and would hide every page
     // just prepended to the chart.
     const visibleLogicalRange = isPrepend
-            ? priceChart.timeScale().getVisibleLogicalRange()
+            ? chartView.chart.timeScale().getVisibleLogicalRange()
             : null;
     // The store de-duplicates candles per UTC date; a full replacement rebuilds that state from the new page.
     const added = isPrepend ? candleStore.prepend(rawData) : candleStore.replace(rawData);
@@ -1438,16 +953,16 @@
 
     try {
       // The chart type decides what the main series shows; the candles themselves stay unchanged.
-      setPriceSeriesData();
-      indicatorManager?.refreshVolume();
-      indicatorManager?.dataChanged();
-      applySplitMarkers();
+      chartView.setPriceSeriesData();
+      chartView.indicatorManager?.refreshVolume();
+      chartView.indicatorManager?.dataChanged();
+      chartView.applySplitMarkers();
     } catch (err) {
       console.error("TradingView setData Crash:", err);
     }
 
     if (visibleLogicalRange && added > 0) {
-      priceChart.timeScale().setVisibleLogicalRange({
+      chartView.chart.timeScale().setVisibleLogicalRange({
         from: visibleLogicalRange.from + added,
         to: visibleLogicalRange.to + added
       });
@@ -1459,12 +974,12 @@
   }
 
   function maybeLoadOlderForVisibleRange(range) {
-    if (!range || candleStore.fetching || candleStore.loadingOlder || !candleStore.hasMore || !priceSeries) return;
+    if (!range || candleStore.fetching || candleStore.loadingOlder || !candleStore.hasMore || !chartView.priceSeries) return;
 
     // This is Lightweight Charts' supported infinite-history signal. Unlike
     // comparing raw logical indexes, barsBefore remains correct when another
     // series changes the chart's shared time scale.
-    const barsInfo = priceSeries.barsInLogicalRange(range);
+    const barsInfo = chartView.priceSeries.barsInLogicalRange(range);
     const barsBefore = barsInfo?.barsBefore;
     if ((Number.isFinite(barsBefore) && barsBefore < HISTORY_PREFETCH_THRESHOLD)
             || (!Number.isFinite(barsBefore) && range.from < HISTORY_PREFETCH_THRESHOLD)) {
@@ -1481,8 +996,8 @@
 
   function scheduleViewportHistoryFill() {
     requestAnimationFrame(() => {
-      if (!priceChart) return;
-      maybeLoadOlderForVisibleRange(priceChart.timeScale().getVisibleLogicalRange());
+      if (!chartView.chart) return;
+      maybeLoadOlderForVisibleRange(chartView.chart.timeScale().getVisibleLogicalRange());
     });
   }
 
@@ -1501,9 +1016,9 @@
 
   function showNewestCandles(count) {
     const candles = candleStore.bars();
-    if (!priceChart || candles.length === 0) return;
+    if (!chartView.chart || candles.length === 0) return;
     const lastIndex = candles.length - 1;
-    priceChart.timeScale().setVisibleLogicalRange({
+    chartView.chart.timeScale().setVisibleLogicalRange({
       from: Math.max(0, candles.length - count),
       to: lastIndex + 4
     });
@@ -1816,7 +1331,7 @@
   function renderHarmonicFormation(formation, endpointText) {
     const points = formation.points;
     const colors = harmonicOverlayColors(formation.direction);
-    const series = addPriceOverlayLine({
+    const series = chartView.addPriceOverlayLine({
       color: colors.line,
       lineWidth: 2,
       lineStyle: 2,
@@ -1842,9 +1357,9 @@
   }
 
   function clearHarmonicOverlays() {
-    if (!priceChart) return;
+    if (!chartView.chart) return;
     hideHarmonicFormationCard();
-    harmonicFormationSeries.forEach(series => priceChart.removeSeries(series));
+    harmonicFormationSeries.forEach(series => chartView.chart.removeSeries(series));
     harmonicFormationSeries = [];
     harmonicFormationOverlays = [];
     document.getElementById('harmonicFormationHitTargets')?.replaceChildren();
@@ -1886,11 +1401,11 @@
       const stage = document.getElementById('priceChartStage');
       // Measured once: reading them after a button was shown or hidden forced a layout per button.
       const stageWidth = stage.clientWidth;
-      const paneHeight = pricePaneHeight();
+      const paneHeight = chartView.pricePaneHeight();
       document.querySelectorAll('.harmonic-formation-hit-target').forEach(button => {
         const overlay = button._harmonicOverlay;
         const endpoint = overlay?.formation?.points?.at(-1);
-        const x = endpoint ? priceChart.timeScale().timeToCoordinate(timestampToChartDate(endpoint.timestamp)) : null;
+        const x = endpoint ? chartView.chart.timeScale().timeToCoordinate(timestampToChartDate(endpoint.timestamp)) : null;
         const y = endpoint ? overlay.series.priceToCoordinate(Number(endpoint.price)) : null;
         const visible = Number.isFinite(x) && Number.isFinite(y)
                 && x >= 0 && x <= stageWidth && y >= 0 && y <= paneHeight;
@@ -1992,7 +1507,7 @@
     const card = document.getElementById('harmonicFormationHoverCard');
     const endpoint = overlay.formation.points.at(-1);
     const anchor = {
-      x: priceChart.timeScale().timeToCoordinate(timestampToChartDate(endpoint.timestamp)),
+      x: chartView.chart.timeScale().timeToCoordinate(timestampToChartDate(endpoint.timestamp)),
       y: overlay.series.priceToCoordinate(Number(endpoint.price))
     };
     const gap = 14;
@@ -2028,7 +1543,7 @@
     }
     if (candleStore.bars().length === 0) return;
 
-    if (!StockWatchChartTypes.isOhlc(chartType)) setChartType('candles');
+    if (!StockWatchChartTypes.isOhlc(chartView.chartType)) setChartType('candles');
     anchoredVolumeProfileEnabled = true;
     document.getElementById('priceChartStage')
             .classList.add('anchor-selection-active');
@@ -2206,7 +1721,7 @@
   function formatProfilePrice(price) {
     const numeric = Number(price);
     return Number.isFinite(numeric)
-            ? `${i18n.number(numeric, 2)} ${stockCurrency}`
+            ? `${i18n.number(numeric, 2)} ${chartView.currency}`
             : i18n.t('sw.na');
   }
 
@@ -2222,14 +1737,14 @@
 
   function applyAnchoredVolumeProfileChartSpacing() {
     requestAnimationFrame(() => {
-      if (!priceChart) return;
-      priceChart.timeScale().applyOptions({
+      if (!chartView.chart) return;
+      chartView.chart.timeScale().applyOptions({
         rightOffset: anchoredVolumeProfileEnabled
                 ? ANCHORED_PROFILE_RIGHT_OFFSET_BARS
                 : 0
       });
       if (anchoredVolumeProfileEnabled) {
-        priceChart.timeScale().scrollToRealTime();
+        chartView.chart.timeScale().scrollToRealTime();
       }
       scheduleAnchoredVolumeProfileRender();
     });
@@ -2241,8 +1756,8 @@
     const container = document.getElementById('priceChartContainer');
     if (!anchoredVolumeProfileEnabled
             || !anchoredVolumeProfile
-            || !priceChart
-            || !priceSeries
+            || !chartView.chart
+            || !chartView.priceSeries
             || !canvas
             || !container) {
       clearAnchoredVolumeProfileCanvas();
@@ -2251,7 +1766,7 @@
 
     const width = container.clientWidth;
     const fullHeight = container.clientHeight;
-    const height = Math.min(fullHeight, pricePaneHeight());
+    const height = Math.min(fullHeight, chartView.pricePaneHeight());
     if (width <= 0 || height <= 0) return;
     const pixelRatio = window.devicePixelRatio || 1;
     canvas.width = Math.round(width * pixelRatio);
@@ -2265,7 +1780,7 @@
     const lightTheme = document.documentElement.dataset.theme === 'light';
     let priceScaleWidth = 72;
     try {
-      const measuredPriceScaleWidth = priceChart.priceScale('right').width();
+      const measuredPriceScaleWidth = chartView.chart.priceScale('right').width();
       if (Number.isFinite(measuredPriceScaleWidth)) {
         priceScaleWidth = measuredPriceScaleWidth;
       }
@@ -2274,7 +1789,7 @@
     }
     const profileRight = Math.max(100, width - priceScaleWidth - 10);
     const preferredWidth = Math.max(150, Math.min(250, width * 0.19));
-    const latestCoordinate = priceChart.timeScale().timeToCoordinate(
+    const latestCoordinate = chartView.chart.timeScale().timeToCoordinate(
             candles[candles.length - 1]?.time);
     const candleSafeLeft = Number.isFinite(latestCoordinate)
             ? latestCoordinate + 20
@@ -2301,8 +1816,8 @@
     context.fillRect(profileLeft - 16, 0, profileRight - profileLeft + 16, height);
 
     (profile.bins || []).forEach(bin => {
-      const topCoordinate = priceSeries.priceToCoordinate(Number(bin.priceHigh));
-      const bottomCoordinate = priceSeries.priceToCoordinate(Number(bin.priceLow));
+      const topCoordinate = chartView.priceSeries.priceToCoordinate(Number(bin.priceHigh));
+      const bottomCoordinate = chartView.priceSeries.priceToCoordinate(Number(bin.priceLow));
       if (!Number.isFinite(topCoordinate) || !Number.isFinite(bottomCoordinate)) return;
 
       const top = Math.min(topCoordinate, bottomCoordinate);
@@ -2359,7 +1874,7 @@
           price,
           color,
           dashed) {
-    const coordinate = priceSeries.priceToCoordinate(Number(price));
+    const coordinate = chartView.priceSeries.priceToCoordinate(Number(price));
     if (!Number.isFinite(coordinate)) return;
     context.save();
     context.setLineDash(dashed ? [4, 4] : []);
@@ -2377,7 +1892,7 @@
           context,
           height,
           lightTheme = document.documentElement.dataset.theme === 'light') {
-    const anchorCoordinate = priceChart.timeScale().timeToCoordinate(
+    const anchorCoordinate = chartView.chart.timeScale().timeToCoordinate(
             timestampToChartDate(anchoredVolumeProfile.anchorTimestamp));
     if (!Number.isFinite(anchorCoordinate) || anchorCoordinate < 0) return;
     context.save();
@@ -2438,7 +1953,7 @@
     const groupId = `candidate:${candidate.candidateKey || elliottStructureFallbackId(candidate)}`;
     const structure = { ...candidate, candidate: true };
     const points = candidate.points;
-    const series = addPriceOverlayLine({
+    const series = chartView.addPriceOverlayLine({
       color: ELLIOTT_CANDIDATE_COLOR, lineWidth: 1, lineStyle: 2,
       crosshairMarkerVisible: false, lastValueVisible: false, priceLineVisible: false
     });
@@ -2494,7 +2009,7 @@
 
   function renderHistoricalElliottSegment(structure, points, color, includeMarker, stage, groupId) {
     if (points.length < 2) return;
-    const series = addPriceOverlayLine({
+    const series = chartView.addPriceOverlayLine({
       color,
       lineWidth: 2,
       crosshairMarkerVisible: false,
@@ -2653,16 +2168,16 @@
   }
 
   function positionElliottHitTargets() {
-    if (!priceChart) return;
+    if (!chartView.chart) return;
     const stage = document.getElementById('priceChartStage');
     // Measured once: reading them after a button was shown or hidden forced a layout per button.
     const stageWidth = stage.clientWidth;
-    const paneHeight = pricePaneHeight();
+    const paneHeight = chartView.pricePaneHeight();
     document.querySelectorAll('.elliott-wave-hit-target').forEach(button => {
       const segment = button._elliottSegment;
       const point = button._elliottPoint;
       const x = point
-              ? priceChart.timeScale().timeToCoordinate(timestampToChartDate(point.timestamp))
+              ? chartView.chart.timeScale().timeToCoordinate(timestampToChartDate(point.timestamp))
               : null;
       const y = point ? segment.series.priceToCoordinate(Number(point.price)) : null;
       const visible = Number.isFinite(x) && Number.isFinite(y)
@@ -2724,7 +2239,7 @@
   }
 
   function elliottPointCoordinate(segment, point) {
-    const x = priceChart.timeScale().timeToCoordinate(timestampToChartDate(point.timestamp));
+    const x = chartView.chart.timeScale().timeToCoordinate(timestampToChartDate(point.timestamp));
     const y = segment.series.priceToCoordinate(Number(point.price));
     return Number.isFinite(x) && Number.isFinite(y) ? { x, y } : null;
   }
@@ -3060,8 +2575,8 @@
   }
 
   function clearHistoricalElliottSeries() {
-    if (!priceChart) return;
-    historicalElliottSeries.forEach(series => priceChart.removeSeries(series));
+    if (!chartView.chart) return;
+    historicalElliottSeries.forEach(series => chartView.chart.removeSeries(series));
     historicalElliottSeries = [];
     historicalElliottGroups = new Map();
     const targetLayer = document.getElementById('elliottWaveHitTargets');
@@ -3088,7 +2603,7 @@
 
   function renderQuoteHeader(label, price, changePercent, meta) {
     document.getElementById('quoteLabel').textContent = label;
-    document.getElementById('livePriceDisplay').textContent = `${i18n.number(price, 2)} ${stockCurrency}`;
+    document.getElementById('livePriceDisplay').textContent = `${i18n.number(price, 2)} ${chartView.currency}`;
     const changeEl = document.getElementById('liveChangeDisplay');
     changeEl.textContent = `${changePercent > 0 ? '+' : ''}${i18n.number(changePercent, 2)}%`;
     changeEl.className = 'price-change ' + (changePercent >= 0 ? 'positive' : 'negative');
@@ -3163,8 +2678,8 @@
   async function changeInterval(newInterval) {
     if (currentInterval === newInterval) return;
     currentInterval = newInterval;
-    drawingManager?.setInterval(newInterval);
-    indicatorManager?.setInterval(newInterval);
+    chartView.drawingManager?.setInterval(newInterval);
+    chartView.indicatorManager?.setInterval(newInterval);
 
     document.getElementById('int-1d').classList.remove('active');
     document.getElementById('int-1wk').classList.remove('active');
@@ -3346,7 +2861,7 @@
 
   async function enableHistoricalCandlestickOverlay() {
     historicalCandlestickOverlayEnabled = true;
-    if (!StockWatchChartTypes.isOhlc(chartType)) setChartType('candles');
+    if (!StockWatchChartTypes.isOhlc(chartView.chartType)) setChartType('candles');
     updateHistoricalCandlestickOverlayToggle();
     await refreshHistoricalCandlestickOverlay(currentInterval);
     if (historicalCandlestickOverlayEnabled) {
@@ -3464,11 +2979,11 @@
   }
 
   function positionHistoricalCandlestickHitTargets() {
-    if (!priceChart || !priceSeries || !historicalCandlestickOverlayEnabled) return;
+    if (!chartView.chart || !chartView.priceSeries || !historicalCandlestickOverlayEnabled) return;
     const stage = document.getElementById('priceChartStage');
     // Measured once: reading them after a button was hidden forced a layout per button.
     const stageWidth = stage.clientWidth;
-    const paneHeight = pricePaneHeight();
+    const paneHeight = chartView.pricePaneHeight();
     const candleByTimestamp = new Map(candleStore.bars().map(candle => [Number(candle.timestamp), candle]));
     const candidates = [];
     document.querySelectorAll('.historical-candlestick-hit-target').forEach(button => {
@@ -3476,10 +2991,10 @@
       const signal = button._historicalCandlestickSignal;
       const candle = candleByTimestamp.get(Number(signal?.signalTimestamp));
       if (!signal || !candle) return;
-      const x = priceChart.timeScale().timeToCoordinate(candle.time);
+      const x = chartView.chart.timeScale().timeToCoordinate(candle.time);
       const buy = String(signal.tradeSignal).toUpperCase() === 'BUY';
       const candlePrice = buy ? Number(candle.low) : Number(candle.high);
-      const candleY = priceSeries.priceToCoordinate(candlePrice);
+      const candleY = chartView.priceSeries.priceToCoordinate(candlePrice);
       const y = Number(candleY) + (buy ? 22 : -22);
       if (!Number.isFinite(x) || !Number.isFinite(y)
               || x < 0 || x > stageWidth || y < 0 || y > paneHeight) return;
@@ -3683,16 +3198,16 @@
 
   function historicalCandlestickSignalCoordinate(signal) {
     const candle = candleStore.bars().find(item => Number(item.timestamp) === Number(signal?.signalTimestamp));
-    if (!candle || !priceChart || !priceSeries) return null;
-    const x = priceChart.timeScale().timeToCoordinate(candle.time);
+    if (!candle || !chartView.chart || !chartView.priceSeries) return null;
+    const x = chartView.chart.timeScale().timeToCoordinate(candle.time);
     const buy = String(signal.tradeSignal).toUpperCase() === 'BUY';
-    const y = priceSeries.priceToCoordinate(buy ? Number(candle.low) : Number(candle.high));
+    const y = chartView.priceSeries.priceToCoordinate(buy ? Number(candle.low) : Number(candle.high));
     return Number.isFinite(x) && Number.isFinite(y) ? {x, y} : null;
   }
 
   function ensureHistoricalCandlestickHighlightSeries() {
     if (!historicalCandlestickTrendSeries) {
-      historicalCandlestickTrendSeries = addPriceOverlayLine({
+      historicalCandlestickTrendSeries = chartView.addPriceOverlayLine({
         color: '#ffbd59',
         lineWidth: 3,
         crosshairMarkerVisible: false,
@@ -3701,7 +3216,7 @@
       });
     }
     if (!historicalCandlestickFormationSeries) {
-      historicalCandlestickFormationSeries = addPriceOverlayLine({
+      historicalCandlestickFormationSeries = chartView.addPriceOverlayLine({
         color: '#b7f34a',
         lineWidth: 4,
         crosshairMarkerVisible: false,
@@ -3712,7 +3227,7 @@
   }
 
   function highlightHistoricalCandlestickSignal(signal) {
-    if (!priceChart || !candleStore.bars().length) return;
+    if (!chartView.chart || !candleStore.bars().length) return;
     ensureHistoricalCandlestickHighlightSeries();
     const signalIndex = candleStore.bars().findIndex(
             candle => Number(candle.timestamp) === Number(signal.signalTimestamp));
@@ -4254,7 +3769,7 @@
     if (value == null) return i18n.t('sw.unavailableCap');
     return new Intl.NumberFormat(i18n.tag, {
       style: 'currency',
-      currency: stockCurrency || 'USD',
+      currency: chartView.currency || 'USD',
       maximumFractionDigits: 2
     }).format(Number(value));
   }
@@ -4778,17 +4293,17 @@
 
   function resizeGeneralWorkspaceCharts() {
     updateSideResizerValue();
-    if (!priceChart) return;
+    if (!chartView.chart) return;
     const priceContainer = document.getElementById('priceChartContainer');
     if (priceContainer.clientWidth && priceContainer.clientHeight) {
-      priceChart.resize(priceContainer.clientWidth, priceContainer.clientHeight);
+      chartView.chart.resize(priceContainer.clientWidth, priceContainer.clientHeight);
     }
     const priceOnlyContainer = document.getElementById('priceOnlyChartContainer');
-    if (priceOnlyActive() && priceOnlyContainer.clientWidth && priceOnlyContainer.clientHeight) {
-      priceOnlyChart.resize(priceOnlyContainer.clientWidth, priceOnlyContainer.clientHeight);
+    if (chartView.priceOnlyActive() && priceOnlyContainer.clientWidth && priceOnlyContainer.clientHeight) {
+      chartView.priceOnly.chart.resize(priceOnlyContainer.clientWidth, priceOnlyContainer.clientHeight);
     }
-    indicatorManager?.applyPaneHeights();
-    indicatorManager?.positionLegends();
+    chartView.indicatorManager?.applyPaneHeights();
+    chartView.indicatorManager?.positionLegends();
     scheduleAnchoredVolumeProfileRender();
     scheduleElliottHitTargetPositioning();
     scheduleHistoricalCandlestickHitTargetPositioning();
@@ -4805,8 +4320,8 @@
   /** A height from the resize handle, or null to fit the window again. */
   function chooseChartHeight(height) {
     chosenChartHeight = height;
-    indicatorManager?.setExtra('chartHeight', height);
-    indicatorManager?.setExtra('priceHeight', null);
+    chartView.indicatorManager?.setExtra('chartHeight', height);
+    chartView.indicatorManager?.setExtra('priceHeight', null);
     updateStageHeight();
     updateChartSizeReset();
   }
@@ -4846,7 +4361,7 @@
   /** A width for the side panel from the splitter, or null for the default; {@code save} keeps it with the layout. */
   function chooseSidePanelWidth(width, save = true) {
     applySidePanelWidth(width);
-    if (save) indicatorManager?.setExtra('sidePanelWidth', chosenSidePanelWidth);
+    if (save) chartView.indicatorManager?.setExtra('sidePanelWidth', chosenSidePanelWidth);
     updateSideResizerValue();
     updateChartSizeReset();
   }
@@ -4913,7 +4428,7 @@
   /** A chosen width counts only while the chart shares its row: a narrower window shows the chart at full width. */
   function chartSizeIsCustom() {
     return chosenChartHeight !== null || (chosenSidePanelWidth !== null && sideBySideLayout())
-            || indicatorManager?.hasCustomPaneHeights?.() === true;
+            || chartView.indicatorManager?.hasCustomPaneHeights?.() === true;
   }
 
   function updateChartSizeReset() {
@@ -4930,7 +4445,7 @@
   function resetChartSize() {
     chooseChartHeight(null);
     chooseSidePanelWidth(null);
-    indicatorManager?.resetPaneHeights?.();
+    chartView.indicatorManager?.resetPaneHeights?.();
     updateChartSizeReset();
   }
 
@@ -5243,17 +4758,8 @@
   });
 
   window.addEventListener('stockwatch:themechange', event => {
-    if (!priceChart) return;
-    const theme = event.detail?.theme;
-    priceChart.applyOptions(chartThemeOptions(theme));
-    priceSeries.applyOptions(StockWatchChartTypes.options(seriesType, priceColors(theme)));
-    if (priceOnlyChart) {
-      priceOnlyChart.applyOptions(chartThemeOptions(theme));
-      priceOnlyKind = null;
-    }
-    setPriceSeriesData();
-    indicatorManager?.refreshVolume();
-    applySplitMarkers();
+    if (!chartView.chart) return;
+    chartView.applyTheme(event.detail?.theme);
     scheduleAnchoredVolumeProfileRender();
   });
 
@@ -5271,7 +4777,7 @@
     if (typeof StockWatchDrawingIcons !== 'undefined') button.append(StockWatchDrawingIcons.icon(names[button.dataset.chartIcon], 16));
   });
   document.getElementById('goToDateForm').addEventListener('submit', goToDate);
-  document.getElementById('openIndicatorBrowser').addEventListener('click', () => indicatorManager?.openBrowser());
+  document.getElementById('openIndicatorBrowser').addEventListener('click', () => chartView.indicatorManager?.openBrowser());
   document.getElementById('dataWindowToggle').addEventListener('click', toggleDataWindow);
   document.getElementById('chartImageDownload').addEventListener('click', downloadChartImage);
   document.getElementById('chartImageCopy').addEventListener('click', copyChartImage);
@@ -5299,7 +4805,7 @@
     if (event.target.closest?.('input, textarea, select, [contenteditable="true"], dialog')) return;
     if (document.getElementById('generalWorkspacePanel').hidden) return;
     event.preventDefault();
-    indicatorManager?.openBrowser();
+    chartView.indicatorManager?.openBrowser();
   });
   document.querySelectorAll('[data-chart-interval]').forEach(button => {
     button.addEventListener('click', () => changeInterval(button.dataset.chartInterval));
