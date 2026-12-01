@@ -33,10 +33,10 @@ function workspace() {
     HARMONIC_FORMATION_COLOR: '#22c55e', encodedTicker: 'MARA', currentInterval: '1d', candleStore: {bars: () => []},
     harmonicFormationSeries: [], harmonicFormationOverlays: [], activeHarmonicOverlays: [],
     activeHarmonicOverlayIndex: 0, harmonicCardPinned: false, harmonicCardHideTimer: null,
-    addPriceOverlayLine() {
+    chartView: {addPriceOverlayLine() {
       return {width: 2, setData(data) { this.data = data; }, setMarkers(markers) { this.markers = markers; },
         applyOptions(options) { this.width = options.lineWidth; }};
-    },
+    }},
     timestampToChartDate: timestamp => timestamp, harmonicOverlayColors: () => ({line: '#22c55e', marker: '#22c55e'}),
     hideElliottWaveCard() {}, hideHistoricalCandlestickCard() {}, positionHarmonicFormationCard() {},
     scheduleHarmonicHitTargetPositioning() {}, scheduleHarmonicFormationCardHide() {},

@@ -26,9 +26,10 @@ function workspace() {
     patternRangeLoader: null,
     loadPatternRange() {return new Promise(resolve => pending.push(resolve));},
     // The indicator manager shows the overlay as a removable row next to the indicators.
-    indicatorManager: {overlays: [], setOverlays(items) {this.overlays = items;}},
-    chartType: 'candles', StockWatchChartTypes: {isOhlc: type => ['candles', 'hollow', 'bars'].includes(type)},
-    setChartType(type) {context.chartType = type;},
+    // The chart instance: its chart type and the indicator manager whose legend lists the overlay.
+    chartView: {chartType: 'candles', indicatorManager: {overlays: [], setOverlays(items) {this.overlays = items;}}},
+    StockWatchChartTypes: {isOhlc: type => ['candles', 'hollow', 'bars'].includes(type)},
+    setChartType(type) {context.chartView.chartType = type;},
     hideHistoricalCandlestickCard() {context.cardHidden = true;},
     rebuildHistoricalCandlestickHitTargets() {context.rebuilt = true;},
     showHistoricalCandlestickLookbackPicker() {context.pickerOpened = true;},
@@ -52,13 +53,13 @@ test('overlay appears in the indicator legend with a remove button that clears e
   const {context:c, get, pending, series} = workspace();
   const enable = c.enableHistoricalCandlestickOverlay();
   pending.shift()({signals:[{signalTimestamp:100}], completedCandlesLoaded:30}); await enable;
-  assert.equal(c.indicatorManager.overlays.length, 1);
-  assert.equal(c.indicatorManager.overlays[0].label, 'Candlestick signals');
-  c.indicatorManager.overlays[0].onRemove();
+  assert.equal(c.chartView.indicatorManager.overlays.length, 1);
+  assert.equal(c.chartView.indicatorManager.overlays[0].label, 'Candlestick signals');
+  c.chartView.indicatorManager.overlays[0].onRemove();
   assert.equal(c.historicalCandlestickOverlayEnabled, false);
   assert.equal(get('candlestickOverlayToggle').attributes['aria-pressed'], 'false');
   assert.equal(get('candlestickOverlayToggle').focused, true);
-  assert.equal(c.indicatorManager.overlays.length, 0);
+  assert.equal(c.chartView.indicatorManager.overlays.length, 0);
   assert.equal(series.data.length, 0);
   assert.equal(c.cardHidden, true);
   assert.equal(get('candlestickOverlayStatus').textContent, '');
@@ -66,16 +67,16 @@ test('overlay appears in the indicator legend with a remove button that clears e
 
 test('candlestick signals switch a line chart back to candles', async () => {
   const {context:c, pending} = workspace();
-  c.chartType = 'area';
+  c.chartView.chartType = 'area';
   const enable = c.enableHistoricalCandlestickOverlay();
-  assert.equal(c.chartType, 'candles');
+  assert.equal(c.chartView.chartType, 'candles');
   pending.shift()({signals:[], completedCandlesLoaded:30}); await enable;
 });
 
 test('removing while loading prevents a late response from restoring markers or status', async () => {
   const {context:c, get, pending} = workspace();
   const enable = c.enableHistoricalCandlestickOverlay();
-  c.indicatorManager.overlays[0].onRemove();
+  c.chartView.indicatorManager.overlays[0].onRemove();
   pending.shift()({signals:[{signalTimestamp:100}]}); await enable;
   assert.equal(c.historicalCandlestickOverlayHistory, null);
   assert.equal(c.historicalCandlestickOverlaySignals.length, 0);

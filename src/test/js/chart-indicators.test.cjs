@@ -256,6 +256,29 @@ test('pane actions of a volume indicator need the volume pane', async () => {
     assert.deepEqual(chart.panes().map(pane => pane.stretch), [480, 150]);
 });
 
+test('values at a time set in code match what the crosshair shows on that bar', async () => {
+    const {manager, candles, chart} = await setup();
+    const ema = manager.add('EMA');
+    const rsi = manager.add('RSI');
+    await settle();
+    const legendText = id => manager.legendHost.querySelector(`[data-indicator="${id}"] .ind-legend-values`).textContent;
+    const newest = [legendText(ema.id), legendText(rsi.id)];
+    // What a pointer over the 11th bar shows: Lightweight Charts passes every series' item at that time.
+    const perBar = chart.series.filter(series => series.data().length === candles.length);
+    manager.onCrosshair({time: candles[10].time, seriesData: new Map(perBar.map(series => [series, series.data()[10]]))});
+    const hovered = [legendText(ema.id), legendText(rsi.id)];
+    manager.onCrosshair(null);
+    assert.notDeepEqual(hovered, newest, 'the bar is not the newest one');
+    // A linked chart sets the position in code and gets no crosshair event: the same values appear.
+    manager.showValuesAt(candles[10].time);
+    assert.deepEqual([legendText(ema.id), legendText(rsi.id)], hovered);
+    // Numeric timestamps (seconds) find the same bar.
+    manager.showValuesAt(candles[10].timestamp);
+    assert.deepEqual([legendText(ema.id), legendText(rsi.id)], hovered);
+    manager.showValuesAt(null);
+    assert.deepEqual([legendText(ema.id), legendText(rsi.id)], newest, 'cleared: the newest values again');
+});
+
 test('legend labels show the settings that change the calculation', async () => {
     const {manager} = await setup();
     const rsi = manager.add('RSI');

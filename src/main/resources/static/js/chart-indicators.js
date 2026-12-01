@@ -89,6 +89,28 @@
         return /[.,]\d*$/.test(text) ? text.replace(/0+$/, '').replace(/[.,]$/, '') : text;
     }
 
+    /** The UTC day of a chart time ("2026-11-30", {year, month, day} or seconds); the stock chart has one bar per day. */
+    function chartDay(time) {
+        let millis = NaN;
+        if (typeof time === 'number') millis = time * 1000;
+        else if (typeof time === 'string') millis = Date.parse(`${time.slice(0, 10)}T00:00:00Z`);
+        else if (time && typeof time === 'object') millis = Date.UTC(time.year, time.month - 1, time.day);
+        return Number.isFinite(millis) ? Math.floor(millis / 86400000) : NaN;
+    }
+
+    /** A series' data item on that UTC day, found by binary search (series data is in time order); else undefined. */
+    function itemOnDay(data, day) {
+        let low = 0;
+        let high = data.length - 1;
+        while (low <= high) {
+            const middle = (low + high) >> 1;
+            const current = chartDay(data[middle].time);
+            if (current === day) return data[middle];
+            if (current < day) low = middle + 1; else high = middle - 1;
+        }
+        return undefined;
+    }
+
     /** Values for legends: compact for large numbers, enough decimals for small ones. */
     function formatValue(value, priceFormatter) {
         if (!finite(value)) return '—';
@@ -1344,6 +1366,16 @@
             this.onLegendValues?.(param);
             // Also when data or indicators change, so a data window opened from the saved layout is filled at once.
             this.updateDataWindow();
+        }
+
+        /**
+         * Legend and data-window values at a time the pointer is not on, as when a linked chart's crosshair moves:
+         * Lightweight Charts raises no crosshair event for a position set in code. null shows the newest values again.
+         */
+        showValuesAt(time) {
+            const day = time == null ? NaN : chartDay(time);
+            this.crosshair = Number.isFinite(day) ? {time, seriesData: {get: series => itemOnDay(series.data(), day)}} : null;
+            this.updateLegendValues();
         }
 
         seriesValue(series, param) {

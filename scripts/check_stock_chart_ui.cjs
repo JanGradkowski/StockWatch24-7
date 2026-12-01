@@ -152,7 +152,7 @@ async function run(browser, { language, catalog }) {
   await page.locator('#priceChartPanel').scrollIntoViewIfNeeded();
 
   // The one chart: price and volume panes, the drawing rail, and the symbol row of the legend.
-  assert.deepEqual(await page.evaluate(() => indicatorManager.slots), ['price', 'volume']);
+  assert.deepEqual(await page.evaluate(() => chartView.indicatorManager.slots), ['price', 'volume']);
   assert.ok(await page.locator('#drawingToolbarHost .draw-rail').isVisible());
   assert.match(await page.locator('.ind-legend-symbol').innerText(), /\^GSPC/);
 
@@ -189,7 +189,7 @@ async function run(browser, { language, catalog }) {
   assert.doesNotMatch(listText, /\b(ind|sw|draw|alert)\.[A-Za-z_]+\.[A-Za-z_]/, 'an untranslated key is shown');
   await browserDialog.locator('input[type="search"]').fill(text['ind.RSI.name'].slice(0, 12));
   await browserDialog.locator('.ind-browser-item', { hasText: text['ind.RSI.name'] }).first().click();
-  await page.waitForFunction(() => indicatorManager.slots.length === 3);
+  await page.waitForFunction(() => chartView.indicatorManager.slots.length === 3);
   await shot('rsi-pane');
 
   // Settings: a new length is applied and shown in the legend.
@@ -213,57 +213,57 @@ async function run(browser, { language, catalog }) {
 
   // Price scale and date range.
   await page.click('[data-chart-scale="log"]');
-  assert.equal(await page.evaluate(() => priceChart.priceScale('right').options().mode), 1);
+  assert.equal(await page.evaluate(() => chartView.chart.priceScale('right').options().mode), 1);
   await page.click('[data-chart-scale="log"]');
-  assert.equal(await page.evaluate(() => priceChart.priceScale('right').options().mode), 0);
+  assert.equal(await page.evaluate(() => chartView.chart.priceScale('right').options().mode), 0);
   // Percentage and indexed scales measure the candles from the first visible bar. Lines on the price scale use the
   // same base, so a price lands on the same pixel for both (a plain line series is measured from its own value).
-  const emaId = await page.evaluate(() => indicatorManager.add('EMA').id);
-  await page.waitForFunction(id => indicatorManager.visuals.get(id)?.outputs.get('value'), emaId);
+  const emaId = await page.evaluate(() => chartView.indicatorManager.add('EMA').id);
+  await page.waitForFunction(id => chartView.indicatorManager.visuals.get(id)?.outputs.get('value'), emaId);
   for (const mode of ['percent', 'indexed']) {
     await page.click(`[data-chart-scale="${mode}"]`);
     const apart = await page.evaluate(id => {
-      const line = indicatorManager.visuals.get(id).outputs.get('value');
-      return Math.max(...[5600, 6200, 6800].map(price => Math.abs(line.priceToCoordinate(price) - priceSeries.priceToCoordinate(price))));
+      const line = chartView.indicatorManager.visuals.get(id).outputs.get('value');
+      return Math.max(...[5600, 6200, 6800].map(price => Math.abs(line.priceToCoordinate(price) - chartView.priceSeries.priceToCoordinate(price))));
     }, emaId);
     assert.ok(apart < 0.5, `${mode}: the EMA is measured from the candles' base (${apart}px apart)`);
     await page.click(`[data-chart-scale="${mode}"]`);
   }
-  await page.evaluate(id => indicatorManager.remove(id), emaId);
+  await page.evaluate(id => chartView.indicatorManager.remove(id), emaId);
 
   // A volume average lives in the volume pane. With volume off it is not drawn: on the candles' scale its share
   // counts would flatten them. Its legend row stays, and turning volume on draws it again without a new request.
-  const volumeMaId = await page.evaluate(() => indicatorManager.add('VOLUME_MA').id);
-  await page.waitForFunction(id => indicatorManager.visuals.get(id)?.outputs.get('value'), volumeMaId);
+  const volumeMaId = await page.evaluate(() => chartView.indicatorManager.add('VOLUME_MA').id);
+  await page.waitForFunction(id => chartView.indicatorManager.visuals.get(id)?.outputs.get('value'), volumeMaId);
   const settled = () => page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
   // Pixels between two prices inside the candles' range: about zero when the candles are flattened.
-  const priceSpan = () => page.evaluate(() => Math.abs(priceSeries.priceToCoordinate(5000) - priceSeries.priceToCoordinate(6000)));
+  const priceSpan = () => page.evaluate(() => Math.abs(chartView.priceSeries.priceToCoordinate(5000) - chartView.priceSeries.priceToCoordinate(6000)));
   await settled();
   const spanWithVolume = await priceSpan();
   await page.click('#volumeChartToggle');
   await settled();
-  assert.deepEqual(await page.evaluate(() => indicatorManager.slots.includes('volume')), false);
-  assert.equal(await page.evaluate(id => indicatorManager.visuals.has(id), volumeMaId), false, 'not drawn while volume is off');
-  const sequence = await page.evaluate(() => { indicatorManager.refresh(0); return indicatorManager.requestSequence; });
-  await page.waitForFunction(before => indicatorManager.requestSequence > before && !indicatorManager.loading, sequence);
+  assert.deepEqual(await page.evaluate(() => chartView.indicatorManager.slots.includes('volume')), false);
+  assert.equal(await page.evaluate(id => chartView.indicatorManager.visuals.has(id), volumeMaId), false, 'not drawn while volume is off');
+  const sequence = await page.evaluate(() => { chartView.indicatorManager.refresh(0); return chartView.indicatorManager.requestSequence; });
+  await page.waitForFunction(before => chartView.indicatorManager.requestSequence > before && !chartView.indicatorManager.loading, sequence);
   await settled();
-  assert.equal(await page.evaluate(id => indicatorManager.visuals.has(id), volumeMaId), false, 'not drawn after a recalculation either');
+  assert.equal(await page.evaluate(id => chartView.indicatorManager.visuals.has(id), volumeMaId), false, 'not drawn after a recalculation either');
   const spanWithoutVolume = await priceSpan();
   assert.ok(spanWithoutVolume >= spanWithVolume * 0.9, `the candles keep their scale (${spanWithVolume}px, then ${spanWithoutVolume}px)`);
   const volumeMaRow = page.locator(`.ind-legend[data-slot="price"] .ind-legend-row[data-indicator="${volumeMaId}"]`);
   assert.equal((await volumeMaRow.locator('.ind-legend-note').innerText()).trim(), text['ind.status.volumeOff']);
   await shot('volume-off');
-  const requestsBefore = await page.evaluate(() => indicatorManager.requestSequence);
+  const requestsBefore = await page.evaluate(() => chartView.indicatorManager.requestSequence);
   await page.click('#volumeChartToggle');
-  assert.equal(await page.evaluate(id => indicatorManager.visuals.get(id)?.outputs.get('value')?.getPane().paneIndex(), volumeMaId), 1);
-  assert.equal(await page.evaluate(() => indicatorManager.requestSequence), requestsBefore);
+  assert.equal(await page.evaluate(id => chartView.indicatorManager.visuals.get(id)?.outputs.get('value')?.getPane().paneIndex(), volumeMaId), 1);
+  assert.equal(await page.evaluate(() => chartView.indicatorManager.requestSequence), requestsBefore);
   assert.equal(await page.locator('.ind-legend-note').count(), 0);
-  await page.evaluate(id => indicatorManager.remove(id), volumeMaId);
+  await page.evaluate(id => chartView.indicatorManager.remove(id), volumeMaId);
 
   // The preset handler is asynchronous (it may load older history first).
   await page.click('[data-chart-range="1Y"]');
   await page.waitForFunction(() => {
-    const from = priceChart.timeScale().getVisibleRange()?.from;
+    const from = chartView.chart.timeScale().getVisibleRange()?.from;
     return from >= '2025-10-01' && from <= '2025-10-20';
   });
 
@@ -272,8 +272,8 @@ async function run(browser, { language, catalog }) {
   const box = await page.locator('#priceChartContainer').boundingBox();
   await page.mouse.click(box.x + box.width * 0.3, box.y + box.height * 0.3);
   await page.mouse.click(box.x + box.width * 0.6, box.y + box.height * 0.2);
-  await page.waitForFunction(() => drawingManager.drawings.length === 1);
-  await page.waitForFunction(() => drawingManager.selection.size === 1);
+  await page.waitForFunction(() => chartView.drawingManager.drawings.length === 1);
+  await page.waitForFunction(() => chartView.drawingManager.selection.size === 1);
   await page.locator(`.draw-selection-toolbar button[aria-label="${text['draw.action.alert']}"]`).click();
   const alertDialog = page.locator('dialog.chart-alert-dialog');
   await alertDialog.waitFor();
@@ -294,7 +294,7 @@ async function run(browser, { language, catalog }) {
   await page.click('#dataWindowToggle');
   assert.ok(await page.locator('.ind-data-window').isVisible());
   const dataWindowGap = await page.evaluate(() => {
-    const axisLeft = priceChart.chartElement().getBoundingClientRect().right - priceChart.priceScale('right').width();
+    const axisLeft = chartView.chart.chartElement().getBoundingClientRect().right - chartView.chart.priceScale('right').width();
     return axisLeft - document.querySelector('.ind-data-window').getBoundingClientRect().right;
   });
   assert.ok(dataWindowGap >= 0, `the data window leaves the price scale visible (${dataWindowGap}px)`);
@@ -322,17 +322,17 @@ async function run(browser, { language, catalog }) {
   await page.click('#compareSymbolButton');
   await page.fill('#compareSymbolInput', 'SPY');
   await page.locator('.compare-symbol-option').first().click();
-  await page.waitForFunction(() => indicatorManager.indicators.some(config => config.type === 'COMPARE'));
+  await page.waitForFunction(() => chartView.indicatorManager.indicators.some(config => config.type === 'COMPARE'));
 
   // Light theme: band fills stay translucent.
   await page.evaluate(() => {
     document.documentElement.dataset.theme = 'light';
     window.dispatchEvent(new CustomEvent('stockwatch:themechange', { detail: { theme: 'light' } }));
-    indicatorManager.add('BOLLINGER');
+    chartView.indicatorManager.add('BOLLINGER');
   });
-  await page.waitForFunction(() => [...indicatorManager.visuals.values()].some(visual => visual.series.some(series => series.options().fillColor)));
+  await page.waitForFunction(() => [...chartView.indicatorManager.visuals.values()].some(visual => visual.series.some(series => series.options().fillColor)));
   const fillAlpha = await page.evaluate(() => {
-    const fill = [...indicatorManager.visuals.values()].flatMap(visual => visual.series).map(series => series.options().fillColor).find(Boolean);
+    const fill = [...chartView.indicatorManager.visuals.values()].flatMap(visual => visual.series).map(series => series.options().fillColor).find(Boolean);
     return Number(fill.match(/,\s*([\d.]+)\)$/)[1]);
   });
   assert.ok(fillAlpha < 0.3, `fill alpha ${fillAlpha}`);
@@ -346,22 +346,22 @@ async function run(browser, { language, catalog }) {
     const types = ['EMA', 'SMA', 'MACD', 'ATR', 'CCI', 'WMA', 'HMA', 'OBV', 'MFI', 'ADX_DMI', 'STOCHASTIC', 'VWAP', 'DONCHIAN', 'KELTNER',
       'AROON', 'TRIX', 'CMO', 'ROC', 'MOMENTUM', 'WILLIAMS_R', 'DEMA', 'TEMA', 'ALMA', 'KAMA', 'VWMA', 'SMMA', 'LSMA', 'ZLEMA'];
     const stageBefore = document.getElementById('priceChartStage').clientHeight;
-    for (const type of types) if (indicatorManager.indicators.length < 30) indicatorManager.add(type);
-    const bars = drawingManager.bars;
-    drawingManager.change(() => {
+    for (const type of types) if (chartView.indicatorManager.indicators.length < 30) chartView.indicatorManager.add(type);
+    const bars = chartView.drawingManager.bars;
+    chartView.drawingManager.change(() => {
       for (let index = 0; index < 199; index++) {
         const start = bars[(index * 4) % (bars.length - 20)];
         const end = bars[(index * 4) % (bars.length - 20) + 15];
-        drawingManager.drawings.push({ id: `perf-${index}`, type: 'trendLine', points: [{ time: start.time, price: start.close },
+        chartView.drawingManager.drawings.push({ id: `perf-${index}`, type: 'trendLine', points: [{ time: start.time, price: start.close },
           { time: end.time, price: end.close }], style: {} });
       }
     });
     // Measure once the indicators are drawn and the drawings are saved, as a user would pan.
-    for (let wait = 0; wait < 300 && (Object.keys(drawingManager.store.pending || {}).length || indicatorManager.loading); wait++) {
+    for (let wait = 0; wait < 300 && (Object.keys(chartView.drawingManager.store.pending || {}).length || chartView.indicatorManager.loading); wait++) {
       await new Promise(resolve => setTimeout(resolve, 100));
     }
     await new Promise(resolve => setTimeout(resolve, 500));
-    const scale = priceChart.timeScale();
+    const scale = chartView.chart.timeScale();
     const channel = new MessageChannel();
     // Main-thread work per pan step: the range change, every animation frame callback of the frame that follows (the
     // chart paints in one) and the browser's style, layout and paint after them, done before a message posted then
@@ -406,9 +406,9 @@ async function run(browser, { language, catalog }) {
       window.requestAnimationFrame = nativeFrame;
     }
     const best = rounds.reduce((a, b) => (b.median < a.median ? b : a));
-    const panes = priceChart.panes().map(pane => pane.getHeight());
-    return { indicators: indicatorManager.indicators.length, drawings: drawingManager.drawings.length,
-      panes: indicatorManager.slots.length, ...best, medians: rounds.map(round => round.median), stageBefore,
+    const panes = chartView.chart.panes().map(pane => pane.getHeight());
+    return { indicators: chartView.indicatorManager.indicators.length, drawings: chartView.drawingManager.drawings.length,
+      panes: chartView.indicatorManager.slots.length, ...best, medians: rounds.map(round => round.median), stageBefore,
       stageAfter: document.getElementById('priceChartStage').clientHeight, windowHeight: window.innerHeight,
       priceShare: panes[0] / panes.reduce((sum, height) => sum + height, 0) };
   });
