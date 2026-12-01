@@ -961,10 +961,18 @@
     color: var(--text-color);
 }
 
-.chart-icon-button[aria-pressed="true"] {
+.chart-icon-button[aria-pressed="true"],
+.chart-image-menu[open] > .chart-icon-button {
     border-color: var(--glass-border-bright);
     background: var(--wb-active);
     color: var(--primary-color);
+}
+
+/* The image menu sits at the right end of the chart heading, so it opens leftwards. Phones keep the bottom sheet. */
+:root[data-theme] .chart-image-menu > .chart-control-menu-panel {
+    right: 0;
+    left: auto;
+    min-width: 200px;
 }
 
 .chart-control-menu-item.is-selected {

@@ -734,50 +734,59 @@
 
   // ---- screenshot, full screen, data window
 
-  function saveChartScreenshot() {
-    if (!priceChart) return;
+  // The chart as an image: a title line, the chart with its legends, and the market-data credit.
+  function chartImageCanvas() {
+    if (!priceChart) return null;
     const stage = document.getElementById('priceChartStage');
     const priceOnly = priceOnlyActive();
-    const chartCanvas = (priceOnly ? priceOnlyChart : priceChart).takeScreenshot(true);
     const container = document.getElementById(priceOnly ? 'priceOnlyChartContainer' : 'priceChartContainer');
-    const ratio = chartCanvas.width / Math.max(1, container.clientWidth);
-    const header = 30;
-    const canvas = document.createElement('canvas');
-    canvas.width = chartCanvas.width;
-    canvas.height = chartCanvas.height + Math.round(header * ratio);
-    const context = canvas.getContext('2d');
+    const light = StockWatchCharts.isLight();
     const styles = getComputedStyle(document.body);
-    context.fillStyle = StockWatchCharts.isLight() ? '#ffffff' : '#0d1117';
-    context.fillRect(0, 0, canvas.width, canvas.height);
-    context.drawImage(chartCanvas, 0, Math.round(header * ratio));
-    context.scale(ratio, ratio);
-    context.fillStyle = styles.color || (StockWatchCharts.isLight() ? '#182230' : '#e8edf3');
-    context.font = '600 13px "Geist", sans-serif';
     const stamp = i18n.date(new Date(), { year: 'numeric', month: 'short', day: 'numeric' });
     const typeName = priceOnly ? ` · ${i18n.t(`sw.chartType.${chartType}`)}` : '';
-    context.fillText(`${ticker} · ${i18n.t(`draw.interval.${currentInterval}`)}${typeName} · ${stamp} · StockWatch 24/7`, 10, 20);
-    // Legends are page elements, so their text is written onto the image at the same place.
-    context.font = '500 11px "Geist", sans-serif';
-    if (!priceOnly) stage.querySelectorAll('.ind-legend:not([hidden])').forEach(legend => {
-      const top = parseFloat(legend.style.top) || 0;
-      const left = parseFloat(legend.style.left) || 0;
-      [...legend.querySelectorAll('.ind-legend-row')].forEach((row, index) => {
+    const legends = priceOnly ? [] : [...stage.querySelectorAll('.ind-legend:not([hidden])')].map(legend => ({
+      top: parseFloat(legend.style.top) || 0,
+      left: parseFloat(legend.style.left) || 0,
+      lines: [...legend.querySelectorAll('.ind-legend-row')].map(row => {
         const name = row.querySelector('.ind-legend-name')?.textContent || '';
         const values = [...row.querySelectorAll('.ind-legend-value')].map(item => item.textContent).join('  ');
-        context.fillText(`${name}  ${values}`.trim(), left + 2, header + top + 13 + index * 18);
-      });
+        return `${name}  ${values}`.trim();
+      })
+    }));
+    return StockWatchChartSnapshot.compose({
+      chartCanvas: (priceOnly ? priceOnlyChart : priceChart).takeScreenshot(true),
+      cssWidth: container.clientWidth,
+      title: `${ticker} · ${i18n.t(`draw.interval.${currentInterval}`)}${typeName} · ${stamp} · StockWatch 24/7`,
+      legends,
+      credit: i18n.t('sw.snapshot.credit'),
+      background: light ? '#ffffff' : '#0d1117',
+      color: styles.color || (light ? '#182230' : '#e8edf3'),
+      mutedColor: light ? '#5b6573' : '#9aa4b2'
     });
-    canvas.toBlob(blob => {
-      if (!blob) return;
-      const url = URL.createObjectURL(blob);
-      const link = document.createElement('a');
-      link.href = url;
-      link.download = `${ticker}-${currentInterval}-${new Date().toISOString().slice(0, 10)}.png`;
-      document.body.append(link);
-      link.click();
-      link.remove();
-      setTimeout(() => URL.revokeObjectURL(url), 2000);
-    }, 'image/png');
+  }
+
+  function chartImageName() {
+    return StockWatchChartSnapshot.fileName(ticker, currentInterval);
+  }
+
+  function downloadChartImage() {
+    const canvas = chartImageCanvas();
+    if (canvas) StockWatchChartSnapshot.download(canvas, chartImageName());
+  }
+
+  // Runs inside the click, so Safari still counts the clipboard write as the user's own action.
+  function copyChartImage() {
+    const canvas = chartImageCanvas();
+    if (!canvas) return;
+    const fallBack = () => {
+      StockWatchChartSnapshot.download(canvas, chartImageName());
+      showChartStatus(i18n.t('sw.snapshot.copyFallback'));
+    };
+    if (!StockWatchChartSnapshot.canCopy()) {
+      fallBack();
+      return;
+    }
+    StockWatchChartSnapshot.copy(canvas).then(() => showChartStatus(i18n.t('sw.snapshot.copied')), fallBack);
   }
 
   function chartIsFullscreen() {
@@ -5315,7 +5324,12 @@
   document.getElementById('goToDateForm').addEventListener('submit', goToDate);
   document.getElementById('openIndicatorBrowser').addEventListener('click', () => indicatorManager?.openBrowser());
   document.getElementById('dataWindowToggle').addEventListener('click', toggleDataWindow);
-  document.getElementById('chartScreenshotButton').addEventListener('click', saveChartScreenshot);
+  document.getElementById('chartImageDownload').addEventListener('click', downloadChartImage);
+  document.getElementById('chartImageCopy').addEventListener('click', copyChartImage);
+  // The menu closes after a choice; focus goes back to the camera button instead of a hidden menu item.
+  document.querySelectorAll('#chartImageMenu .chart-control-menu-item').forEach(item => item.addEventListener('click', () => {
+    document.getElementById('chartImageButton').focus({ preventScroll: true });
+  }));
   document.getElementById('chartFullscreenButton').addEventListener('click', toggleChartFullscreen);
   // On phones the drawing rail is folded away until asked for; wider screens always show it.
   document.getElementById('drawingRailToggle').addEventListener('click', event => {

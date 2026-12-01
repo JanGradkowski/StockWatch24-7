@@ -15,9 +15,14 @@ for this product.
 
 Constraints that shape the plan:
 
-- The app stores Daily, Weekly and Monthly candles only. Intraday-only TradingView
-  features (session VWAP, volume delta, session volume profile) cannot be
-  supported without a new data source.
+- The stock chart shows Daily, Weekly and Monthly candles only. Intraday-only
+  TradingView features (session VWAP, volume delta, session volume profile) cannot
+  be supported without intraday charting. (Correction, 2026-11-30: the data layer
+  does hold some intraday candles. The anchored volume profile stores 15-minute
+  candles, daily Elliott alerts use 60-minute candles, and the candles endpoint
+  accepts `1min`–`60min`. What is missing is the chart, its per-day
+  de-duplication, candle completion and the pattern endpoints; see
+  `charting-multichart-replay-sharing-plan.md`.)
 - Charts use TradingView Lightweight Charts **4.0.1** (webjar). This version has
   no panes, no series primitives (plugins, added in 4.1) and no custom series.
 - Indicators are computed server-side with **ta4j 0.26.0** through
