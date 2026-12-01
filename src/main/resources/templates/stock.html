@@ -279,7 +279,13 @@
         <button id="drawingRailToggle" type="button" class="chart-icon-button chart-rail-toggle" aria-expanded="false" aria-controls="drawingToolbarHost"
                 title="Drawing tools" th:title="#{stock.drawingTools}" aria-label="Drawing tools" th:aria-label="#{stock.drawingTools}" data-chart-icon="draw"></button>
         <button id="dataWindowToggle" type="button" class="chart-icon-button" aria-pressed="false" title="Data window" th:title="#{stock.dataWindow}" aria-label="Data window" th:aria-label="#{stock.dataWindow}" data-chart-icon="data"></button>
-        <button id="chartScreenshotButton" type="button" class="chart-icon-button" title="Save chart image" th:title="#{stock.screenshot}" aria-label="Save chart image" th:aria-label="#{stock.screenshot}" data-chart-icon="camera"></button>
+        <details id="chartImageMenu" class="chart-control-menu chart-image-menu">
+          <summary id="chartImageButton" class="chart-icon-button" title="Save chart image" th:title="#{stock.screenshot}" aria-label="Save chart image" th:aria-label="#{stock.screenshot}" data-chart-icon="camera"></summary>
+          <div class="chart-control-menu-panel" role="group" aria-label="Chart image" th:aria-label="#{stock.snapshot.menu}">
+            <button id="chartImageDownload" type="button" class="view-toggle chart-control-menu-item" th:text="#{stock.snapshot.download}">Download image</button>
+            <button id="chartImageCopy" type="button" class="view-toggle chart-control-menu-item" th:text="#{stock.snapshot.copy}">Copy image</button>
+          </div>
+        </details>
         <button id="chartFullscreenButton" type="button" class="chart-icon-button" aria-pressed="false" title="Full screen" th:title="#{stock.fullscreen}" aria-label="Full screen" th:aria-label="#{stock.fullscreen}" data-chart-icon="fullscreen"></button>
       </div>
     </div>
@@ -1045,6 +1051,7 @@
     StockWatchCharts.preserveColors([HARMONIC_FORMATION_COLOR]);
 </script>
 <script th:src="@{/js/pattern-range-loader.js}"></script>
+<script th:src="@{/js/chart-snapshot.js}"></script>
 <script th:src="@{/js/stock-workspace.js}"></script>
 </body>
 </html>

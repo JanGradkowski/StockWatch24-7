@@ -285,9 +285,12 @@ async function run(browser, { language, catalog }) {
   assert.ok(createdAlert, 'alert created');
   assert.equal(JSON.parse(createdAlert.body).definition.geometry, 'LINE');
 
-  // Screenshot download, data window, full screen.
-  const [download] = await Promise.all([page.waitForEvent('download'), page.click('#chartScreenshotButton')]);
+  // Image download from the camera menu, data window, full screen.
+  await page.click('#chartImageButton');
+  assert.ok(await page.locator('#chartImageDownload').isVisible(), 'the image menu opens');
+  const [download] = await Promise.all([page.waitForEvent('download'), page.click('#chartImageDownload')]);
   assert.match(download.suggestedFilename(), /^\^GSPC-1d-\d{4}-\d{2}-\d{2}\.png$/);
+  assert.equal(await page.locator('#chartImageMenu').getAttribute('open'), null, 'the menu closes after choosing');
   await page.click('#dataWindowToggle');
   assert.ok(await page.locator('.ind-data-window').isVisible());
   const dataWindowGap = await page.evaluate(() => {
