@@ -10,7 +10,7 @@ test('visible range follows candle dates even when long overlays shift logical i
     const timestamp = 1700000000 + index * 86400;
     return {timestamp, time: new Date(timestamp * 1000).toISOString().slice(0, 10)};
   });
-  const context = {globalCandleData: candles, priceChart: {timeScale: () => ({
+  const context = {candleStore: {bars: () => candles}, priceChart: {timeScale: () => ({
     getVisibleLogicalRange: () => ({from: 850, to: 890}),
     getVisibleRange: () => ({from: candles[70].time, to: candles[100].time})
   })}};

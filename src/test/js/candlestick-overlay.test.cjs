@@ -22,7 +22,7 @@ function workspace() {
     historicalCandlestickOverlayEnabled: false, historicalCandlestickOverlayRequestSequence: 0,
     historicalCandlestickOverlayHistory: null, historicalCandlestickOverlaySignals: [],
     historicalCandlestickTrendSeries: series, historicalCandlestickFormationSeries: series,
-    currentInterval: '1d', encodedTicker: 'AAPL', globalCandleData: [],
+    currentInterval: '1d', encodedTicker: 'AAPL', candleStore: {bars: () => []},
     patternRangeLoader: null,
     loadPatternRange() {return new Promise(resolve => pending.push(resolve));},
     // The indicator manager shows the overlay as a removable row next to the indicators.
