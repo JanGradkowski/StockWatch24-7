@@ -16,6 +16,8 @@ public class UserViewModelAdvice {
     private boolean pwaEnabled = true;
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private org.example.stockwatch247.service.channel.ChannelSettingsService alertChannels;
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private org.example.stockwatch247.config.ChartFeatures chartFeatures;
 
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     void configureUnreadCounts(org.example.stockwatch247.service.UnreadCountService counts) { this.unreadCounts = counts; }
@@ -36,6 +38,9 @@ public class UserViewModelAdvice {
         User user = principal == null ? null : org.example.stockwatch247.security.CurrentAccount.find(users, principal.getName()).orElse(null);
         model.addAttribute("showAppNavigation", user != null);
         model.addAttribute("pwaEnabled", pwaEnabled);
+        // Candle replay, multi-chart layouts and shared chart links, each switched on when it is complete.
+        model.addAttribute("chartFeatures", chartFeatures == null
+                ? new org.example.stockwatch247.config.ChartFeatures(false, false, false) : chartFeatures);
         if (user != null) {
             model.addAttribute("firstName", user.getFirstName());
             // Push devices follow the account's security version (V107); pwa.js re-sends this browser when it changes.

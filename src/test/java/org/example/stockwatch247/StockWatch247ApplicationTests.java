@@ -868,6 +868,11 @@ class StockWatch247ApplicationTests {
                 .andExpect(content().string(containsString("data-chart-scale=\"log\"")))
                 .andExpect(content().string(containsString("id=\"compareSymbolDialog\"")))
                 .andExpect(content().string(containsString("id=\"chartAlertsButton\"")))
+                // Candle replay, multi-chart layouts and shared links stay off until their last pull request.
+                .andExpect(model().attributeExists("chartFeatures"))
+                .andExpect(content().string(containsString(
+                        "data-replay-enabled=\"false\" data-multi-chart-enabled=\"false\" data-sharing-enabled=\"false\"")))
+                .andExpect(content().string(containsString("src=\"/js/chart-candle-store-")))
                 .andExpect(content().string(containsString("data-chart-resize-target=\"priceChartStage\"")))
                 .andExpect(content().string(org.hamcrest.Matchers.not(containsString("id=\"rsiPeriodDialog\""))))
                 .andExpect(content().string(org.hamcrest.Matchers.not(containsString("id=\"volumeChartPanel\""))));

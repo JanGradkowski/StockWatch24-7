@@ -268,7 +268,8 @@
   </section>
 
   <!-- One chart: price, volume and indicator panes share the time axis; drawing tools sit in the rail. -->
-  <section id="priceChartPanel" class="chart-wrapper resizable-chart-panel">
+  <section id="priceChartPanel" class="chart-wrapper resizable-chart-panel"
+           th:attr="data-replay-enabled=${chartFeatures?.replay() ?: false},data-multi-chart-enabled=${chartFeatures?.multiChart() ?: false},data-sharing-enabled=${chartFeatures?.sharing() ?: false}">
     <div class="chart-panel-head">
       <div>
         <h2 class="chart-panel-title" th:text="#{stock.priceAction}">Price action</h2>
@@ -1052,6 +1053,7 @@
 </script>
 <script th:src="@{/js/pattern-range-loader.js}"></script>
 <script th:src="@{/js/chart-snapshot.js}"></script>
+<script th:src="@{/js/chart-candle-store.js}"></script>
 <script th:src="@{/js/stock-workspace.js}"></script>
 </body>
 </html>

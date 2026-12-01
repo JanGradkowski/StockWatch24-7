@@ -725,9 +725,9 @@ class FrontendSecurityTest {
         assertTrue(stock.contains("priceSeries.barsInLogicalRange(range)"));
         assertTrue(stock.contains("barsBefore < HISTORY_PREFETCH_THRESHOLD"));
         assertTrue(stock.contains("pageMayHaveMore(page, data, INITIAL_CANDLE_LIMIT)"));
-        assertTrue(stock.contains("visibleLogicalRange.from + newCandles.length"));
+        assertTrue(stock.contains("visibleLogicalRange.from + added"));
         assertTrue(stock.contains("scheduleViewportHistoryFill()"));
-        assertTrue(stock.contains("priceSeries.setData(StockWatchChartTypes.data(seriesType, globalCandleData, priceColors()))"));
+        assertTrue(stock.contains("priceSeries.setData(StockWatchChartTypes.data(seriesType, candleStore.bars(), priceColors()))"));
         assertTrue(stock.contains("id=\"anchoredVolumeProfileToggle\""));
         assertTrue(stock.contains("handleAnchoredVolumeProfileChartClick"));
         assertTrue(stock.contains("/anchored-volume-profile"));
@@ -745,7 +745,7 @@ class FrontendSecurityTest {
         assertFalse(stock.contains("setVisibleRange(visibleTimeRange)"));
         assertFalse(stock.contains("timeScale().fitContent()"));
         int loadChartData = stock.indexOf("async function loadChartData(interval)");
-        int paginationReady = stock.indexOf("isFetching = false;", loadChartData);
+        int paginationReady = stock.indexOf("candleStore.fetching = false;", loadChartData);
         int initialOverlayRefresh = stock.indexOf(
                 "refreshHistoricalElliottOverlays(interval)", loadChartData);
         assertTrue(paginationReady > loadChartData);
@@ -1246,14 +1246,16 @@ class FrontendSecurityTest {
     void fullCandleHistoryReplacementRebuildsDateDeduplicationState() throws IOException {
         String stock = (english(Files.readString(Path.of("src/main/resources/templates/stock.html"))) + english(Files.readString(Path.of("src/main/resources/static/js/stock-workspace.js"))));
 
+        // A first page replaces the bars through the store, whose replace() rebuilds the per-date de-duplication
+        // (chart-candle-store.test.cjs checks the behaviour); an older page is prepended.
         int processorStart = stock.indexOf("function processAndSetData(rawData, isPrepend)");
-        int candleLoopStart = stock.indexOf("rawData.forEach", processorStart);
         assertTrue(processorStart >= 0);
-        assertTrue(candleLoopStart > processorStart);
-
-        String replacementSetup = stock.substring(processorStart, candleLoopStart);
-        assertTrue(replacementSetup.matches(
-                "(?s).*if\\s*\\(!isPrepend\\)\\s*\\{\\s*seenDates\\.clear\\(\\);\\s*}.*"));
+        assertTrue(stock.indexOf("isPrepend ? candleStore.prepend(rawData) : candleStore.replace(rawData)", processorStart) > processorStart);
+        String store = Files.readString(Path.of("src/main/resources/static/js/chart-candle-store.js"));
+        int replaceStart = store.indexOf("replace(rawCandles) {");
+        assertTrue(replaceStart >= 0);
+        assertTrue(store.indexOf("this.seenDates.clear();", replaceStart) > replaceStart);
+        assertTrue(store.indexOf("this.seenDates.clear();", replaceStart) < store.indexOf("this.accept(rawCandles)", replaceStart));
     }
 
     @Test

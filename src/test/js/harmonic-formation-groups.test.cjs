@@ -30,7 +30,7 @@ function workspace() {
   }
   const get = id => {if (!nodes.has(id)) nodes.set(id, element()); return nodes.get(id);};
   const context = {document: {createElement: element, getElementById: get}, i18n: StockWatchI18n, clearTimeout,
-    HARMONIC_FORMATION_COLOR: '#22c55e', encodedTicker: 'MARA', currentInterval: '1d', globalCandleData: [],
+    HARMONIC_FORMATION_COLOR: '#22c55e', encodedTicker: 'MARA', currentInterval: '1d', candleStore: {bars: () => []},
     harmonicFormationSeries: [], harmonicFormationOverlays: [], activeHarmonicOverlays: [],
     activeHarmonicOverlayIndex: 0, harmonicCardPinned: false, harmonicCardHideTimer: null,
     addPriceOverlayLine() {

@@ -142,26 +142,27 @@
   let patternRangeSignature = '';
 
   function visiblePatternRange(paddingCandles = 20) {
-    if (!globalCandleData.length) return null;
+    const candles = candleStore.bars();
+    if (!candles.length) return null;
     const visible = priceChart?.timeScale().getVisibleLogicalRange();
     const times = priceChart?.timeScale().getVisibleRange?.();
     const boundary = (time, inclusive) => {
       const date = chartTimeKey(time);
       let low = 0;
-      let high = globalCandleData.length;
+      let high = candles.length;
       while (low < high) {
         const middle = (low + high) >>> 1;
-        const candleDate = chartTimeKey(globalCandleData[middle].time);
+        const candleDate = chartTimeKey(candles[middle].time);
         if (candleDate < date || inclusive && candleDate === date) low = middle + 1;
         else high = middle;
       }
       return low;
     };
     const first = Math.max(0, (times ? boundary(times.from, false) : Math.floor(visible?.from ?? 0)) - paddingCandles);
-    const last = Math.min(globalCandleData.length - 1,
-            (times ? boundary(times.to, true) - 1 : Math.ceil(visible?.to ?? globalCandleData.length - 1)) + paddingCandles);
+    const last = Math.min(candles.length - 1,
+            (times ? boundary(times.to, true) - 1 : Math.ceil(visible?.to ?? candles.length - 1)) + paddingCandles);
     if (first > last) return null;
-    return {from: Number(globalCandleData[first].timestamp), to: Number(globalCandleData[last].timestamp)};
+    return {from: Number(candles[first].timestamp), to: Number(candles[last].timestamp)};
   }
 
   function loadPatternRange(family, interval) {
@@ -173,7 +174,7 @@
     clearTimeout(patternRangeTimer);
     patternRangeTimer = setTimeout(() => {
       const range = visiblePatternRange();
-      if (!range || isFetching) return;
+      if (!range || candleStore.fetching) return;
       const signature = `${currentInterval}:${range.from}:${range.to}`;
       if (signature === patternRangeSignature) return;
       patternRangeSignature = signature;
@@ -224,16 +225,10 @@
   let chartResizeObserver = null;
   let generalChartResizeFrame = null;
 
-  let isFetching = false;
-  let isLoadingOlder = false;
-  let hasMoreHistory = true;
-  let oldestTimestamp = null;
-  let latestCandle = null;
+  // Bars, volume and history paging for the chart; every reader goes through candleStore.bars().
+  const candleStore = new StockWatchCandleStore();
   let stockCurrency = 'USD';
 
-  let globalCandleData = [];
-  let globalVolumeData = [];
-  let seenDates = new Set();
 
   const persistedAlertState = new Map();
   let alertStateLoaded = false;
@@ -305,7 +300,7 @@
 
   function themedVolumeData(theme = document.documentElement.dataset.theme) {
     const seriesTheme = chartSeriesThemeOptions(theme);
-    return globalVolumeData.map(item => ({
+    return candleStore.volume().map(item => ({
       time: item.time,
       value: item.value,
       color: item.isUp ? seriesTheme.volumeUp : seriesTheme.volumeDown
@@ -354,7 +349,7 @@
 
   function setPriceSeriesData() {
     if (!priceSeries) return;
-    priceSeries.setData(StockWatchChartTypes.data(seriesType, globalCandleData, priceColors()));
+    priceSeries.setData(StockWatchChartTypes.data(seriesType, candleStore.bars(), priceColors()));
     if (seriesType === 'baseline') scheduleBaselineUpdate();
     reanchorPriceOverlays();
     renderPriceOnlyChart();
@@ -406,12 +401,12 @@
   /** The main series' bars as {time, close}: what overlay lines on its scale are measured from. */
   function priceAnchors() {
     const cache = priceAnchorCache;
-    const lastClose = globalCandleData[globalCandleData.length - 1]?.close ?? null;
-    if (cache.candles !== globalCandleData || cache.length !== globalCandleData.length || cache.type !== seriesType
+    const lastClose = candleStore.bars()[candleStore.bars().length - 1]?.close ?? null;
+    if (cache.candles !== candleStore.bars() || cache.length !== candleStore.bars().length || cache.type !== seriesType
             || cache.lastClose !== lastClose) {
-      const points = StockWatchChartTypes.data(seriesType, globalCandleData, priceColors());
+      const points = StockWatchChartTypes.data(seriesType, candleStore.bars(), priceColors());
       priceAnchorCache = {
-        candles: globalCandleData, length: globalCandleData.length, type: seriesType, lastClose,
+        candles: candleStore.bars(), length: candleStore.bars().length, type: seriesType, lastClose,
         anchors: points.map(point => ({ time: point.time, close: Number.isFinite(point.close) ? point.close : point.value }))
       };
     }
@@ -521,8 +516,8 @@
   }
 
   function renderPriceOnlyChart() {
-    if (!priceOnlyActive() || !globalCandleData.length) return;
-    const result = StockWatchChartTypes.priceOnly(chartType, globalCandleData, priceOnlySettings);
+    if (!priceOnlyActive() || !candleStore.bars().length) return;
+    const result = StockWatchChartTypes.priceOnly(chartType, candleStore.bars(), priceOnlySettings);
     priceOnlyItems = result.items;
     if (priceOnlyKind !== result.series) {
       if (priceOnlySeries) priceOnlyChart.removeSeries(priceOnlySeries);
@@ -588,10 +583,12 @@
     if (seriesType !== 'baseline' || baselineFrame !== null) return;
     baselineFrame = requestAnimationFrame(() => {
       baselineFrame = null;
+      // Read at frame time: an older page may have been added since this was scheduled.
+      const candles = candleStore.bars();
       const range = priceChart?.timeScale().getVisibleLogicalRange();
-      if (!range || !globalCandleData.length || seriesType !== 'baseline') return;
-      const index = Math.max(0, Math.min(globalCandleData.length - 1, Math.ceil(range.from)));
-      priceSeries.applyOptions({ baseValue: { type: 'price', price: globalCandleData[index].close } });
+      if (!range || !candles.length || seriesType !== 'baseline') return;
+      const index = Math.max(0, Math.min(candles.length - 1, Math.ceil(range.from)));
+      priceSeries.applyOptions({ baseValue: { type: 'price', price: candles[index].close } });
     });
   }
 
@@ -645,19 +642,19 @@
     const interval = currentInterval;
     let attempts = 0;
     let announced = false;
-    while (attempts++ < 400 && hasMoreHistory && currentInterval === interval
-            && globalCandleData.length && globalCandleData[0].timestamp > seconds) {
+    while (attempts++ < 400 && candleStore.hasMore && currentInterval === interval
+            && candleStore.bars().length && candleStore.bars()[0].timestamp > seconds) {
       if (!announced) {
         showChartStatus(i18n.t('sw.loadingOlderHistory'));
         announced = true;
       }
-      if (isLoadingOlder || isFetching) {
+      if (candleStore.loadingOlder || candleStore.fetching) {
         await new Promise(resolve => setTimeout(resolve, 150));
         continue;
       }
-      const before = globalCandleData.length;
+      const before = candleStore.bars().length;
       await loadOlderData({ refreshOverlays: false });
-      if (globalCandleData.length === before && !hasMoreHistory) break;
+      if (candleStore.bars().length === before && !candleStore.hasMore) break;
     }
     if (announced) {
       showChartStatus('');
@@ -670,8 +667,8 @@
   }
 
   async function showDateRange(preset) {
-    if (!globalCandleData.length) return;
-    const last = globalCandleData[globalCandleData.length - 1].timestamp;
+    if (!candleStore.bars().length) return;
+    const last = candleStore.bars()[candleStore.bars().length - 1].timestamp;
     const start = StockWatchChartTypes.rangeStart(preset, last);
     await ensureHistoryFrom(start ?? Number.NEGATIVE_INFINITY);
     if (priceOnlyActive()) {
@@ -681,11 +678,11 @@
       return;
     }
     if (start === null) {
-      priceChart.timeScale().setVisibleLogicalRange({ from: 0, to: globalCandleData.length - 1 + 3 });
+      priceChart.timeScale().setVisibleLogicalRange({ from: 0, to: candleStore.bars().length - 1 + 3 });
       return;
     }
-    const index = StockWatchChartTypes.nearestIndex(globalCandleData.map(candle => candle.timestamp), start);
-    priceChart.timeScale().setVisibleLogicalRange({ from: index, to: globalCandleData.length - 1 + 3 });
+    const index = StockWatchChartTypes.nearestIndex(candleStore.bars().map(candle => candle.timestamp), start);
+    priceChart.timeScale().setVisibleLogicalRange({ from: index, to: candleStore.bars().length - 1 + 3 });
   }
 
   /** Opened from a chart alert in Latest signals: show the candle that triggered it, then mark it read. */
@@ -699,7 +696,7 @@
         const interval = { DAILY: '1d', WEEKLY: '1wk', MONTHLY: '1mo' }[trigger.interval] || '1d';
         if (interval !== currentInterval) await changeInterval(interval);
         await ensureHistoryFrom(trigger.candleTimestamp);
-        const index = StockWatchChartTypes.nearestIndex(globalCandleData.map(candle => candle.timestamp), trigger.candleTimestamp);
+        const index = StockWatchChartTypes.nearestIndex(candleStore.bars().map(candle => candle.timestamp), trigger.candleTimestamp);
         if (index >= 0) {
           const range = priceChart.timeScale().getVisibleLogicalRange();
           const span = range ? Math.max(20, range.to - range.from) : INITIAL_VISIBLE_CANDLES;
@@ -721,11 +718,11 @@
     event.preventDefault();
     const value = document.getElementById('goToDateInput').value;
     const seconds = Date.parse(`${value}T00:00:00Z`) / 1000;
-    if (!Number.isFinite(seconds) || !globalCandleData.length) return;
+    if (!Number.isFinite(seconds) || !candleStore.bars().length) return;
     await ensureHistoryFrom(seconds);
-    if (seconds < globalCandleData[0].timestamp) showChartStatus(i18n.t('sw.dateBeforeHistory'));
+    if (seconds < candleStore.bars()[0].timestamp) showChartStatus(i18n.t('sw.dateBeforeHistory'));
     const chart = priceOnlyActive() ? priceOnlyChart : priceChart;
-    const times = priceOnlyActive() ? priceOnlyItems.map(item => item.timestamp) : globalCandleData.map(candle => candle.timestamp);
+    const times = priceOnlyActive() ? priceOnlyItems.map(item => item.timestamp) : candleStore.bars().map(candle => candle.timestamp);
     const index = StockWatchChartTypes.nearestIndex(times, seconds);
     const range = chart.timeScale().getVisibleLogicalRange();
     const span = range ? Math.max(20, range.to - range.from) : INITIAL_VISIBLE_CANDLES;
@@ -869,7 +866,7 @@
     const markers = [];
     if (splitMarkersEnabled) {
       splitData.forEach(split => {
-        const candle = globalCandleData.find(item => item.timestamp > Number(split.lastTimestamp));
+        const candle = candleStore.bars().find(item => item.timestamp > Number(split.lastTimestamp));
         if (!candle) return;
         markers.push({
           time: candle.time,
@@ -1045,13 +1042,14 @@
   // ---- drawings and indicators
 
   function chartBars() {
-    return globalCandleData.map((candle, index) => ({
+    const volume = candleStore.volume();
+    return candleStore.bars().map((candle, index) => ({
       time: candle.timestamp,
       open: candle.open,
       high: candle.high,
       low: candle.low,
       close: candle.close,
-      volume: globalVolumeData[index]?.value
+      volume: volume[index]?.value
     }));
   }
 
@@ -1085,7 +1083,7 @@
       stage,
       symbol: ticker,
       interval: currentInterval,
-      candles: () => globalCandleData,
+      candles: () => candleStore.bars(),
       anchors: priceAnchors,
       volume: () => themedVolumeData(),
       priceFormatter: formatPlainPrice,
@@ -1107,12 +1105,13 @@
   }
 
   function candleIndexAt(time) {
+    const candles = candleStore.bars();
     const key = chartTimeKey(time);
     let low = 0;
-    let high = globalCandleData.length - 1;
+    let high = candles.length - 1;
     while (low <= high) {
       const middle = (low + high) >> 1;
-      const value = globalCandleData[middle].time;
+      const value = candles[middle].time;
       if (value === key) return middle;
       if (value < key) low = middle + 1; else high = middle - 1;
     }
@@ -1121,12 +1120,13 @@
 
   /** The price legend's first row: symbol, interval and the candle under the crosshair (else the latest). */
   function priceLegendInfo(param) {
+    const candles = candleStore.bars();
     const title = `${ticker} · ${i18n.t(`draw.interval.${currentInterval}`)}`;
-    if (!globalCandleData.length) return { title };
+    if (!candles.length) return { title };
     let index = param?.time ? candleIndexAt(param.time) : -1;
-    if (index < 0) index = globalCandleData.length - 1;
-    const candle = globalCandleData[index];
-    const previous = index > 0 ? globalCandleData[index - 1].close : candle.open;
+    if (index < 0) index = candles.length - 1;
+    const candle = candles[index];
+    const previous = index > 0 ? candles[index - 1].close : candle.open;
     const change = previous ? (candle.close - previous) / previous * 100 : 0;
     const colors = priceColors();
     const tone = candle.close >= candle.open ? colors.up : colors.down;
@@ -1301,13 +1301,8 @@
     const requestId = ++chartRequestSequence;
     if (chartLoadController) chartLoadController.abort();
     chartLoadController = new AbortController();
-    isFetching = true;
-
-    globalCandleData = [];
-    globalVolumeData = [];
-    seenDates.clear();
-    hasMoreHistory = true;
-    oldestTimestamp = null;
+    candleStore.reset();
+    candleStore.fetching = true;
     clearTimeout(historyRetryTimer);
     historyRetryTimer = null;
     historyRetryAttempts = 0;
@@ -1341,12 +1336,12 @@
 
       if (!data || data.length === 0) {
         document.querySelector('.ticker-name').nextElementSibling.innerText = page.failureMessage || i18n.t('sw.noHistoricalData');
-        hasMoreHistory = false;
+        candleStore.hasMore = false;
         return;
       }
 
-      oldestTimestamp = page.nextCursor ?? data[0].timestamp;
-      hasMoreHistory = pageMayHaveMore(page, data, INITIAL_CANDLE_LIMIT);
+      candleStore.cursor = page.nextCursor ?? data[0].timestamp;
+      candleStore.hasMore = pageMayHaveMore(page, data, INITIAL_CANDLE_LIMIT);
       processAndSetData(data, false);
       showNewestCandles(INITIAL_VISIBLE_CANDLES);
       updatePriceHeaderFromLatestCandle();
@@ -1357,7 +1352,7 @@
       // Candle pagination must become available as soon as the candle series is
       // rendered. Elliott analysis is a separate request and must not suppress
       // left-scroll events while it is still running.
-      isFetching = false;
+      candleStore.fetching = false;
       chartLoadController = null;
       scheduleViewportHistoryFill();
 
@@ -1366,9 +1361,9 @@
         refreshHistoricalCandlestickOverlay(interval),
         refreshHarmonicOverlays(interval)
       ]);
-      if (anchoredVolumeProfileEnabled && globalCandleData.length > 0) {
+      if (anchoredVolumeProfileEnabled && candleStore.bars().length > 0) {
         await requestAnchoredVolumeProfile(
-                globalCandleData[globalCandleData.length - 1].timestamp);
+                candleStore.bars()[candleStore.bars().length - 1].timestamp);
       }
 
     } catch (err) {
@@ -1377,24 +1372,24 @@
       document.querySelector('.ticker-name').nextElementSibling.innerText = i18n.t('sw.chartLoadFailed');
     } finally {
       if (requestId === chartRequestSequence) {
-        isFetching = false;
+        candleStore.fetching = false;
         chartLoadController = null;
       }
     }
   }
 
   async function loadOlderData({ refreshOverlays = true } = {}) {
-    if (isLoadingOlder || !oldestTimestamp || !hasMoreHistory) return;
-    isLoadingOlder = true;
+    if (candleStore.loadingOlder || !candleStore.cursor || !candleStore.hasMore) return;
+    candleStore.loadingOlder = true;
     const requestedInterval = currentInterval;
-    const requestedCursor = oldestTimestamp;
+    const requestedCursor = candleStore.cursor;
     let pageAdvanced = false;
 
     try {
       const response = await fetch(`/api/stocks/${encodedTicker}/candles?interval=${encodeURIComponent(requestedInterval)}&before=${encodeURIComponent(requestedCursor)}&limit=${HISTORY_PAGE_LIMIT}`);
       if (!response.ok) throw new Error("HTTP error");
       const page = normaliseCandlePage(await response.json());
-      if (currentInterval !== requestedInterval || oldestTimestamp !== requestedCursor) return;
+      if (currentInterval !== requestedInterval || candleStore.cursor !== requestedCursor) return;
       const data = page.candles;
 
       if (data && data.length > 0) {
@@ -1405,9 +1400,9 @@
         if (!Number.isFinite(nextCursor) || nextCursor >= requestedCursor) {
           throw new Error("Historical candle cursor did not move backwards");
         }
-        oldestTimestamp = nextCursor;
+        candleStore.cursor = nextCursor;
         pageAdvanced = true;
-        hasMoreHistory = pageMayHaveMore(page, data, HISTORY_PAGE_LIMIT);
+        candleStore.hasMore = pageMayHaveMore(page, data, HISTORY_PAGE_LIMIT);
         processAndSetData(data, true);
         if (refreshOverlays) await Promise.all([
           refreshHistoricalElliottOverlays(requestedInterval),
@@ -1415,16 +1410,16 @@
           refreshHarmonicOverlays(requestedInterval)
         ]);
       } else {
-        hasMoreHistory = Boolean(page.hasMore);
-        if (hasMoreHistory && page.source === 'CACHE_REFRESH_IN_PROGRESS') {
+        candleStore.hasMore = Boolean(page.hasMore);
+        if (candleStore.hasMore && page.source === 'CACHE_REFRESH_IN_PROGRESS') {
           scheduleHistoryRetry(requestedInterval, requestedCursor);
         }
       }
     } catch(e) {
       console.error("Pagination error:", e);
     } finally {
-      isLoadingOlder = false;
-      if (pageAdvanced && hasMoreHistory) {
+      candleStore.loadingOlder = false;
+      if (pageAdvanced && candleStore.hasMore) {
         scheduleViewportHistoryFill();
       }
     }
@@ -1437,60 +1432,8 @@
     const visibleLogicalRange = isPrepend
             ? priceChart.timeScale().getVisibleLogicalRange()
             : null;
-    // A full replacement contains dates from the current page, so rebuild the
-    // deduplication state instead of filtering those candles out as duplicates.
-    if (!isPrepend) {
-      seenDates.clear();
-    }
-
-    rawData.sort((a, b) => a.timestamp - b.timestamp);
-
-    const newCandles = [];
-    const newVols = [];
-
-    rawData.forEach(d => {
-      // FIX: Force UTC processing to prevent timezone shift duplicates
-      const dateObj = new Date(d.timestamp * 1000);
-      const yyyy = dateObj.getUTCFullYear();
-      const mm = String(dateObj.getUTCMonth() + 1).padStart(2, '0');
-      const dd = String(dateObj.getUTCDate()).padStart(2, '0');
-      const timeString = `${yyyy}-${mm}-${dd}`;
-
-      if (seenDates.has(timeString)) return;
-      seenDates.add(timeString);
-
-      // Provide robust fallbacks if the market data provider returns null fields
-      const open = d.openPrice || 0;
-      const high = d.highPrice || open;
-      const low = d.lowPrice || open;
-      const close = d.closePrice || open;
-      const volume = d.volume || 0;
-
-      newCandles.push({
-        time: timeString,
-        timestamp: d.timestamp,
-        open: open,
-        high: high,
-        low: low,
-        close: close
-      });
-      newVols.push({ time: timeString, value: volume, isUp: close >= open });
-    });
-
-    if (isPrepend) {
-      globalCandleData = [...newCandles, ...globalCandleData];
-      globalVolumeData = [...newVols, ...globalVolumeData];
-    } else {
-      globalCandleData = newCandles;
-      globalVolumeData = newVols;
-    }
-
-    globalCandleData.sort((a, b) => a.time.localeCompare(b.time));
-    globalVolumeData.sort((a, b) => a.time.localeCompare(b.time));
-
-    if (globalCandleData.length > 0) {
-      latestCandle = { ...globalCandleData[globalCandleData.length - 1] };
-    }
+    // The store de-duplicates candles per UTC date; a full replacement rebuilds that state from the new page.
+    const added = isPrepend ? candleStore.prepend(rawData) : candleStore.replace(rawData);
     updateAnchoredVolumeProfileToggle();
 
     try {
@@ -1503,10 +1446,10 @@
       console.error("TradingView setData Crash:", err);
     }
 
-    if (visibleLogicalRange && newCandles.length > 0) {
+    if (visibleLogicalRange && added > 0) {
       priceChart.timeScale().setVisibleLogicalRange({
-        from: visibleLogicalRange.from + newCandles.length,
-        to: visibleLogicalRange.to + newCandles.length
+        from: visibleLogicalRange.from + added,
+        to: visibleLogicalRange.to + added
       });
     }
     scheduleAnchoredVolumeProfileRender();
@@ -1516,7 +1459,7 @@
   }
 
   function maybeLoadOlderForVisibleRange(range) {
-    if (!range || isFetching || isLoadingOlder || !hasMoreHistory || !priceSeries) return;
+    if (!range || candleStore.fetching || candleStore.loadingOlder || !candleStore.hasMore || !priceSeries) return;
 
     // This is Lightweight Charts' supported infinite-history signal. Unlike
     // comparing raw logical indexes, barsBefore remains correct when another
@@ -1550,17 +1493,18 @@
     historyRetryAttempts++;
     historyRetryTimer = setTimeout(() => {
       historyRetryTimer = null;
-      if (currentInterval === interval && oldestTimestamp === cursor && hasMoreHistory) {
+      if (currentInterval === interval && candleStore.cursor === cursor && candleStore.hasMore) {
         loadOlderData();
       }
     }, delay);
   }
 
   function showNewestCandles(count) {
-    if (!priceChart || globalCandleData.length === 0) return;
-    const lastIndex = globalCandleData.length - 1;
+    const candles = candleStore.bars();
+    if (!priceChart || candles.length === 0) return;
+    const lastIndex = candles.length - 1;
     priceChart.timeScale().setVisibleLogicalRange({
-      from: Math.max(0, globalCandleData.length - count),
+      from: Math.max(0, candles.length - count),
       to: lastIndex + 4
     });
   }
@@ -1672,7 +1616,7 @@
               ? ` ${i18n.plural(`sw.elliott.subwavesPlus.${interval === '1d' ? 'DAILY' : 'WEEKLY'}`, Number(subwaveCount), subwaveCount)}`
               : '';
       // Lead with the short summary; the status chip shows the rest when expanded.
-      status.textContent = `${i18n.plural('sw.elliott.structuresOnChart', uniqueStructures.length, uniqueStructures.length, globalCandleData.length)}${subwaveNotice}${qualityNotice}${warningNotice}`;
+      status.textContent = `${i18n.plural('sw.elliott.structuresOnChart', uniqueStructures.length, uniqueStructures.length, candleStore.bars().length)}${subwaveNotice}${qualityNotice}${warningNotice}`;
       status.textContent += candidateNotice;
     } catch (error) {
       if (error.name === 'AbortError') return;
@@ -1982,6 +1926,7 @@
   }
 
   function renderActiveHarmonicFormationCard() {
+    const candles = candleStore.bars();
     const overlay = activeHarmonicOverlays[activeHarmonicOverlayIndex];
     if (!overlay) return;
     harmonicFormationOverlays.forEach(item => item.series.applyOptions({
@@ -1992,10 +1937,10 @@
     document.getElementById('harmonicFormationCardTitle').textContent = harmonicDisplayName(formation);
     document.getElementById('harmonicFormationCardStage').textContent =
             i18n.t('sw.harmonic.cardStage', tradeSignalDisplayLabel(formation.tradeSignal), formatHistoricalElliottPeriod(formation.confirmationTimestamp), formation.qualityScore);
-    const confirmationIndex = globalCandleData.findIndex(
+    const confirmationIndex = candles.findIndex(
             candle => Number(candle.timestamp) === Number(formation.confirmationTimestamp));
-    const signalClose = confirmationIndex < 0 ? NaN : Number(globalCandleData[confirmationIndex].close);
-    const forward = confirmationIndex < 0 ? [] : globalCandleData.slice(confirmationIndex + 1, confirmationIndex + 11);
+    const signalClose = confirmationIndex < 0 ? NaN : Number(candles[confirmationIndex].close);
+    const forward = confirmationIndex < 0 ? [] : candles.slice(confirmationIndex + 1, confirmationIndex + 11);
     const available = Number.isFinite(signalClose) && signalClose > 0 && forward.length >= 10;
     const outcome = document.getElementById('harmonicFormationCardOutcome');
     const message = document.getElementById('harmonicFormationCardMessage');
@@ -2018,7 +1963,7 @@
     } else {
       outcome.hidden = true;
       message.hidden = false;
-      const count = confirmationIndex < 0 ? 0 : globalCandleData.length - confirmationIndex - 1;
+      const count = confirmationIndex < 0 ? 0 : candles.length - confirmationIndex - 1;
       message.textContent = confirmationIndex < 0
               ? i18n.t('sw.confirmationOutside')
               : i18n.plural('sw.waitingCandles', Math.max(0, 10 - count), Math.max(0, 10 - count));
@@ -2081,7 +2026,7 @@
       disableAnchoredVolumeProfile();
       return;
     }
-    if (globalCandleData.length === 0) return;
+    if (candleStore.bars().length === 0) return;
 
     if (!StockWatchChartTypes.isOhlc(chartType)) setChartType('candles');
     anchoredVolumeProfileEnabled = true;
@@ -2089,7 +2034,7 @@
             .classList.add('anchor-selection-active');
     applyAnchoredVolumeProfileChartSpacing();
     updateAnchoredVolumeProfileToggle();
-    const latest = globalCandleData[globalCandleData.length - 1];
+    const latest = candleStore.bars()[candleStore.bars().length - 1];
     showAnchoredVolumeProfileLoading(latest.timestamp);
     await requestAnchoredVolumeProfile(latest.timestamp);
   }
@@ -2113,7 +2058,7 @@
 
   function updateAnchoredVolumeProfileToggle() {
     const button = document.getElementById('anchoredVolumeProfileToggle');
-    const hasCandles = globalCandleData.length > 0;
+    const hasCandles = candleStore.bars().length > 0;
     button.disabled = !hasCandles;
     button.classList.toggle('active', anchoredVolumeProfileEnabled && hasCandles);
     button.setAttribute(
@@ -2127,7 +2072,7 @@
   function handleAnchoredVolumeProfileChartClick(parameter) {
     if (!anchoredVolumeProfileEnabled || !parameter?.time) return;
     const timeKey = chartTimeKey(parameter.time);
-    const selected = globalCandleData.find(candle => candle.time === timeKey);
+    const selected = candleStore.bars().find(candle => candle.time === timeKey);
     if (!selected || !Number.isFinite(Number(selected.timestamp))) return;
     void requestAnchoredVolumeProfile(Number(selected.timestamp));
   }
@@ -2291,6 +2236,7 @@
   }
 
   function renderAnchoredVolumeProfile() {
+    const candles = candleStore.bars();
     const canvas = document.getElementById('anchoredVolumeProfileCanvas');
     const container = document.getElementById('priceChartContainer');
     if (!anchoredVolumeProfileEnabled
@@ -2329,7 +2275,7 @@
     const profileRight = Math.max(100, width - priceScaleWidth - 10);
     const preferredWidth = Math.max(150, Math.min(250, width * 0.19));
     const latestCoordinate = priceChart.timeScale().timeToCoordinate(
-            globalCandleData[globalCandleData.length - 1]?.time);
+            candles[candles.length - 1]?.time);
     const candleSafeLeft = Number.isFinite(latestCoordinate)
             ? latestCoordinate + 20
             : profileRight - preferredWidth;
@@ -2625,7 +2571,7 @@
             .filter(structure => structure.confirmationTimestamp)
             .forEach(structure => {
               const time = timestampToChartDate(structure.confirmationTimestamp);
-              const candle = globalCandleData.find(item => item.time === time);
+              const candle = candleStore.bars().find(item => item.time === time);
               if (!candle) return;
               const buyConfirmation = structure.correctionComplete
                       ? structure.direction === 'BULLISH'
@@ -2948,13 +2894,14 @@
   }
 
   function elliottForwardOutcome(signalTimestamp, tradeSignal, missingConfirmationReason) {
+    const candles = candleStore.bars();
     const signalIndex = signalTimestamp === null
             ? -1
-            : globalCandleData.findIndex(candle => Number(candle.timestamp) === Number(signalTimestamp));
+            : candles.findIndex(candle => Number(candle.timestamp) === Number(signalTimestamp));
     const forwardCandles = signalIndex < 0
             ? []
-            : globalCandleData.slice(signalIndex + 1, signalIndex + 11);
-    const signalClose = signalIndex < 0 ? NaN : Number(globalCandleData[signalIndex].close);
+            : candles.slice(signalIndex + 1, signalIndex + 11);
+    const signalClose = signalIndex < 0 ? NaN : Number(candles[signalIndex].close);
     const outcomeAvailable = Number.isFinite(signalClose)
             && signalClose > 0
             && forwardCandles.length >= 10;
@@ -2971,7 +2918,7 @@
 
     const availableForwardCandles = signalIndex < 0
             ? 0
-            : Math.min(10, globalCandleData.length - signalIndex - 1);
+            : Math.min(10, candles.length - signalIndex - 1);
     const unavailableReason = signalTimestamp === null
             ? missingConfirmationReason
             : (signalIndex < 0
@@ -2993,6 +2940,7 @@
   }
 
   function historicalElliottConfirmationTimestamp(segment) {
+    const candles = candleStore.bars();
     const structure = segment.structure;
     const structureStage = structure.correctionComplete ? 'CORRECTION_END' : 'WAVE_V_END';
     if (structureStage === segment.stage && structure.confirmationTimestamp) {
@@ -3000,14 +2948,14 @@
     }
 
     const endpoint = segment.points[segment.points.length - 1];
-    const endpointIndex = globalCandleData.findIndex(
+    const endpointIndex = candles.findIndex(
             candle => Number(candle.timestamp) === Number(endpoint?.timestamp));
     if (endpointIndex < 0) return null;
     const bullishRebound = historicalElliottTradeSignal(structure.direction, segment.stage) === 'BUY';
-    const lastCandidateIndex = Math.min(globalCandleData.length - 1, endpointIndex + 3);
+    const lastCandidateIndex = Math.min(candles.length - 1, endpointIndex + 3);
     for (let index = endpointIndex + 1; index <= lastCandidateIndex; index++) {
-      const current = globalCandleData[index];
-      const previous = globalCandleData[index - 1];
+      const current = candles[index];
+      const previous = candles[index - 1];
       const confirmed = bullishRebound
               ? Number(current.close) > Number(previous.high)
               : Number(current.close) < Number(previous.low);
@@ -3148,16 +3096,17 @@
   }
 
   function updatePriceHeaderFromLatestCandle() {
+    const candles = candleStore.bars();
     if (liveQuote) {
       renderLiveQuote();
       return;
     }
-    if (!latestCandle) return;
-    const previous = globalCandleData.length > 1 ? globalCandleData[globalCandleData.length - 2].close : latestCandle.open;
-    const changePercent = previous > 0 ? ((latestCandle.close - previous) / previous) * 100 : 0;
-    const candleDate = i18n.date(Date.parse(`${latestCandle.time}T00:00:00Z`),
+    if (!candleStore.latest) return;
+    const previous = candles.length > 1 ? candles[candles.length - 2].close : candleStore.latest.open;
+    const changePercent = previous > 0 ? ((candleStore.latest.close - previous) / previous) * 100 : 0;
+    const candleDate = i18n.date(Date.parse(`${candleStore.latest.time}T00:00:00Z`),
         {year: 'numeric', month: 'short', day: 'numeric', timeZone: 'UTC'});
-    renderQuoteHeader(i18n.t('sw.quote.lastClose'), latestCandle.close, changePercent,
+    renderQuoteHeader(i18n.t('sw.quote.lastClose'), candleStore.latest.close, changePercent,
         i18n.t(`sw.quote.candleMeta.${apiIntervalEnum(currentInterval)}`, candleDate));
   }
 
@@ -3451,7 +3400,7 @@
 
   function updateHistoricalCandlestickOverlayStatus() {
     if (!historicalCandlestickOverlayEnabled || !historicalCandlestickOverlayHistory) return;
-    const loadedTimestamps = new Set(globalCandleData.map(candle => Number(candle.timestamp)));
+    const loadedTimestamps = new Set(candleStore.bars().map(candle => Number(candle.timestamp)));
     const loadedSignalCount = historicalCandlestickOverlaySignals
             .filter(signal => loadedTimestamps.has(Number(signal.signalTimestamp))).length;
     const total = historicalCandlestickOverlaySignals.length;
@@ -3476,7 +3425,7 @@
     if (!targetLayer) return;
     targetLayer.replaceChildren();
     if (!historicalCandlestickOverlayEnabled) return;
-    const loadedTimestamps = new Set(globalCandleData.map(candle => Number(candle.timestamp)));
+    const loadedTimestamps = new Set(candleStore.bars().map(candle => Number(candle.timestamp)));
     historicalCandlestickOverlaySignals
             .filter(signal => loadedTimestamps.has(Number(signal.signalTimestamp)))
             .forEach(signal => {
@@ -3520,7 +3469,7 @@
     // Measured once: reading them after a button was hidden forced a layout per button.
     const stageWidth = stage.clientWidth;
     const paneHeight = pricePaneHeight();
-    const candleByTimestamp = new Map(globalCandleData.map(candle => [Number(candle.timestamp), candle]));
+    const candleByTimestamp = new Map(candleStore.bars().map(candle => [Number(candle.timestamp), candle]));
     const candidates = [];
     document.querySelectorAll('.historical-candlestick-hit-target').forEach(button => {
       button.hidden = true;
@@ -3733,7 +3682,7 @@
   }
 
   function historicalCandlestickSignalCoordinate(signal) {
-    const candle = globalCandleData.find(item => Number(item.timestamp) === Number(signal?.signalTimestamp));
+    const candle = candleStore.bars().find(item => Number(item.timestamp) === Number(signal?.signalTimestamp));
     if (!candle || !priceChart || !priceSeries) return null;
     const x = priceChart.timeScale().timeToCoordinate(candle.time);
     const buy = String(signal.tradeSignal).toUpperCase() === 'BUY';
@@ -3763,21 +3712,21 @@
   }
 
   function highlightHistoricalCandlestickSignal(signal) {
-    if (!priceChart || !globalCandleData.length) return;
+    if (!priceChart || !candleStore.bars().length) return;
     ensureHistoricalCandlestickHighlightSeries();
-    const signalIndex = globalCandleData.findIndex(
+    const signalIndex = candleStore.bars().findIndex(
             candle => Number(candle.timestamp) === Number(signal.signalTimestamp));
     if (signalIndex < 0) return;
-    let trendStartIndex = globalCandleData.findIndex(
+    let trendStartIndex = candleStore.bars().findIndex(
             candle => Number(candle.timestamp) === Number(signal.trendStartTimestamp));
-    let patternStartIndex = globalCandleData.findIndex(
+    let patternStartIndex = candleStore.bars().findIndex(
             candle => Number(candle.timestamp) === Number(signal.patternStartTimestamp));
     if (patternStartIndex < 0) {
       patternStartIndex = Math.max(0, signalIndex - Number(signal.formationCandles || 1) + 1);
     }
     if (trendStartIndex < 0) trendStartIndex = Math.max(0, patternStartIndex - 5);
-    const trendCandles = globalCandleData.slice(trendStartIndex, patternStartIndex + 1);
-    const formationCandles = globalCandleData.slice(patternStartIndex, signalIndex + 1);
+    const trendCandles = candleStore.bars().slice(trendStartIndex, patternStartIndex + 1);
+    const formationCandles = candleStore.bars().slice(patternStartIndex, signalIndex + 1);
     historicalCandlestickTrendSeries.setData(trendCandles.map(candle => ({
       time: candle.time,
       value: Number(candle.close)
