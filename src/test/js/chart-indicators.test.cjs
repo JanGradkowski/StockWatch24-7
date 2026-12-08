@@ -535,3 +535,33 @@ test('on a logarithmic price scale indicator lines and fills leave out values at
     manager.priceScaleChanged();
     assert.equal(lowest(), -5, 'switching back draws the whole band again');
 });
+
+test('charts on one page share the catalog request and the per-type defaults; each keeps its own layout', async () => {
+    const {window, requests, candles} = await setup();
+    const catalogRequests = () => requests.filter(request => request.url === '/api/chart-indicators/catalog').length;
+    const shared = {};
+    const make = (scope, owns) => {
+        const chart = fakeChart(window);
+        const stage = window.document.createElement('div');
+        window.document.body.append(stage);
+        stage.getBoundingClientRect = () => ({left: 0, top: 0, width: 800, height: 826});
+        return new window.StockWatchIndicatorManager({chart, priceSeries: chart.addSeries('Candlestick', {}, 0), stage, symbol: 'AAPL',
+            interval: '1d', candles: () => candles, scope, typeDefaults: shared, ownsTypeDefaults: owns, onPanesChanged() {}});
+    };
+    const first = make('stock', true);
+    const second = make('stock.slot2', false);
+    await Promise.all([first.ready, second.ready]);
+    assert.equal(catalogRequests(), 1, 'one catalog request for every chart on the page');
+    assert.ok(requests.some(request => request.method === 'GET' && request.url === '/api/chart-state/layouts/stock.slot2'));
+    const ema = second.add('EMA');
+    await settle();
+    second.saveTypeDefault({...second.find(ema.id), inputs: {period: 50}});
+    assert.deepEqual(plain(shared.defaults.EMA.inputs), {period: 50});
+    assert.equal(first.typeDefaults, second.typeDefaults, 'one object for the page');
+    await first.saveLayout();
+    await second.saveLayout();
+    const lastPut = scope => requests.filter(request => request.method === 'PUT' && request.url === `/api/chart-state/layouts/${scope}`).at(-1).body;
+    assert.deepEqual(plain(lastPut('stock').typeDefaults.EMA.inputs), {period: 50}, 'the owning chart saves the defaults');
+    assert.equal(lastPut('stock.slot2').typeDefaults, undefined, "the other chart's layout never carries them");
+    assert.equal(lastPut('stock.slot2').indicators.length, 1);
+});

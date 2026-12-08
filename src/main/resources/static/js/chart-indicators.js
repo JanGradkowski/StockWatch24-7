@@ -437,6 +437,20 @@
 
     // ------------------------------------------------------------------ the manager
 
+    // One indicator catalog per page: every chart's manager waits for the same request. A failed request is forgotten,
+    // so the next chart asks again.
+    let catalogRequest = null;
+    function loadCatalog() {
+        catalogRequest ||= fetch('/api/chart-indicators/catalog', {credentials: 'same-origin'}).then(response => {
+            if (!response.ok) throw new Error(`HTTP ${response.status}`);
+            return response.json();
+        }).catch(error => {
+            catalogRequest = null;
+            throw error;
+        });
+        return catalogRequest;
+    }
+
     class IndicatorManager {
         /**
          * @param options.chart the price chart (panes are added to it)
@@ -447,8 +461,17 @@
          * @param options.volume function returning loaded volume [{time, value}]
          * @param options.priceFormatter function formatting prices like the chart axis
          * @param options.onPanesChanged called after panes are added, removed or resized
+         * @param options.scope the saved layout this chart uses (default 'stock', the page's first chart)
+         * @param options.typeDefaults optional {defaults} shared by every chart on the page: per-type defaults belong to
+         *        the account, not to one chart
+         * @param options.ownsTypeDefaults false for charts whose layout must not carry those defaults; they ask the
+         *        owning chart to save them instead (default true)
          */
         constructor(options) {
+            this.scope = options.scope || LAYOUT_SCOPE;
+            this.sharedDefaults = options.typeDefaults || null;
+            this.ownsTypeDefaults = options.ownsTypeDefaults !== false;
+            if (this.sharedDefaults && this.ownsTypeDefaults) this.sharedDefaults.save = () => this.scheduleSave();
             this.chart = options.chart;
             this.priceSeries = options.priceSeries;
             this.stage = options.stage;
@@ -496,9 +519,7 @@
 
         async init() {
             try {
-                const response = await fetch('/api/chart-indicators/catalog', {credentials: 'same-origin'});
-                if (!response.ok) throw new Error(`HTTP ${response.status}`);
-                const body = await response.json();
+                const body = await loadCatalog();
                 (body.indicators || []).forEach(definition => this.catalog.set(definition.type, definition));
                 this.formulaFunctions = body.formulaFunctions || [];
                 this.formulaSeries = body.formulaSeries || [];
@@ -1843,30 +1864,40 @@
         // ---- defaults, templates and layout
 
         get typeDefaults() {
+            if (this.sharedDefaults) return (this.sharedDefaults.defaults ||= {});
             if (!this.layoutState) this.layoutState = {};
             if (!this.layoutState.typeDefaults) this.layoutState.typeDefaults = {};
             return this.layoutState.typeDefaults;
         }
 
+        /** Saves per-type defaults with the layout that owns them: this chart's, or the owning chart's. */
+        saveTypeDefaults() {
+            if (this.ownsTypeDefaults || !this.sharedDefaults?.save) this.scheduleSave();
+            else this.sharedDefaults.save();
+        }
+
         saveTypeDefault(config) {
             this.typeDefaults[config.type] = {inputs: {...(config.inputs || {})}, styles: {...(config.styles || {})}, fills: {...(config.fills || {})}};
-            this.scheduleSave();
+            this.saveTypeDefaults();
             this.announce(i18n.t('ind.status.defaultSaved', this.name(config.type)));
         }
 
         resetTypeDefault(config) {
             delete this.typeDefaults[config.type];
+            if (!this.ownsTypeDefaults) this.saveTypeDefaults();
             this.update(config.id, item => { item.inputs = {}; item.styles = {}; item.fills = {}; });
         }
 
         snapshot() {
-            return {
+            const snapshot = {
                 version: 1,
                 indicators: this.indicators.map(({error, ...config}) => config),
-                paneHeights: this.paneHeights,
-                typeDefaults: this.typeDefaults,
-                extras: this.extras || {}
+                paneHeights: this.paneHeights
             };
+            // Only the owning chart's layout carries the account's per-type defaults (two writers would overwrite them).
+            if (this.ownsTypeDefaults) snapshot.typeDefaults = this.typeDefaults;
+            snapshot.extras = this.extras || {};
+            return snapshot;
         }
 
         scheduleSave() {
@@ -1876,9 +1907,9 @@
 
         async saveLayout() {
             const payload = JSON.stringify(this.snapshot());
-            writeLocal(`stockwatch:chart-layout:v1:${LAYOUT_SCOPE}`, JSON.parse(payload));
+            writeLocal(`stockwatch:chart-layout:v1:${this.scope}`, JSON.parse(payload));
             try {
-                await fetch(`/api/chart-state/layouts/${LAYOUT_SCOPE}`, {method: 'PUT', credentials: 'same-origin',
+                await fetch(`/api/chart-state/layouts/${this.scope}`, {method: 'PUT', credentials: 'same-origin',
                     headers: {'Content-Type': 'application/json', ...csrfHeaders()}, body: payload});
             } catch (error) { /* kept in this browser */ }
         }
@@ -1886,11 +1917,12 @@
         async loadLayout() {
             let layout = null;
             try {
-                const response = await fetch(`/api/chart-state/layouts/${LAYOUT_SCOPE}`, {credentials: 'same-origin'});
+                const response = await fetch(`/api/chart-state/layouts/${this.scope}`, {credentials: 'same-origin'});
                 if (response.ok && response.status !== 204) layout = (await response.json()).payload;
             } catch (error) { /* fall back to this browser */ }
-            if (!layout) layout = readLocal(`stockwatch:chart-layout:v1:${LAYOUT_SCOPE}`, null);
+            if (!layout) layout = readLocal(`stockwatch:chart-layout:v1:${this.scope}`, null);
             this.layoutState = layout || {};
+            if (this.sharedDefaults && this.ownsTypeDefaults) this.sharedDefaults.defaults = this.layoutState.typeDefaults || {};
             this.paneHeights = layout?.paneHeights || {};
             this.extras = layout?.extras || {};
             this.indicators = (layout?.indicators || []).filter(config => config && this.definition(config.type)).slice(0, 30);

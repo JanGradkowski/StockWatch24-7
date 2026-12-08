@@ -12,10 +12,17 @@
     const INTERVALS = ['1d', '1wk', '1mo'];
     const finite = value => typeof value === 'number' && Number.isFinite(value);
 
+    // One entry per symbol on the page: {options, alerts, managers (manager → unsubscribe), syncTimer}. A page with several
+    // charts can show different symbols; each symbol's drawing alerts follow its own drawings. `context` is the options of
+    // the symbol attached last, which the dialogs use.
+    const contexts = new Map();
     let context = null;
-    let alerts = [];
-    let syncTimer = null;
-    const followed = new WeakSet();
+    // While paused (candle replay draws in a separate layer), no alert is updated or deleted.
+    let paused = false;
+
+    function entryFor(symbol = context?.symbol) {
+        return contexts.get(symbol) || null;
+    }
 
     function element(tag, options = {}) {
         const node = document.createElement(tag);
@@ -180,7 +187,8 @@
 
     async function create(payload) {
         const created = await request('/api/chart-alerts', {method: 'POST', body: JSON.stringify(payload)});
-        alerts = [created, ...alerts.filter(item => item.id !== created.id)];
+        const entry = entryFor(payload.symbol);
+        if (entry) entry.alerts = [created, ...entry.alerts.filter(item => item.id !== created.id)];
         status(i18n.t('alert.status.created', created.label));
         return created;
     }
@@ -284,19 +292,20 @@
 
     // ---- the symbol's alerts
 
-    async function load() {
-        if (!context) return [];
+    async function load(entry = entryFor()) {
+        if (!entry) return [];
         try {
-            alerts = (await request(`/api/chart-alerts?symbol=${encodeURIComponent(context.symbol)}`))?.alerts || [];
+            entry.alerts = (await request(`/api/chart-alerts?symbol=${encodeURIComponent(entry.options.symbol)}`))?.alerts || [];
         } catch (error) {
-            alerts = [];
+            entry.alerts = [];
         }
-        return alerts;
+        return entry.alerts;
     }
 
     async function openManager() {
-        if (!context) return;
-        await load();
+        const entry = entryFor();
+        if (!entry) return;
+        let alerts = await load(entry);
         const node = element('dialog', {className: 'draw-dialog chart-alert-manager', attrs: {'aria-labelledby': 'chartAlertManagerTitle'}});
         const content = element('div', {className: 'draw-dialog-content'});
         const list = element('div', {className: 'chart-alert-list', attrs: {role: 'list'}});
@@ -321,7 +330,7 @@
                 const remove = element('button', {className: 'draw-tool-button danger', attrs: {type: 'button', 'aria-label': i18n.t('alert.manager.delete', alert.label),
                     title: i18n.t('alert.manager.delete', alert.label)}, on: {click: async () => {
                     await request(`/api/chart-alerts/${alert.id}`, {method: 'DELETE'}).catch(error => status(error.message));
-                    alerts = alerts.filter(item => item.id !== alert.id);
+                    alerts = entry.alerts = entry.alerts.filter(item => item.id !== alert.id);
                     render();
                 }}});
                 if (window.StockWatchDrawingIcons) remove.append(window.StockWatchDrawingIcons.icon('trash', 15));
@@ -338,7 +347,7 @@
         };
         content.append(
             element('div', {className: 'draw-dialog-heading', children: [
-                element('h2', {className: 'draw-dialog-title', text: i18n.t('alert.manager.title', context.symbol), attrs: {id: 'chartAlertManagerTitle'}}),
+                element('h2', {className: 'draw-dialog-title', text: i18n.t('alert.manager.title', entry.options.symbol), attrs: {id: 'chartAlertManagerTitle'}}),
                 element('button', {className: 'btn-secondary', text: i18n.t('common.close'), attrs: {type: 'button'}, on: {click: () => node.close()}})]}),
             element('p', {className: 'draw-field-hint', text: i18n.t('alert.manager.help')}),
             list);
@@ -350,21 +359,24 @@
     }
 
     /** Moving or deleting a drawing updates or removes its alerts. */
-    function scheduleSync() {
-        window.clearTimeout(syncTimer);
-        syncTimer = window.setTimeout(sync, 1200);
+    function scheduleSync(entry) {
+        if (paused || !entry) return;
+        window.clearTimeout(entry.syncTimer);
+        entry.syncTimer = window.setTimeout(() => sync(entry), 1200);
     }
 
-    async function sync() {
-        const manager = context?.drawings;
-        if (!manager || !alerts.some(alert => alert.sourceKind === 'DRAWING')) return;
+    async function sync(entry) {
+        if (paused) return;
+        const manager = entry.options.drawings;
+        if (!manager || !entry.alerts.some(alert => alert.sourceKind === 'DRAWING')) return;
         const removed = new Set();
-        for (const alert of alerts.filter(item => item.sourceKind === 'DRAWING')) {
+        for (const alert of entry.alerts.filter(item => item.sourceKind === 'DRAWING')) {
+            if (paused) return;
             const drawing = manager.drawings.find(item => item.id === alert.sourceId);
             if (!drawing) {
                 if (removed.has(alert.sourceId)) continue;
                 removed.add(alert.sourceId);
-                await request(`/api/chart-alerts?symbol=${encodeURIComponent(context.symbol)}&source=${encodeURIComponent(alert.sourceId)}`,
+                await request(`/api/chart-alerts?symbol=${encodeURIComponent(entry.options.symbol)}&source=${encodeURIComponent(alert.sourceId)}`,
                     {method: 'DELETE'}).catch(() => null);
                 continue;
             }
@@ -377,24 +389,51 @@
             }
         }
         if (removed.size) {
-            alerts = alerts.filter(alert => !removed.has(alert.sourceId));
-            status(i18n.t('alert.status.removedWithDrawing'));
+            entry.alerts = entry.alerts.filter(alert => !removed.has(alert.sourceId));
+            if (entry.options.onStatus) entry.options.onStatus(i18n.t('alert.status.removedWithDrawing'));
         }
     }
 
+    /** The symbol's alerts and their dialogs; the symbol attached last is the one the dialogs use. */
     function attach(options) {
+        const entry = contexts.get(options.symbol) || {alerts: [], managers: new Map(), syncTimer: null};
+        entry.options = options;
+        contexts.set(options.symbol, entry);
         context = options;
-        follow(options.drawings);
-        return load();
+        follow(options.drawings, options.symbol);
+        return load(entry);
     }
 
-    /** Keeps alerts on the shapes drawn on another chart of the symbol (pages with more than one chart). */
-    function follow(manager) {
-        if (!manager?.on || followed.has(manager)) return;
-        followed.add(manager);
-        manager.on('change', scheduleSync);
+    /** Keeps the symbol's alerts on the shapes drawn on one of its charts (pages can have more than one). */
+    function follow(manager, symbol = context?.symbol) {
+        const entry = contexts.get(symbol);
+        if (!entry || !manager?.on || entry.managers.has(manager)) return;
+        entry.managers.set(manager, manager.on('change', () => scheduleSync(entry)));
     }
 
-    window.StockWatchChartAlerts = Object.freeze({attach, follow, openForDrawing, openForIndicator, openManager, geometry, indicatorConfigurations,
-        alerts: () => alerts});
+    /** Stops following a chart's drawings, keeping the unsubscribe that following returned. */
+    function unfollow(manager) {
+        contexts.forEach(entry => {
+            const unsubscribe = entry.managers.get(manager);
+            if (typeof unsubscribe === 'function') unsubscribe();
+            entry.managers.delete(manager);
+        });
+    }
+
+    /** Candle replay: no pending or later sync may update or delete an alert until resume(). */
+    function suspend() {
+        paused = true;
+        contexts.forEach(entry => {
+            window.clearTimeout(entry.syncTimer);
+            entry.syncTimer = null;
+        });
+    }
+
+    /** Ends a suspension without syncing: the drawings are what they were before it. */
+    function resume() {
+        paused = false;
+    }
+
+    window.StockWatchChartAlerts = Object.freeze({attach, follow, unfollow, suspend, resume, openForDrawing, openForIndicator, openManager,
+        geometry, indicatorConfigurations, alerts: (symbol) => entryFor(symbol)?.alerts || []});
 })();

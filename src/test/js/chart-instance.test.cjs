@@ -210,3 +210,44 @@ test('volume follows the switch and is saved unless it came from the layout', ()
   assert.deepEqual(extras.at(-1), ['volume', false]);
   assert.deepEqual(view.themedVolumeData().map(item => item.value), [10, 11, 12, 13, 14]);
 });
+
+test('two charts on one page keep their own state and pass their layout and drawing options on', () => {
+  const first = setup();
+  const second = setup();
+  first.view.setChartType('line');
+  first.view.togglePriceScale('log');
+  first.view.setSplitData([{lastTimestamp: START, numerator: 2, denominator: 1}]);
+  assert.equal(second.view.chartType, 'candles');
+  assert.equal(second.view.scale.mode, 'normal');
+  assert.deepEqual(second.view.priceSeries.markers, []);
+  assert.notEqual(first.view.chart, second.view.chart);
+
+  // Managers: the second chart saves its own layout, shares the page's per-type defaults and does not activate on hover.
+  const made = {indicators: [], drawings: [], stores: []};
+  globalThis.StockWatchIndicatorManager = function (options) {
+    made.indicators.push(options);
+    Object.assign(this, {setVolume() {}, setPriceInfo() {}});
+  };
+  globalThis.StockWatchDrawing = {
+    ServerDrawingStore: {shared: (symbol, keys) => { made.stores.push([symbol, keys.length]); return {symbol}; }},
+    DrawingManager: function (options) { made.drawings.push(options); this.on = () => () => {}; }
+  };
+  const defaults = {};
+  const store = new CandleStore();
+  const parts = {stage: element(), container: element(), priceOnlyContainer: element(), priceOnlyLegend: element(), toolbarHost: element()};
+  const slot = new ChartInstance({symbol: 'AAPL', interval: () => '1wk', store, parts, scope: 'stock.slot2', typeDefaults: defaults,
+    ownsTypeDefaults: false, activateOnHover: false});
+  slot.mount();
+  slot.createDrawingManager({alerts: true});
+  slot.createIndicatorManager();
+  assert.equal(made.indicators[0].scope, 'stock.slot2');
+  assert.equal(made.indicators[0].typeDefaults, defaults);
+  assert.equal(made.indicators[0].ownsTypeDefaults, false);
+  assert.equal(made.drawings[0].activateOnHover, false);
+  assert.deepEqual(made.stores, [['AAPL', 3]], "one shared store per symbol on the page, with this browser's old keys");
+  const page = new ChartInstance({symbol: 'AAPL', interval: () => '1d', store, parts});
+  assert.deepEqual([page.scope, page.typeDefaults, page.ownsTypeDefaults, page.activateOnHover], ['stock', null, true, true],
+    "the page's first chart keeps today's behaviour");
+  delete globalThis.StockWatchIndicatorManager;
+  delete globalThis.StockWatchDrawing;
+});

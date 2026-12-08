@@ -20,6 +20,8 @@ function app(theme = 'dark') {
             const add = (seriesDefinition, options, paneIndex) => {
                 const series = {type: seriesDefinition.type ?? 'Custom', paneIndex, options, writes: 0, applyOptions(next) {Object.assign(this.options, next);},
                     setData(data) {this.data = data; this.writes++;},
+                    update(bar) {const last = this.data?.at(-1); this.data = last?.time === bar.time ? [...this.data.slice(0, -1), bar] : [...(this.data || []), bar];},
+                    pop(count) {this.data = this.data.slice(0, this.data.length - count);},
                     createPriceLine(options) {return {options, applyOptions(next) {Object.assign(this.options, next);}};}, removePriceLine() {}};
                 chart.series.push(series); return series;
             };
@@ -54,6 +56,22 @@ test('coloured histogram points and marker visibility survive repeated theme cha
     assert.equal(a.markersOf(series)[0].text,'Entry');assert.equal(a.markersOf(series)[0].color,'#945b09');
     assert.equal(series.markers()[0].text,'Entry');series.setMarkers([]);
     a.switchTheme('dark');assert.equal(a.markersOf(series).length,0);assert.equal(series.data[1].value,-1);
+});
+test('bars added or removed one at a time keep their theme colours after a switch', () => {
+    const a = app(), chart = a.api.createChart({}, {}), series = chart.addHistogramSeries({color:'#64e8bd'});
+    series.setData([{time:1,value:2,color:'#64e8bd'},{time:2,value:-1,color:'#ff647c'}]);
+    series.update({time:3,value:4,color:'#64e8bd'});
+    series.update({time:3,value:5,color:'#64e8bd'});
+    a.switchTheme('light');
+    assert.deepEqual(Array.from(series.data, point => [point.time, point.value, point.color]),
+        [[1,2,'#08795d'],[2,-1,'#c93452'],[3,5,'#08795d']], 'the updated bar is repainted, not lost or doubled');
+    series.pop(2);
+    a.switchTheme('dark');
+    assert.deepEqual(Array.from(series.data, point => [point.time, point.color]), [[1,'#64e8bd']], 'popped bars do not come back');
+    const plain = chart.addLineSeries({});
+    plain.setData([{time:1,value:1}]);
+    plain.update({time:2,value:2});
+    assert.deepEqual(Array.from(plain.data, point => point.time), [1, 2], 'uncoloured series update as before');
 });
 test('legacy series methods map onto Lightweight Charts 5 definitions and pane indexes', () => {
     const a = app(), chart = a.api.createChart({}, {});

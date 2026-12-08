@@ -18,7 +18,7 @@ function weekdays(count, start = Date.UTC(2024, 0, 1)) {
 }
 
 /** A page with the drawing scripts and a fake chart: x = logical × 10 px, y = 500 − price. */
-function setup({ui = false, storageKey = 'test'} = {}) {
+function setup({ui = false, storageKey = 'test', options = {}} = {}) {
     const dom = new JSDOM('<!doctype html><html><body><div id="chart"></div></body></html>', {pretendToBeVisual: true, runScripts: 'outside-only',
         url: 'http://localhost/'});
     const window = dom.window;
@@ -60,7 +60,7 @@ function setup({ui = false, storageKey = 'test'} = {}) {
             fitContent() {}
         })
     };
-    const manager = new window.StockWatchDrawing.DrawingManager({chart, series, container, storageKey, interval: '1d', ui});
+    const manager = new window.StockWatchDrawing.DrawingManager({chart, series, container, storageKey, interval: '1d', ui, ...options});
     const pointer = (type, x, y, extra = {}) => {
         const event = {clientX: x, clientY: y, button: 0, pointerId: 1, pointerType: 'mouse', shiftKey: false, ctrlKey: false, metaKey: false,
             target: container, preventDefault() {}, stopPropagation() {}, ...extra};
@@ -69,7 +69,7 @@ function setup({ui = false, storageKey = 'test'} = {}) {
         if (type === 'up') manager.handlePointerUp(event);
     };
     const key = (value, extra = {}) => manager.handleKeyDown({key: value, target: window.document.body, preventDefault() {}, ...extra});
-    return {window, manager, pointer, key, times, bars, container, range};
+    return {window, manager, pointer, key, times, bars, container, range, chart, series};
 }
 
 const seconds = date => Date.UTC(Number(date.slice(0, 4)), Number(date.slice(5, 7)) - 1, Number(date.slice(8, 10))) / 1000;
@@ -324,4 +324,98 @@ test('the toolbar builds a section per tool family and opens the settings dialog
     assert.ok(dialog);
     assert.ok([...dialog.querySelectorAll('.draw-tab')].length >= 3);
     assert.equal(rail.querySelector('[aria-label]').getAttribute('aria-label').length > 0, true);
+});
+
+const line = (id, times, from = 5, to = 9) => ({id, type: 'trendLine', points: [{time: seconds(times[from]), price: 300}, {time: seconds(times[to]), price: 320}]});
+
+/** An account store whose loads finish only when the test says so, to stage late loads. */
+function accountStore(drawings) {
+    return {drawings, persisted: [], loads: [], subscribers: new Set(),
+        load() { return new Promise(resolve => this.loads.push(() => resolve(JSON.parse(JSON.stringify(this.drawings))))); },
+        finishLoads() { this.loads.splice(0).forEach(finish => finish()); },
+        persist(next) { this.persisted.push(next); this.drawings = next; return Promise.resolve({status: 'saved'}); },
+        subscribe(listener) { this.subscribers.add(listener); return () => this.subscribers.delete(listener); }};
+}
+
+test('a read-only chart shows drawings but nothing can be drawn, changed or saved', async () => {
+    const {manager, pointer, key, times} = setup({options: {readOnly: true}});
+    await manager.ready;
+    let saved = 0;
+    manager.store.persist = async () => { saved++; return {status: 'saved'}; };
+    manager.adopt([line('shared', times)]);
+    manager.setMode('trendLine');
+    assert.equal(manager.mode, 'cursor', 'no drawing tools');
+    pointer('down', 100, 200);
+    pointer('up', 100, 200);
+    manager.selection.add('shared');
+    key('Delete');
+    assert.deepEqual(Array.from(manager.drawings, drawing => drawing.id), ['shared']);
+    manager.schedulePersist();
+    await manager.persist();
+    assert.equal(saved, 0);
+});
+
+test('the visibility filter hides drawings and drops them from the selection', async () => {
+    const {manager, times} = setup();
+    await manager.ready;
+    manager.adopt([line('early', times, 5, 9), line('late', times, 40, 45)]);
+    manager.selection.add('late');
+    const lastShown = seconds(times[20]);
+    manager.setVisibilityFilter(drawing => drawing.points.every(point => point.time <= lastShown));
+    assert.equal(manager.visible(manager.find('early')), true);
+    assert.equal(manager.visible(manager.find('late')), false);
+    assert.equal(manager.selection.has('late'), false);
+    manager.setVisibilityFilter(null);
+    assert.equal(manager.visible(manager.find('late')), true);
+});
+
+test('the session layer sets the account drawings aside; a load that started before it never lands in it', async () => {
+    const times = weekdays(60);
+    const account = accountStore([line('saved', times)]);
+    const {manager, window} = setup({options: {store: account}});
+    account.finishLoads();
+    await manager.ready;
+    assert.deepEqual(Array.from(manager.drawings, drawing => drawing.id), ['saved']);
+    assert.equal(account.subscribers.size, 1);
+    // A save conflict started a reload of the account drawings; replay begins before it finishes.
+    const late = manager.reload();
+    assert.equal(manager.pendingReload, late, 'callers can wait for the reload in progress');
+    const session = new window.StockWatchDrawing.SessionDrawingStore();
+    await manager.useSessionLayer(session);
+    assert.equal(manager.inSessionLayer, true);
+    assert.equal(account.subscribers.size, 0, 'saves from other charts no longer reach this layer');
+    account.finishLoads();
+    await late;
+    assert.equal(manager.drawings.length, 0, 'the late account load was dropped');
+    manager.adopt([line('practice', times, 20, 25)]);
+    await manager.persist();
+    assert.deepEqual(account.persisted, [], 'nothing drawn in replay reaches the account');
+    assert.deepEqual(Array.from(session.drawings, drawing => drawing.id), ['practice']);
+    const back = manager.restoreStore();
+    account.finishLoads();
+    await back;
+    assert.equal(manager.inSessionLayer, false);
+    assert.deepEqual(Array.from(manager.drawings, drawing => drawing.id), ['saved']);
+    assert.equal(account.subscribers.size, 1);
+});
+
+test('pages with several charts choose the active chart; pointing at another does not change it', async () => {
+    const {manager: first, window, chart, series, container, key, times} = setup({options: {activateOnHover: false}});
+    const second = new window.StockWatchDrawing.DrawingManager({chart, series, container, storageKey: 'second', interval: '1d', ui: false,
+        activateOnHover: false});
+    await Promise.all([first.ready, second.ready]);
+    window.StockWatchDrawing.setActive(first);
+    second.onEnter();
+    assert.equal(window.StockWatchDrawing.active(), first, 'hovering does not move the keyboard focus');
+    first.adopt([line('kept', times)]);
+    first.selection.add('kept');
+    window.StockWatchDrawing.setActive(second);
+    key('Delete');
+    assert.deepEqual(Array.from(first.drawings, drawing => drawing.id), ['kept'], 'Delete goes to the active chart only');
+    window.StockWatchDrawing.setActive({});
+    assert.equal(window.StockWatchDrawing.active(), second, 'an unknown manager is ignored');
+    let features = null;
+    second.on('features', value => { features = value; });
+    second.setFeatures({alerts: false, demoTrade: false});
+    assert.deepEqual({...features}, {alerts: false, demoTrade: false});
 });

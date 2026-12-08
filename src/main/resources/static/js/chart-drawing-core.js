@@ -514,6 +514,39 @@
         }
     }
 
+    /**
+     * Drawings kept only in this tab, never sent anywhere: candle replay's own layer. With a key they are mirrored to
+     * sessionStorage, so a reload of the tab finds them again.
+     */
+    class SessionDrawingStore {
+        constructor(key = null) {
+            this.key = key;
+            this.drawings = [];
+            if (key) {
+                try { this.drawings = JSON.parse(window.sessionStorage.getItem(key) || '[]'); } catch (error) { this.drawings = []; }
+            }
+        }
+
+        async load() {
+            return clone(Array.isArray(this.drawings) ? this.drawings : []);
+        }
+
+        async persist(drawings) {
+            this.drawings = clone(drawings);
+            if (this.key) {
+                try { window.sessionStorage.setItem(this.key, JSON.stringify(this.drawings)); } catch (error) { /* kept in memory */ }
+            }
+            return {status: 'saved'};
+        }
+
+        clear() {
+            this.drawings = [];
+            if (this.key) {
+                try { window.sessionStorage.removeItem(this.key); } catch (error) { /* nothing kept */ }
+            }
+        }
+    }
+
     const sharedStores = new Map();
 
     /**
@@ -755,6 +788,9 @@
          * @param options.store a LocalDrawingStore or ServerDrawingStore
          * @param options.interval '1d', '1wk' or '1mo' (drawings can be limited to intervals)
          * @param options.bars optional function returning [{time (seconds), open, high, low, close, volume}]
+         * @param options.readOnly true shows the drawings only: nothing can be drawn, moved, deleted or saved
+         * @param options.activateOnHover false when the page decides which chart the keyboard commands go to
+         *        (several charts on one page); otherwise pointing at a chart makes it the active one
          */
         constructor(options = {}) {
             if (!options.chart || !options.series || !options.container) {
@@ -763,8 +799,16 @@
             this.chart = options.chart;
             this.series = options.series;
             this.container = options.container;
+            this.readOnly = options.readOnly === true;
+            this.activateOnHover = options.activateOnHover !== false;
+            // An extra test a drawing must pass to be shown (candle replay hides drawings made after its date).
+            this.visibilityFilter = null;
+            // Bumped whenever the store is swapped: a load that started before the swap must not land after it.
+            this.storeEpoch = 0;
+            this.savedStore = null;
+            this.pendingReload = null;
             this.store = options.store || new LocalDrawingStore(options.storageKey || window.location.pathname);
-            this.unsubscribeStore = this.store.subscribe?.((drawings, origin) => { if (origin !== this) this.adopt(drawings); }) || null;
+            this.subscribeStore();
             this.interval = options.interval || null;
             this.barsProvider = typeof options.bars === 'function' ? options.bars : null;
             this.priceFormatter = typeof options.priceFormatter === 'function' ? options.priceFormatter : null;
@@ -1019,7 +1063,30 @@
             if (this.hiddenAll || drawing.hidden) return false;
             if (Array.isArray(drawing.intervals) && drawing.intervals.length && this.interval
                 && !drawing.intervals.includes(this.interval)) return false;
+            if (this.visibilityFilter && !this.visibilityFilter(drawing)) return false;
             return true;
+        }
+
+        /** Shows only the drawings the filter accepts (null shows all again); hidden ones leave the selection. */
+        setVisibilityFilter(filter) {
+            this.visibilityFilter = typeof filter === 'function' ? filter : null;
+            let deselected = false;
+            this.selection.forEach(id => {
+                const drawing = this.find(id);
+                if (drawing && !this.visible(drawing)) {
+                    this.selection.delete(id);
+                    deselected = true;
+                }
+            });
+            if (deselected) this.emit('selection', this.selectedDrawings());
+            this.requestRender();
+        }
+
+        /** Turns features (alerts, demo trades) on or off while the chart is open, e.g. off during candle replay. */
+        setFeatures(features) {
+            this.features = {...this.features, ...features};
+            this.emit('features', this.features);
+            this.requestRender();
         }
 
         paneOf(drawing) {
@@ -1218,7 +1285,7 @@
             this.onDoubleClick = event => this.handleDoubleClick(event);
             this.onContextMenu = event => this.handleContextMenu(event);
             this.onKeyDown = event => this.handleKeyDown(event);
-            this.onEnter = () => { activeManager = this; };
+            this.onEnter = () => { if (this.activateOnHover) activeManager = this; };
             host.addEventListener('pointerdown', this.onPointerDown, true);
             host.addEventListener('mousedown', this.onBlockMouse, true);
             host.addEventListener('touchstart', this.onBlockMouse, {capture: true, passive: false});
@@ -1259,8 +1326,8 @@
 
         handlePointerDown(event) {
             this.consumePointer = false;
-            if (this.destroyed || event.button === 2) return;
-            activeManager = this;
+            if (this.destroyed || this.readOnly || event.button === 2) return;
+            if (this.activateOnHover) activeManager = this;
             const location = this.locate(event.clientX, event.clientY);
             if (!location) return;
             const touch = event.pointerType === 'touch';
@@ -1505,6 +1572,7 @@
         }
 
         handleDoubleClick(event) {
+            if (this.readOnly) return;
             const location = this.locate(event.clientX, event.clientY);
             if (!location) return;
             if (this.draft && tool(this.draft.drawing.type)?.placement === 'path') {
@@ -1522,6 +1590,7 @@
         }
 
         handleContextMenu(event) {
+            if (this.readOnly) return;
             const location = this.locate(event.clientX, event.clientY);
             if (this.draft) {
                 event.preventDefault();
@@ -1555,7 +1624,7 @@
         }
 
         handleKeyDown(event) {
-            if (activeManager !== this || this.destroyed) return;
+            if (activeManager !== this || this.destroyed || this.readOnly) return;
             const target = event.target;
             if (target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement || target instanceof HTMLSelectElement
                 || target?.isContentEditable) return;
@@ -1606,7 +1675,8 @@
 
         setMode(mode) {
             if (this.draft) this.cancelDraft(false);
-            const next = mode === 'cursor' || mode === 'eraser' || mode === 'measure' || mode === 'zoom' || tools.has(mode) ? mode : 'cursor';
+            const allowed = mode === 'cursor' || mode === 'eraser' || mode === 'measure' || mode === 'zoom' || tools.has(mode);
+            const next = allowed && !this.readOnly ? mode : 'cursor';
             this.mode = next;
             if (next !== 'cursor' && next !== 'eraser') {
                 this.selection.clear();
@@ -1948,12 +2018,14 @@
         }
 
         schedulePersist() {
+            if (this.readOnly) return;
             window.clearTimeout(this.persistTimer);
             this.persistTimer = window.setTimeout(() => this.persist(), 350);
         }
 
         async persist() {
             window.clearTimeout(this.persistTimer);
+            if (this.readOnly) return;
             const result = await this.store.persist(clone(this.drawings), this);
             if (result?.status === 'pending') this.setStatus(i18n.t('draw.status.savedLocally'));
             if (result?.status === 'unavailable') this.setStatus(i18n.t('draw.status.storageUnavailable'));
@@ -1964,14 +2036,29 @@
             this.emit('persisted', result);
         }
 
-        async reload() {
+        /** Loads the store's drawings; pendingReload holds the load in progress, so callers can wait for it. */
+        reload() {
+            const run = this.loadDrawings();
+            this.pendingReload = run;
+            run.finally(() => { if (this.pendingReload === run) this.pendingReload = null; });
+            return run;
+        }
+
+        async loadDrawings() {
+            const epoch = this.storeEpoch;
+            const store = this.store;
+            let loaded;
             try {
-                const drawings = await this.store.load();
-                this.drawings = (Array.isArray(drawings) ? drawings : []).filter(valid);
+                const drawings = await store.load();
+                loaded = (Array.isArray(drawings) ? drawings : []).filter(valid);
             } catch (error) {
-                this.drawings = [];
+                loaded = [];
             }
-            if (this.store instanceof LocalDrawingStore === false && this.store.offline) {
+            // The store was swapped while this loaded (candle replay started or ended): its drawings belong to the
+            // other layer and must not replace this one's.
+            if (epoch !== this.storeEpoch || this.destroyed) return;
+            this.drawings = loaded;
+            if (store instanceof LocalDrawingStore === false && store.offline) {
                 this.setStatus(i18n.t('draw.status.offline'));
             }
             this.undoStack = [];
@@ -1980,6 +2067,43 @@
             this.emit('selection', []);
             this.emit('change', this.drawings);
             this.requestRender();
+        }
+
+        subscribeStore() {
+            this.unsubscribeStore = this.store.subscribe?.((drawings, origin) => { if (origin !== this) this.adopt(drawings); }) || null;
+        }
+
+        /**
+         * Candle replay draws in a layer of its own: the account's drawings are set aside as they are, and every change
+         * goes to {@code store} (a SessionDrawingStore) until restoreStore(). Callers save pending changes first
+         * (persist(), and wait for pendingReload); nothing here is sent to the account.
+         */
+        useSessionLayer(store) {
+            if (this.savedStore || this.readOnly) return Promise.resolve();
+            if (this.draft) this.cancelDraft(false);
+            window.clearTimeout(this.persistTimer);
+            this.unsubscribeStore?.();
+            this.unsubscribeStore = null;
+            this.savedStore = this.store;
+            this.store = store;
+            this.storeEpoch++;
+            return this.reload();
+        }
+
+        /** Ends the session layer: the account's drawings come back from their store. */
+        restoreStore() {
+            if (!this.savedStore) return Promise.resolve();
+            if (this.draft) this.cancelDraft(false);
+            window.clearTimeout(this.persistTimer);
+            this.store = this.savedStore;
+            this.savedStore = null;
+            this.storeEpoch++;
+            this.subscribeStore();
+            return this.reload();
+        }
+
+        get inSessionLayer() {
+            return this.savedStore !== null;
         }
 
         /** Takes the drawings another chart of the same symbol on this page saved, so both show the same set. */
@@ -2010,6 +2134,7 @@
             if (storageKey === this.store.key) return;
             this.persist();
             this.store = new LocalDrawingStore(storageKey);
+            this.storeEpoch++;
             this.reload();
         }
 
@@ -2054,6 +2179,12 @@
         }
     }
 
+    /** The chart whose drawings the keyboard commands go to; pages with several charts set it themselves. */
+    function setActive(manager) {
+        if (manager && !managers.has(manager)) return;
+        activeManager = manager || null;
+    }
+
     function valid(drawing) {
         return drawing && typeof drawing.id === 'string' && typeof drawing.type === 'string' && Array.isArray(drawing.points)
             && drawing.points.every(point => (finite(point?.time) && finite(point?.price)) || (finite(point?.rx) && finite(point?.ry)));
@@ -2073,6 +2204,7 @@
         DrawingManager,
         LocalDrawingStore,
         ServerDrawingStore,
+        SessionDrawingStore,
         migrateLegacyDrawing,
         toSeconds,
         withAlpha,
@@ -2081,6 +2213,7 @@
         writeLocal,
         createId,
         managers: () => [...managers],
-        active: () => activeManager
+        active: () => activeManager,
+        setActive
     });
 })();
