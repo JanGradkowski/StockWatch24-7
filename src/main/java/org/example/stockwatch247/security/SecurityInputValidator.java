@@ -19,6 +19,11 @@ public final class SecurityInputValidator {
             Pattern.CASE_INSENSITIVE);
     private static final Set<String> INTERVALS = Set.of(
             "1d", "1wk", "1mo", "1min", "5min", "15min", "30min", "60min");
+    /** The intervals the stock chart draws; intraday candles exist only in the data layer. */
+    private static final Set<String> CHART_INTERVALS = Set.of("1d", "1wk", "1mo");
+    private static final Pattern ISO_DATE = Pattern.compile("\\d{4}-\\d{2}-\\d{2}");
+    private static final java.time.LocalDate EARLIEST_DATE = java.time.LocalDate.of(1900, 1, 1);
+    private static final java.time.LocalDate LATEST_DATE = java.time.LocalDate.of(2200, 1, 1);
 
     private SecurityInputValidator() {
     }
@@ -55,6 +60,39 @@ public final class SecurityInputValidator {
             throw new UserInputException("Unsupported candle interval.");
         }
         return interval;
+    }
+
+    /**
+     * The daily, weekly or monthly interval of a chart. New chart inputs (candle replay, shared charts) accept only
+     * these, even where the data layer would also take an intraday interval.
+     */
+    public static String requireChartInterval(String interval) {
+        if (interval == null || !CHART_INTERVALS.contains(interval)) {
+            throw new UserInputException("Daily, weekly or monthly candles only.");
+        }
+        return interval;
+    }
+
+    /** A calendar date written as an ISO date (2024-03-15), such as the day a candle replay stands on. */
+    public static java.time.LocalDate requireAsOfDate(String rawDate) {
+        String text = rawDate == null ? "" : rawDate.trim();
+        if (!ISO_DATE.matcher(text).matches()) {
+            throw new UserInputException("Invalid replay date.");
+        }
+        try {
+            java.time.LocalDate date = java.time.LocalDate.parse(text);
+            if (date.isBefore(EARLIEST_DATE) || date.isAfter(LATEST_DATE)) {
+                throw new UserInputException("Invalid replay date.");
+            }
+            return date;
+        } catch (java.time.format.DateTimeParseException invalid) {
+            throw new UserInputException("Invalid replay date.");
+        }
+    }
+
+    /** As {@link #requireAsOfDate}, but a missing or blank value means "no date" and gives {@code null}. */
+    public static java.time.LocalDate requireOptionalAsOfDate(String rawDate) {
+        return rawDate == null || rawDate.isBlank() ? null : requireAsOfDate(rawDate);
     }
 
     public static String requirePersonName(String rawName) {

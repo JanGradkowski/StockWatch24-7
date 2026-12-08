@@ -119,29 +119,89 @@ public class ChartController {
         this.sharedAnalysis = sharedAnalysis;
     }
 
-    /** Splits found in the stored history, for split markers on the price chart. */
+    private org.example.stockwatch247.config.ChartFeatures chartFeatures;
+    private org.example.stockwatch247.service.ReplayDates replayDates;
+
+    @Autowired(required = false)
+    void configureReplay(org.example.stockwatch247.config.ChartFeatures chartFeatures,
+                         org.example.stockwatch247.service.ReplayDates replayDates) {
+        this.chartFeatures = chartFeatures;
+        this.replayDates = replayDates;
+    }
+
+    /**
+     * The candle replay day of a request, checked; {@code null} for the live chart. Candle replay answers 404 while
+     * {@code charts.replay.enabled} is off.
+     */
+    private java.time.LocalDate replayDay(String asOf, String symbol, String interval) {
+        if (asOf == null) return null;
+        requireReplayEnabled(asOf);
+        return replayDates.requireReplayable(SecurityInputValidator.requireAsOfDate(asOf), symbol, interval);
+    }
+
+    /** Checked before any other input, so a request with {@code asOf} learns nothing while replay is off. */
+    private void requireReplayEnabled(String asOf) {
+        if (asOf != null && (chartFeatures == null || !chartFeatures.replay() || replayDates == null)) {
+            throw new org.springframework.web.server.ResponseStatusException(org.springframework.http.HttpStatus.NOT_FOUND);
+        }
+    }
+
+    public List<CorporateActionService.SplitView> getSplits(String symbol, String interval) {
+        return getSplits(symbol, interval, null);
+    }
+
+    /**
+     * Splits found in the stored history, for split markers on the price chart. With {@code asOf}, only the splits a
+     * candle replay standing on that day may show.
+     */
     @GetMapping("/{symbol}/splits")
     public List<CorporateActionService.SplitView> getSplits(@PathVariable String symbol,
-                                                            @RequestParam(defaultValue = "1d") String interval) {
+                                                            @RequestParam(defaultValue = "1d") String interval,
+                                                            @RequestParam(required = false) String asOf) {
+        requireReplayEnabled(asOf);
         symbol = SecurityInputValidator.requireMarketSymbol(symbol);
-        interval = SecurityInputValidator.requireInterval(interval);
-        return corporateActionService == null ? List.of() : corporateActionService.splits(symbol, interval);
+        interval = asOf == null ? SecurityInputValidator.requireInterval(interval)
+                : SecurityInputValidator.requireChartInterval(interval);
+        java.time.LocalDate day = replayDay(asOf, symbol, interval);
+        if (corporateActionService == null) return List.of();
+        return day == null ? corporateActionService.splits(symbol, interval)
+                : corporateActionService.splitsAsOf(symbol, interval,
+                        org.example.stockwatch247.service.CandleCompletionService.asOfCutoff(interval, day));
     }
 
     public CandlePageResponse getHistoricalCandles(String symbol, String interval, Long before, int limit) {
-        return getHistoricalCandles(symbol, interval, before, limit, null);
+        return getHistoricalCandles(symbol, interval, before, limit, null, null);
     }
 
+    public CandlePageResponse getHistoricalCandles(String symbol, String interval, Long before, int limit,
+                                                   Principal principal) {
+        return getHistoricalCandles(symbol, interval, before, limit, null, principal);
+    }
+
+    /**
+     * A page of candles, newest first page by default. With {@code asOf} (an ISO date), the page of a candle replay
+     * standing at the end of that day: only candles complete by then, read from storage without a provider refresh.
+     */
     @GetMapping("/{symbol}/candles")
     public CandlePageResponse getHistoricalCandles(
             @PathVariable String symbol,
             @RequestParam(defaultValue = "1d") String interval,
             @RequestParam(required = false) Long before,
             @RequestParam(defaultValue = "1000") int limit,
+            @RequestParam(required = false) String asOf,
             Principal principal) {
+        requireReplayEnabled(asOf);
         symbol = SecurityInputValidator.requireMarketSymbol(symbol);
-        interval = SecurityInputValidator.requireInterval(interval);
+        interval = asOf == null ? SecurityInputValidator.requireInterval(interval)
+                : SecurityInputValidator.requireChartInterval(interval);
         before = SecurityInputValidator.requireBeforeTimestamp(before);
+        java.time.LocalDate day = replayDay(asOf, symbol, interval);
+        if (day != null) {
+            MarketDataService.CandlePage page = marketDataService.loadCandlePageAsOf(symbol, interval, before, limit,
+                    org.example.stockwatch247.service.CandleCompletionService.asOfCutoff(interval, day));
+            return new CandlePageResponse(page.candles().stream().map(CandleResponse::from).toList(),
+                    page.nextCursor(), page.hasMore(), page.source().name(), page.failureMessage());
+        }
         MarketDataService.CandlePage page = marketDataService.loadCandlePage(symbol, interval, before, limit);
         // A stock opened with its daily candles stored gets its analysis prepared in the background (not followed).
         if (before == null && "1d".equals(interval) && principal != null && sharedAnalysis != null && userRepository != null) {
@@ -162,12 +222,17 @@ public class ChartController {
             @PathVariable String symbol,
             @RequestParam(defaultValue = "1d") String interval,
             @RequestBody ChartTechnicalIndicatorService.IndicatorBatchRequest request) {
+        String asOf = request == null ? null : request.asOf();
+        requireReplayEnabled(asOf);
         symbol = SecurityInputValidator.requireMarketSymbol(symbol);
-        interval = SecurityInputValidator.requireInterval(interval);
+        interval = asOf == null ? SecurityInputValidator.requireInterval(interval)
+                : SecurityInputValidator.requireChartInterval(interval);
+        java.time.LocalDate day = replayDay(asOf, symbol, interval);
         if (chartTechnicalIndicatorService == null) {
             throw new IllegalStateException("Configurable chart indicators are unavailable.");
         }
-        return chartTechnicalIndicatorService.calculate(symbol, interval, request);
+        return day == null ? chartTechnicalIndicatorService.calculate(symbol, interval, request)
+                : chartTechnicalIndicatorService.calculateAsOf(symbol, interval, request, day);
     }
 
     @GetMapping("/{symbol}/live")

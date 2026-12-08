@@ -362,9 +362,9 @@ the 64 KB filter (`java/config/SecurityConfig.java:44, 109`).
 | Endpoint | Contract |
 |---|---|
 | `GET /api/stocks/{s}/candles?interval&before&limit&asOf` | Bars with `ts < cutoff(interval, D)`. No `refreshForFirstPage` (`java/service/MarketDataService.java:482-503`) and no `SharedAnalysisStore` lookup. Paging older than the stored history still syncs, as today. |
-| `POST /api/replay/reveal` (new) | `{asOf, until, slots[≤ 3]:[{symbol, interval, indicators}]}` → per slot: `bars` with `cutoff(D) ≤ ts < cutoff(until)`, at most 60; values from **allowlisted** indicators for those bars; `nonCausal:[ids]`; `partial` (PR 11). |
-| `POST /api/replay/indicators` (new, R15) | `{asOf, slots:[{symbol, interval, indicators}]}` → one `IndicatorBatchView` per slot, computed with `asOf`. The client sends at most 1 every 2 s; its own `replay-indicators` bucket allows 45 per minute (N6). |
-| `POST /api/stocks/{s}/chart-indicators?interval` | Body gains `asOf`: `to = min(to, cutoff − 1)`. Higher-interval inputs keep only candles complete at D+1 (today `load(symbol, timeframe, to)` keeps the in-progress one, `ChartTechnicalIndicatorService.java:181`). `ProviderPolicy.STORED_ONLY` skips `alignedClose`'s provider call (`:195`; R13). Each view gains `causal`. A separate 32-entry result cache (the live one has 64, `:50`). |
+| `POST /api/replay/reveal` (new) | `{asOf, until, slots[≤ 3]:[{symbol, interval, indicators}]}` → per slot: `bars` with `cutoff(D) ≤ ts < cutoff(until)`, at most 60; values from **allowlisted** indicators for those bars; `nonCausal:[ids]`; `partial` (PR 11). *As built:* also `through` (the last day whose bar is complete: the values are computed as of it, and the next request starts there) and `truncated` (more bars were left). |
+| `POST /api/replay/indicators` (new, R15) | `{asOf, slots:[{symbol, interval, from, to, visibleFrom, visibleTo, indicators}]}` (the range fields as on the live chart) → one `IndicatorBatchView` per slot, computed with `asOf`. The client sends at most 1 every 2 s; its own `replay-indicators` bucket allows 45 per minute (N6). |
+| `POST /api/stocks/{s}/chart-indicators?interval` | Body gains `asOf`: `to = min(to, cutoff − 1)`. Higher-interval inputs keep only candles complete at D+1 (today `load(symbol, timeframe, to)` keeps the in-progress one, `ChartTechnicalIndicatorService.java:181`). *As built:* the in-progress period is kept as a price-less placeholder for the mapping only, so its bars show the last complete period's value, as the live chart did at D+1. `ProviderPolicy.STORED_ONLY` skips `alignedClose`'s provider call (`:195`; R13). Each view gains `causal`. A separate 32-entry result cache (the live one has 64, `:50`). |
 | `GET …/candlestick-patterns/history/range`, `…/harmonic-formations/history/range`, `…/elliott-waves/history/range`, `…/elliott-waves/candidates/range` with `asOf` | See below. |
 | `GET /api/stocks/{s}/splits?interval&asOf` | Only splits whose **first post-split bar** is before the cutoff (R25). |
 | `GET /api/stocks/{s}/elliott-waves/hierarchy?asOfExclusive` | Exists; the client passes `cutoff('1d', D)`. |
@@ -660,6 +660,11 @@ disabled.
 - Everything else is non-causal, including `WILLIAMS_FRACTALS` and `PIVOT_POINTS_HL`.
 - The formula indicator (history offsets ≥ 0, `FormulaIndicator.java:395`) joins the allowlist only if the test
   proves it.
+- *As built (PR 4):* the shift rule is stricter: **every** output shift must be 0. A forward offset is causal too, but
+  its points past the newest bar cannot be revealed one bar at a time, so it is recalculated with the non-causal ones.
+  The prefix test proved 92 types (defaults, 3 seeded sets and every choice option and switch); `COMPARE` fails it (it
+  rebases at the first loaded bar), as do DPO, Ichimoku and every type with shapes or a visible range. A configuration
+  that reads another indicator is causal only if that one is.
 
 ## 9. Market-data licensing
 
@@ -780,6 +785,11 @@ Template text goes in `messages*.properties`; script text uses `js.*` keys (`jav
   - the two JSON documents must be identical;
   - `reveal`: the values for each bar t must equal the `asOf=t` twin.
   - The canary check stays as a cheap extra: bars after D carry close = 999,999.
+  - *As built (PR 4):* the twin's higher timeframes also hold the period in progress, built from the daily bars ≤ D,
+    as a provider returned it at D+1; only the chart's own interval is cut at `cutoff(interval, D)`. Without it the
+    live mapping would show bars of the forming period a value one period older than the live chart did. The twin
+    covers candles (every page), splits, the whole catalog with defaults and the higher-timeframe, compare and
+    indicator-on-indicator cases; the pattern ranges and the hierarchy join it in the PR that gives them `asOf`.
 - **Recorded fixtures:** in record mode (`-Dreplay.fixtures.record=true`, like `design.preview.capture`), the twin
   test writes its responses to `src/test/resources/replay-fixtures/`. In normal runs it asserts that the committed
   fixtures still match.

@@ -5,6 +5,7 @@ import com.fasterxml.jackson.annotation.JsonInclude;
 import org.example.stockwatch247.model.Candle;
 import org.example.stockwatch247.repository.CandleRepository;
 import org.example.stockwatch247.service.chartindicator.ChartIndicatorCatalog;
+import org.example.stockwatch247.service.chartindicator.ChartIndicatorCausality;
 import org.example.stockwatch247.service.chartindicator.ChartIndicatorEngine;
 import org.example.stockwatch247.service.chartindicator.ChartIndicatorEngine.Computed;
 import org.example.stockwatch247.service.chartindicator.IndicatorContext;
@@ -48,6 +49,8 @@ public class ChartTechnicalIndicatorService {
     private final CandleRepository candleRepository;
     private final ChartIndicatorEngine engine = new ChartIndicatorEngine();
     private final BoundedTtlCache<List<Object>, IndicatorBatchView> resultCache = new BoundedTtlCache<>(64, 120);
+    /** Candle replay results, kept apart so stepping through history never evicts the live chart's results. */
+    private final BoundedTtlCache<List<Object>, IndicatorBatchView> asOfCache = new BoundedTtlCache<>(32, 120);
     private final BoundedTtlCache<List<Object>, List<Candle>> seriesCache = new BoundedTtlCache<>(8, 300);
     private ChartIndicatorCatalog catalog = new ChartIndicatorCatalog();
     private CandleRevisionService revisions;
@@ -69,6 +72,24 @@ public class ChartTechnicalIndicatorService {
     public ChartIndicatorCatalog catalog() { return catalog; }
 
     public IndicatorBatchView calculate(String symbol, String interval, IndicatorBatchRequest request) {
+        return calculate(symbol, interval, request, null);
+    }
+
+    /**
+     * The indicators as they stood at the end of trading day {@code asOf}, for a candle replay (or a frozen shared
+     * chart): every value derives only from candles that were complete by then. Chart candles stop before
+     * {@link CandleCompletionService#asOfCutoff}; a higher timeframe uses only its periods complete by then (the period
+     * in progress still marks where its bars begin, so they show the last complete period's value, as on the live
+     * chart); comparison symbols are read from storage only ({@link ProviderPolicy#STORED_ONLY}).
+     */
+    public IndicatorBatchView calculateAsOf(String symbol, String interval, IndicatorBatchRequest request,
+                                            java.time.LocalDate asOf) {
+        return calculate(symbol, interval, request, java.util.Objects.requireNonNull(asOf, "asOf"));
+    }
+
+    private IndicatorBatchView calculate(String symbol, String interval, IndicatorBatchRequest request,
+                                         java.time.LocalDate asOf) {
+        ProviderPolicy policy = asOf == null ? ProviderPolicy.REFRESH : ProviderPolicy.STORED_ONLY;
         if (request == null || request.indicators() == null || request.indicators().isEmpty()) {
             return new IndicatorBatchView(interval, List.of());
         }
@@ -84,8 +105,14 @@ public class ChartTechnicalIndicatorService {
                 throw new IllegalArgumentException("Chart indicator configuration is invalid.");
             }
         }
-        // Copy nested request collections before using them as a cache key.
-        request = new IndicatorBatchRequest(request.from(), request.to(), request.visibleFrom(), request.visibleTo(),
+        // As of a replay day, nothing at or after the cut is read: to = min(to, cutoff - 1).
+        Long to = request.to();
+        if (asOf != null) {
+            long last = CandleCompletionService.asOfCutoff(interval, asOf) - 1;
+            to = to == null ? last : Math.min(to, last);
+        }
+        // Copy nested request collections before using them as a cache key; the replay day is keyed separately.
+        request = new IndicatorBatchRequest(request.from(), to, request.visibleFrom(), request.visibleTo(),
                 request.indicators().stream().map(config -> new IndicatorConfiguration(config.id(),
                         config.type() == null ? "" : config.type().trim().toUpperCase(Locale.ROOT),
                         config.parameters() == null ? Map.of() : Map.copyOf(config.parameters()))).toList());
@@ -106,9 +133,10 @@ public class ChartTechnicalIndicatorService {
         List<Resolved> ordered = dependencyOrder(resolved);
         boolean visibleRange = resolved.stream().anyMatch(item -> item.definition().visibleRangeDependent());
 
-        List<Object> key = cacheKey(symbol, interval, request, visibleRange, resolved);
+        List<Object> key = cacheKey(symbol, interval, request, visibleRange, resolved, asOf);
+        BoundedTtlCache<List<Object>, IndicatorBatchView> cache = asOf == null ? resultCache : asOfCache;
         long now = Instant.now().getEpochSecond();
-        IndicatorBatchView cached = resultCache.get(key, now);
+        IndicatorBatchView cached = cache.get(key, now);
         if (cached != null) return cached;
 
         List<Candle> candles = completed(load(symbol, interval, request.to()));
@@ -119,7 +147,7 @@ public class ChartTechnicalIndicatorService {
         Map<String, String> errors = new HashMap<>();
         for (Resolved item : ordered) {
             try {
-                computed.put(item.config().id(), computeOne(item, symbol, interval, candles, computed, request));
+                computed.put(item.config().id(), computeOne(item, symbol, interval, candles, computed, request, asOf, policy));
             } catch (IndicatorUnavailableException unavailable) {
                 errors.put(item.config().id(), ServerMessages.translate(unavailable.getMessage()));
             } catch (UserInputException invalid) {
@@ -131,6 +159,16 @@ public class ChartTechnicalIndicatorService {
                 errors.put(item.config().id(), ServerMessages.translate("This indicator could not be calculated for the loaded bars."));
             }
         }
+        // Causal: on the prefix-stable allowlist, drawn at its own bars, and reading only causal indicators.
+        Map<String, Boolean> causal = new HashMap<>();
+        for (Resolved item : ordered) {
+            String id = item.config().id();
+            Computed result = computed.get(id);
+            causal.put(id, result != null && !errors.containsKey(id)
+                    && ChartIndicatorCausality.causal(item.definition(), result.shifts())
+                    && ChartIndicatorCatalog.dependencies(item.definition(), item.values()).stream()
+                    .allMatch(dependency -> causal.getOrDefault(dependency, false)));
+        }
         List<IndicatorConfigurationView> views = new ArrayList<>();
         Map<String, Resolved> byId = new HashMap<>();
         resolved.forEach(item -> byId.put(item.config().id(), item));
@@ -139,22 +177,23 @@ public class ChartTechnicalIndicatorService {
             Resolved item = byId.get(id);
             if (item == null) {
                 views.add(new IndicatorConfigurationView(id, config.type(), config.type(), null, config.parameters(),
-                        List.of(), List.of(), List.of(), List.of(), rejected.get(id)));
+                        List.of(), List.of(), List.of(), List.of(), rejected.get(id), false));
             } else {
                 views.add(errors.containsKey(id)
                         ? errorView(item, errors.get(id))
-                        : view(item, computed.get(id), candles, future, request));
+                        : view(item, computed.get(id), candles, future, request, causal.getOrDefault(id, false)));
             }
         }
         IndicatorBatchView result = new IndicatorBatchView(interval, List.copyOf(views));
         long pointCount = result.indicators().stream().flatMap(view -> view.series().stream())
                 .mapToLong(series -> series.points().size()).sum();
-        if (pointCount <= 20_000) resultCache.put(key, result, now);
+        if (pointCount <= 20_000) cache.put(key, result, now);
         return result;
     }
 
     private Computed computeOne(Resolved item, String symbol, String interval, List<Candle> candles,
-                                Map<String, Computed> computed, IndicatorBatchRequest request) {
+                                Map<String, Computed> computed, IndicatorBatchRequest request,
+                                java.time.LocalDate asOf, ProviderPolicy policy) {
         IndicatorDefinition definition = item.definition();
         InputValues values = item.values();
         Map<String, double[]> external = new HashMap<>();
@@ -167,7 +206,7 @@ public class ChartTechnicalIndicatorService {
                 external.put(source, output);
             } else if (spec.kind() == InputKind.SYMBOL) {
                 String other = values.text(spec.key());
-                external.put("symbol:" + other, alignedClose(other, interval, candles, request.to()));
+                external.put("symbol:" + other, alignedClose(other, interval, candles, request.to(), policy));
             }
         }
         String timeframe = definition.inputs().stream().anyMatch(spec -> spec.kind() == InputKind.TIMEFRAME)
@@ -179,18 +218,44 @@ public class ChartTechnicalIndicatorService {
             throw new UserInputException("A higher timeframe cannot use another indicator as its source.");
         }
         List<Candle> higher = completed(load(symbol, timeframe, request.to()));
+        // The mapping needs only where each period begins, so the period in progress is a placeholder without prices.
+        List<Candle> periods = higher;
+        if (asOf != null) {
+            long complete = CandleCompletionService.asOfCutoff(timeframe, asOf);
+            higher = higher.stream().filter(candle -> candle.getTimestamp() < complete).toList();
+            periods = higher;
+            if (!candles.isEmpty() && candles.getLast().getTimestamp() >= complete) {
+                periods = new ArrayList<>(higher);
+                periods.add(new Candle(symbol, timeframe, complete, Double.NaN, Double.NaN, Double.NaN, Double.NaN, 0L));
+            }
+        }
         if (higher.size() < 2) throw new IndicatorUnavailableException("No " + timeframe + " candles are stored for " + symbol + ".");
         Computed raw = engine.run(definition, values, timeframe, higher, external, null, null, null);
+        List<Candle> mapping = periods;
+        int length = periods.size();
         Map<String, double[]> outputs = new LinkedHashMap<>();
-        raw.outputs().forEach((output, array) -> outputs.put(output, ChartIndicatorEngine.mapHigherTimeframe(candles, higher, array)));
+        raw.outputs().forEach((output, array) -> outputs.put(output,
+                ChartIndicatorEngine.mapHigherTimeframe(candles, mapping, padded(array, length))));
         Map<String, int[]> tones = new HashMap<>();
-        raw.tones().forEach((output, array) -> tones.put(output, ChartIndicatorEngine.mapHigherTimeframe(candles, higher, array)));
+        raw.tones().forEach((output, array) -> tones.put(output,
+                ChartIndicatorEngine.mapHigherTimeframe(candles, mapping, java.util.Arrays.copyOf(array, length))));
         return new Computed(raw.label(), outputs, raw.shifts(), tones, Map.of(), List.of(), raw.references());
     }
 
-    /** Closing prices of another symbol on the chart's bars, filling its history first when necessary. */
-    private double[] alignedClose(String other, String interval, List<Candle> candles, Long to) {
-        if (marketData != null) {
+    /** {@code values} with NaN appended up to {@code length} (the placeholder period has no value). */
+    private static double[] padded(double[] values, int length) {
+        if (values.length >= length) return values;
+        double[] result = java.util.Arrays.copyOf(values, length);
+        java.util.Arrays.fill(result, values.length, length, Double.NaN);
+        return result;
+    }
+
+    /**
+     * Closing prices of another symbol on the chart's bars. The live chart fills its history first when necessary;
+     * {@link ProviderPolicy#STORED_ONLY} reads stored candles only.
+     */
+    private double[] alignedClose(String other, String interval, List<Candle> candles, Long to, ProviderPolicy policy) {
+        if (marketData != null && policy == ProviderPolicy.REFRESH) {
             try {
                 marketData.loadCandlePage(other, interval, null, 1000);
             } catch (RuntimeException unavailable) {
@@ -211,7 +276,7 @@ public class ChartTechnicalIndicatorService {
     }
 
     private IndicatorConfigurationView view(Resolved item, Computed computed, List<Candle> candles, List<Long> future,
-                                            IndicatorBatchRequest request) {
+                                            IndicatorBatchRequest request, boolean causal) {
         IndicatorDefinition definition = item.definition();
         Long from = request.from();
         Long to = request.to();
@@ -266,14 +331,15 @@ public class ChartTechnicalIndicatorService {
         List<Double> references = new ArrayList<>(definition.references());
         references.addAll(computed.references());
         return new IndicatorConfigurationView(item.config().id(), definition.type(), computed.label(), definition.placement().name(),
-                item.values().asMap(), List.copyOf(series), List.copyOf(references), List.copyOf(markers), List.copyOf(shapes), null);
+                item.values().asMap(), List.copyOf(series), List.copyOf(references), List.copyOf(markers), List.copyOf(shapes), null,
+                causal);
     }
 
     private IndicatorConfigurationView errorView(Resolved item, String message) {
         IndicatorDefinition definition = item.definition();
         return new IndicatorConfigurationView(item.config().id(), definition.type(), definition.label().apply(item.values()),
                 definition.placement().name(), item.values().asMap(), List.of(), List.copyOf(definition.references()),
-                List.of(), List.of(), message);
+                List.of(), List.of(), message, false);
     }
 
     /** Indicators that read another indicator are computed after it; a cycle is rejected. */
@@ -303,10 +369,12 @@ public class ChartTechnicalIndicatorService {
         return ordered;
     }
 
-    private List<Object> cacheKey(String symbol, String interval, IndicatorBatchRequest request, boolean visibleRange, List<Resolved> resolved) {
+    private List<Object> cacheKey(String symbol, String interval, IndicatorBatchRequest request, boolean visibleRange,
+                                  List<Resolved> resolved, java.time.LocalDate asOf) {
         List<Object> key = new ArrayList<>();
         key.add(symbol);
         key.add(interval);
+        key.add(asOf == null ? "live" : asOf);
         // Error messages in the result are in the reader's language.
         key.add(org.example.stockwatch247.i18n.Messages.current().getLanguage());
         key.add(visibleRange ? request : new IndicatorBatchRequest(request.from(), request.to(), null, null, request.indicators()));
@@ -386,7 +454,13 @@ public class ChartTechnicalIndicatorService {
         IndicatorUnavailableException(String message) { super(message); }
     }
 
-    public record IndicatorBatchRequest(Long from, Long to, Long visibleFrom, Long visibleTo, List<IndicatorConfiguration> indicators) {
+    /** {@code asOf}: an ISO date; when present, the chart is a candle replay standing on that day (plan §4.1). */
+    public record IndicatorBatchRequest(Long from, Long to, Long visibleFrom, Long visibleTo, List<IndicatorConfiguration> indicators,
+                                        String asOf) {
+        public IndicatorBatchRequest(Long from, Long to, Long visibleFrom, Long visibleTo, List<IndicatorConfiguration> indicators) {
+            this(from, to, visibleFrom, visibleTo, indicators, null);
+        }
+
         public IndicatorBatchRequest(Long from, Long to, List<IndicatorConfiguration> indicators) {
             this(from, to, null, null, indicators);
         }
@@ -396,11 +470,16 @@ public class ChartTechnicalIndicatorService {
 
     public record IndicatorBatchView(String interval, List<IndicatorConfigurationView> indicators) { }
 
+    /**
+     * {@code causal}: the values at a bar never change as later bars arrive and none is drawn away from its own bar
+     * ({@link ChartIndicatorCausality}), so a candle replay may reveal them bar by bar; any other indicator is
+     * recalculated as of the replay day instead.
+     */
     @JsonInclude(JsonInclude.Include.NON_NULL)
     public record IndicatorConfigurationView(String id, String type, String label, String placement,
                                              Map<String, Object> parameters, List<SeriesView> series,
                                              List<Double> references, List<MarkerView> markers, List<ShapeView> shapes,
-                                             String error) { }
+                                             String error, boolean causal) { }
 
     public record SeriesView(String key, String label, String style, List<PointView> points) { }
 

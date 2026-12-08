@@ -476,6 +476,39 @@ public class MarketDataService {
     }
 
     /**
+     * A page of a candle replay standing on a past day: only candles before {@code cutoff} (see
+     * {@link CandleCompletionService#asOfCutoff}). The first page is read from storage alone, with no provider refresh,
+     * because nothing a provider adds today may be shown; paging further back still fills older history as
+     * {@link #loadCandlePage} does. The page has the same cursor and {@code hasMore} rules as a live page.
+     */
+    public CandlePage loadCandlePageAsOf(String rawSymbol, String rawInterval, Long beforeTimestamp, int requestedLimit,
+                                         long cutoff) {
+        String symbol = SecurityInputValidator.requireMarketSymbol(rawSymbol);
+        String interval = SecurityInputValidator.requireChartInterval(rawInterval);
+        Long before = SecurityInputValidator.requireBeforeTimestamp(beforeTimestamp);
+        int limit = Math.max(1, Math.min(1_000, requestedLimit));
+        long end = before == null ? cutoff : Math.min(before, cutoff);
+
+        CandleSyncResult syncResult = new CandleSyncResult(CandleSource.CACHE, 0, null);
+        if (before != null) {
+            List<Candle> cached = queryDescending(symbol, interval, end, limit + 1);
+            if (cached.size() <= limit && !historyStateStore.isEndReached(symbol, interval)) {
+                syncResult = syncHistoricalCandles(symbol, interval, cached.isEmpty() ? end : cached.getLast().getTimestamp(), limit);
+            }
+        }
+        List<Candle> descending = queryDescending(symbol, interval, end, limit + 1);
+        boolean moreCached = descending.size() > limit;
+        List<Candle> page = new ArrayList<>(descending.subList(0, Math.min(limit, descending.size())));
+        Collections.reverse(page);
+        boolean endReached = historyStateStore.isEndReached(symbol, interval);
+        boolean hasMore = moreCached || !endReached && (before != null || !page.isEmpty());
+        Long nextCursor = page.isEmpty() ? null : page.getFirst().getTimestamp();
+        String failure = syncResult.failureMessage() == null ? null
+                : org.example.stockwatch247.i18n.ServerMessages.translate(PUBLIC_FAILURE_MESSAGE);
+        return new CandlePage(List.copyOf(page), nextCursor, hasMore, syncResult.source(), failure);
+    }
+
+    /**
      * With stored candles to show, a slow or failing provider does not hold the chart: after a short
      * wait the stored page is returned and the refresh finishes in the background for the next load.
      * An empty cache has nothing to show, so it waits for the providers as before.
