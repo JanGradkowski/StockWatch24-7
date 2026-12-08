@@ -123,6 +123,8 @@
       this.anchorCache = { candles: null, length: -1, type: null, lastClose: null, anchors: [] };
       this.baselineFrame = null;
       this.repaintQueued = false;
+      // Candle replay's day (an ISO date) while the chart stands on it; null for the live chart.
+      this.replayDay = null;
       // Elliott and harmonic points, candlestick hit areas and the volume profile are HTML or their own canvas. The
       // price pane draws this view on every repaint, scale changes (invert, log, percentage) included, and they follow.
       const views = [{ zOrder: () => 'bottom', renderer: () => ({ draw: () => this.followRepaint() }) }];
@@ -499,6 +501,46 @@
       if (persist) this.indicatorManager?.setExtra('volume', enabled);
     }
 
+    // ---- candle replay: one bar more or less, drawn without setting the main series' data again
+
+    /** Adds a revealed bar (a server candle) after the newest one. Returns what it drew: {price, volume}. */
+    appendReplayBar(raw) {
+      if (!this.store.append(raw)) return { price: 0, volume: 0 };
+      const counts = { price: 0, volume: 0 };
+      if (this.priceSeries) {
+        // A chart type may colour or smooth a bar from the ones before it (Heikin Ashi, hollow candles): the newest
+        // point of the whole series is the one to add.
+        const points = StockWatchChartTypes.data(this.seriesType, this.store.bars(), priceColors());
+        const point = points[points.length - 1];
+        if (point && point.time === this.store.last().time) {
+          this.priceSeries.update(point);
+          counts.price = 1;
+        }
+      }
+      if (this.volumeSeries) {
+        const volume = this.store.volume()[this.store.volume().length - 1];
+        const theme = seriesThemeOptions();
+        this.volumeSeries.update({ time: volume.time, value: volume.value, color: volume.isUp ? theme.volumeUp : theme.volumeDown });
+        counts.volume = 1;
+      }
+      this.afterReplayBar();
+      return counts;
+    }
+
+    /** Takes back the newest bar, popping exactly what appendReplayBar drew for it. */
+    popReplayBar(counts) {
+      if (!this.store.popNewest()) return;
+      if (counts?.price) this.priceSeries?.pop(counts.price);
+      if (counts?.volume) this.volumeSeries?.pop(counts.volume);
+      this.afterReplayBar();
+    }
+
+    afterReplayBar() {
+      if (this.seriesType === 'baseline') this.scheduleBaselineUpdate();
+      if (this.splits.data.length) this.applySplitMarkers();
+      this.renderPriceOnlyChart();
+    }
+
     // ---- theme
 
     applyTheme(theme) {
@@ -640,7 +682,10 @@
       const container = priceOnly ? this.parts.priceOnlyContainer : this.parts.container;
       const light = root.StockWatchCharts.isLight();
       const styles = getComputedStyle(root.document.body);
-      const stamp = i18n().date(new Date(), { year: 'numeric', month: 'short', day: 'numeric' });
+      // In candle replay the image says which day the chart stands on, not today's date.
+      const stamp = this.replayDay
+        ? i18n().t('replay.imageHeader', i18n().date(new Date(`${this.replayDay}T00:00:00Z`), { year: 'numeric', month: 'short', day: 'numeric', timeZone: 'UTC' }))
+        : i18n().date(new Date(), { year: 'numeric', month: 'short', day: 'numeric' });
       const typeName = priceOnly ? ` · ${i18n().t(`sw.chartType.${this.chartType}`)}` : '';
       const legends = priceOnly ? [] : [...this.parts.stage.querySelectorAll('.ind-legend:not([hidden])')].map(legend => ({
         top: parseFloat(legend.style.top) || 0,

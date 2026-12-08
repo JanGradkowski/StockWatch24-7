@@ -81,6 +81,8 @@ jobs:
       - name: Run frontend tests
         env:
           PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: "1"
+          # The candle replay look-ahead test runs 150 random sequences locally; CI runs the plan's 500.
+          REPLAY_SEQUENCES: "500"
         run: |
           npm ci --no-audit --no-fund
           npm test

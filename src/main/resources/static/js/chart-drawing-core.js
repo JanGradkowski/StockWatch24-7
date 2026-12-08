@@ -562,6 +562,9 @@
             this.sent = new Map();
             this.pending = readLocal(this.pendingKey(), {}) || {};
             this.retryTimer = null;
+            // The flush under way, and the one waiting for it.
+            this.flushing = null;
+            this.flushQueued = null;
             this.loading = null;
             this.subscribers = new Set();
             window.addEventListener('online', () => this.flush());
@@ -672,7 +675,23 @@
             return this.flush();
         }
 
-        async flush() {
+        /**
+         * Sends the pending changes, one flush at a time: a call while one is under way waits for it and then sends
+         * what is still pending, so a drawing is never sent twice at once (the second PUT would carry an old version).
+         */
+        flush() {
+            if (this.flushing) {
+                this.flushQueued ||= this.flushing.then(() => {
+                    this.flushQueued = null;
+                    return this.flush();
+                });
+                return this.flushQueued;
+            }
+            this.flushing = this.sendPending().finally(() => { this.flushing = null; });
+            return this.flushing;
+        }
+
+        async sendPending() {
             const entries = Object.entries(this.pending);
             if (!entries.length) return {status: 'saved'};
             let failed = false;

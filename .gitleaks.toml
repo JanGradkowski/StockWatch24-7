@@ -10,4 +10,6 @@ regexes = [
     '''GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ''',
     # RFC 8291 Appendix A auth secret, used by WebPushCryptoTest.
     '''BTBZMqHH6r4Tts7J_aSIgg''',
+    # Keyboard shortcuts in aria-keyshortcuts (the candle replay bar): "key" plus a value reads as an API key.
+    '''^Shift\+Arrow(?:Left|Right|Up|Down)$''',
 ]

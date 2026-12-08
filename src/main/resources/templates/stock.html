@@ -279,6 +279,9 @@
         <!-- Phones only: the drawing tools fold away so the chart gets the full width. -->
         <button id="drawingRailToggle" type="button" class="chart-icon-button chart-rail-toggle" aria-expanded="false" aria-controls="drawingToolbarHost"
                 title="Drawing tools" th:title="#{stock.drawingTools}" aria-label="Drawing tools" th:aria-label="#{stock.drawingTools}" data-chart-icon="draw"></button>
+        <button th:if="${chartFeatures?.replay()}" id="candleReplayButton" type="button" class="chart-icon-button" aria-pressed="false"
+                aria-controls="candleReplayBar" title="Candle replay" th:title="#{js.replay.start}" aria-label="Candle replay" th:aria-label="#{js.replay.start}"
+                data-chart-icon="replay"></button>
         <button id="dataWindowToggle" type="button" class="chart-icon-button" aria-pressed="false" title="Data window" th:title="#{stock.dataWindow}" aria-label="Data window" th:aria-label="#{stock.dataWindow}" data-chart-icon="data"></button>
         <details id="chartImageMenu" class="chart-control-menu chart-image-menu">
           <summary id="chartImageButton" class="chart-icon-button" title="Save chart image" th:title="#{stock.screenshot}" aria-label="Save chart image" th:aria-label="#{stock.screenshot}" data-chart-icon="camera"></summary>
@@ -416,6 +419,58 @@
       </div>
     </div>
     <div class="chart-footer-bar">
+      <!-- Candle replay (charts.replay.enabled): first the start-day picker, then the player, in place of the date ranges. -->
+      <div th:if="${chartFeatures?.replay()}" id="candleReplayBar" class="chart-replay-bar" role="toolbar"
+           aria-label="Candle replay" th:aria-label="#{js.replay.title}" data-state="off" hidden>
+        <form id="candleReplayPicker" class="chart-replay-picker">
+          <span class="chart-replay-prompt" th:text="#{js.replay.choose}">Choose a start date or click a candle</span>
+          <label class="chart-replay-date">
+            <span class="visually-hidden" th:text="#{js.replay.startDate}">Start date</span>
+            <input id="candleReplayDate" type="date" required>
+          </label>
+          <button type="submit" class="chart-range-button chart-replay-primary" th:text="#{js.replay.startButton}">Start candle replay</button>
+          <button id="candleReplayCancel" type="button" class="chart-range-button" th:text="#{common.cancel}">Cancel</button>
+        </form>
+        <div class="chart-replay-player">
+          <div class="chart-replay-controls">
+            <button id="candleReplayExit" type="button" class="chart-icon-button" title="Exit candle replay" th:title="#{js.replay.exit}"
+                    aria-label="Exit candle replay" th:aria-label="#{js.replay.exit}" data-chart-icon="close"></button>
+            <details id="candleReplayJump" class="chart-control-menu chart-replay-jump">
+              <summary class="chart-range-button" th:text="#{js.replay.jump}">Jump to date</summary>
+              <form id="candleReplayJumpForm" class="chart-control-menu-panel chart-replay-jump-panel">
+                <label>
+                  <span class="visually-hidden" th:text="#{js.replay.jump}">Jump to date</span>
+                  <input id="candleReplayJumpDate" type="date" required>
+                </label>
+                <button type="submit" class="chart-range-button chart-replay-primary" th:text="#{js.replay.jumpButton}">Jump</button>
+              </form>
+            </details>
+            <button id="candleReplayPrevious" type="button" class="chart-icon-button" title="Previous candle (Shift+←)" th:title="#{js.replay.previousTitle}"
+                    aria-label="Previous candle" th:aria-label="#{js.replay.previous}" aria-keyshortcuts="Shift+ArrowLeft" data-chart-icon="stepBack"></button>
+            <button id="candleReplayPlay" type="button" class="chart-icon-button chart-replay-play" aria-pressed="false" title="Play (Shift+↓)" th:title="#{js.replay.playTitle}"
+                    aria-label="Play" th:aria-label="#{js.replay.play}" aria-keyshortcuts="Shift+ArrowDown" data-chart-icon="play"></button>
+            <button id="candleReplayNext" type="button" class="chart-icon-button" title="Next candle (Shift+→)" th:title="#{js.replay.nextTitle}"
+                    aria-label="Next candle" th:aria-label="#{js.replay.next}" aria-keyshortcuts="Shift+ArrowRight" data-chart-icon="stepForward"></button>
+            <label class="chart-replay-speed" title="Candles per second" th:title="#{js.replay.speedTitle}">
+              <span class="visually-hidden" th:text="#{js.replay.speed}">Speed</span>
+              <select id="candleReplaySpeed">
+                <option value="1" selected>1×</option>
+                <option value="2">2×</option>
+                <option value="3">3×</option>
+                <option value="5">5×</option>
+                <option value="10">10×</option>
+              </select>
+            </label>
+          </div>
+          <p id="candleReplayDay" class="chart-replay-day"></p>
+          <span id="candleReplayAnnounce" class="visually-hidden" aria-live="polite"></span>
+          <div class="chart-replay-end">
+            <span id="candleReplayMessage" class="chart-replay-message" role="status"></span>
+            <button id="candleReplayRetry" type="button" class="chart-range-button" hidden th:text="#{js.replay.retry}">Retry</button>
+            <button id="candleReplayLive" type="button" class="chart-range-button chart-replay-live" th:text="#{js.replay.backToLive}">Back to live</button>
+          </div>
+        </div>
+      </div>
       <div class="chart-range-presets" role="group" aria-label="Date range" th:aria-label="#{stock.rangeAria}">
         <button type="button" class="chart-range-button" data-chart-range="1M" th:text="#{stock.range.1M}">1M</button>
         <button type="button" class="chart-range-button" data-chart-range="3M" th:text="#{stock.range.3M}">3M</button>
@@ -990,6 +1045,18 @@
       </div>
     </form>
   </dialog>
+  <dialog th:if="${chartFeatures?.replay()}" id="candleReplayKeepDialog" class="unsaved-alert-dialog chart-replay-keep-dialog"
+          aria-labelledby="candleReplayKeepTitle" aria-describedby="candleReplayKeepCount">
+    <form method="dialog" class="unsaved-alert-dialog-content">
+      <h2 id="candleReplayKeepTitle" th:text="#{js.replay.keepTitle}">Keep the drawings made during candle replay?</h2>
+      <p id="candleReplayKeepCount"></p>
+      <div class="unsaved-alert-dialog-actions">
+        <button type="submit" value="stay" class="btn-secondary" th:text="#{js.replay.stay}">Stay in replay</button>
+        <button type="submit" value="discard" class="unsaved-alert-discard-btn" th:text="#{js.replay.discard}">Discard drawings</button>
+        <button type="submit" value="keep" class="btn-accent" th:text="#{js.replay.keep}">Keep drawings</button>
+      </div>
+    </form>
+  </dialog>
   <dialog id="unsavedAlertDialog" class="unsaved-alert-dialog" aria-labelledby="unsavedAlertTitle">
     <div class="unsaved-alert-dialog-content">
       <span class="unsaved-alert-kicker" th:text="#{stock.unsavedKicker}">Unsaved changes</span>
@@ -1055,6 +1122,10 @@
 <script th:src="@{/js/chart-snapshot.js}"></script>
 <script th:src="@{/js/chart-candle-store.js}"></script>
 <script th:src="@{/js/chart-instance.js}"></script>
+<th:block th:if="${chartFeatures?.replay()}">
+<script th:src="@{/js/chart-replay.js}"></script>
+<script th:src="@{/js/stock-replay.js}"></script>
+</th:block>
 <script th:src="@{/js/stock-workspace.js}"></script>
 </body>
 </html>
