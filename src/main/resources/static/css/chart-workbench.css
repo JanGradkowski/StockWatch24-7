@@ -1670,3 +1670,157 @@ span.ind-legend-name {
         display: none;
     }
 }
+
+/* ---- candle replay: the picker, then the player, in place of the date ranges (stock-replay.js) */
+
+.chart-wrapper.is-candle-replay .chart-range-presets {
+    display: none;
+}
+
+.chart-replay-bar {
+    display: flex;
+    flex: 1 1 100%;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px 12px;
+    padding: 6px 8px;
+    border: 1px solid var(--glass-border-bright);
+    border-radius: 10px;
+    background: var(--wb-active);
+}
+
+.chart-replay-bar[hidden],
+.chart-replay-bar[data-state="selecting"] .chart-replay-player,
+.chart-replay-bar:not([data-state="selecting"]) .chart-replay-picker {
+    display: none;
+}
+
+.chart-replay-picker,
+.chart-replay-player,
+.chart-replay-controls,
+.chart-replay-end {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px;
+}
+
+.chart-replay-player {
+    flex: 1 1 auto;
+    gap: 6px 14px;
+}
+
+.chart-replay-end {
+    margin-left: auto;
+}
+
+.chart-replay-prompt,
+.chart-replay-day {
+    margin: 0;
+    color: var(--text-color);
+    font-size: var(--fs-sm);
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+}
+
+.chart-replay-message {
+    color: var(--text-soft);
+    font-size: var(--fs-sm);
+}
+
+.chart-replay-bar[data-state="error"] .chart-replay-message {
+    color: var(--danger-color, #ff647c);
+}
+
+.chart-replay-bar input,
+.chart-replay-speed select {
+    min-height: 32px;
+    padding: 2px 6px;
+    border: 1px solid var(--glass-border);
+    border-radius: 6px;
+    background: var(--surface-soft);
+    color: var(--text-color);
+    font: inherit;
+    font-size: var(--fs-sm);
+    color-scheme: dark;
+}
+
+:root[data-theme="light"] .chart-replay-bar input,
+:root[data-theme="light"] .chart-replay-speed select {
+    color-scheme: light;
+}
+
+.chart-replay-bar .chart-range-button {
+    min-height: 32px;
+    border-color: var(--glass-border);
+}
+
+.chart-replay-bar .chart-replay-primary {
+    border-color: var(--primary-color);
+    color: var(--primary-color);
+    font-weight: 600;
+}
+
+.chart-replay-bar .chart-replay-play[aria-pressed="true"] {
+    border-color: var(--primary-color);
+    color: var(--primary-color);
+}
+
+.chart-replay-bar .chart-icon-button:disabled,
+.chart-replay-bar .chart-range-button:disabled,
+.chart-icon-button:disabled {
+    cursor: not-allowed;
+    opacity: 0.45;
+}
+
+.chart-replay-jump > summary {
+    display: inline-flex;
+    align-items: center;
+    list-style: none;
+}
+
+.chart-replay-jump > summary::-webkit-details-marker {
+    display: none;
+}
+
+.chart-replay-jump-panel {
+    display: flex;
+    gap: 6px;
+    padding: 8px;
+}
+
+/* While replaying, analysis that would show later prices gives way to a note. */
+.stock-page.is-candle-replay #technicalAnalysisWorkspacePanel > :not(.candle-replay-placeholder),
+.stock-page.is-candle-replay #tickerAlertsWorkspacePanel > :not(.candle-replay-placeholder) {
+    display: none !important;
+}
+
+.candle-replay-placeholder {
+    margin: 0;
+    padding: 18px 16px;
+    border: 1px dashed var(--glass-border-bright);
+    border-radius: 12px;
+    color: var(--text-soft);
+    font-size: var(--fs-sm);
+    line-height: 1.5;
+}
+
+/* Phones: the player takes two rows with 44px targets. */
+@media (max-width: 768px) {
+    .chart-replay-bar .chart-icon-button,
+    .chart-replay-bar .chart-range-button,
+    .chart-replay-bar input,
+    .chart-replay-speed select {
+        min-width: 44px;
+        min-height: 44px;
+    }
+
+    .chart-replay-player {
+        flex-direction: column;
+        align-items: stretch;
+    }
+
+    .chart-replay-end {
+        margin-left: 0;
+    }
+}

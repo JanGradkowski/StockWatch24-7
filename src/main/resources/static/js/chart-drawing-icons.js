@@ -117,10 +117,16 @@
         camera: ['M2 6h3l1.5-2h5L13 6h3v9H2z', 'M9 8a2.5 2.5 0 1 0 0 5a2.5 2.5 0 1 0 0-5z'],
         fullscreen: ['M2 6V2h4', 'M12 2h4v4', 'M16 12v4h-4', 'M6 16H2v-4'],
         dataWindow: ['M3 3h12v12H3z', 'M3 7h12', 'M7 7v8'],
+        // Candle replay: a rewind arc around a candle, and the player's buttons.
+        replay: ['M3 9a6 6 0 1 0 2-4.5', 'M2 2v3.5h3.5', 'M9 6v6', 'M7.5 7.5h3v3h-3z'],
+        play: ['M5 3l10 6-10 6z'],
+        pause: ['M5 3h3v12H5zM10 3h3v12h-3z'],
+        stepForward: ['M3 4l8 5-8 5z', 'M14 4v10'],
+        stepBack: ['M15 4l-8 5 8 5z', 'M4 4v10'],
         favorites: ['M9 2l2.1 4.6 5 .5-3.8 3.4 1.1 5-4.4-2.6-4.4 2.6 1.1-5L1.9 7.1l5-.5z', 'M2 17h14']
     };
 
-    const FILLED = new Set(['cursor', 'arrowMarker', 'arrowMarkUp', 'arrowMarkDown', 'flagMark']);
+    const FILLED = new Set(['cursor', 'arrowMarker', 'arrowMarkUp', 'arrowMarkDown', 'flagMark', 'play', 'pause', 'stepForward', 'stepBack']);
     const SVG = 'http://www.w3.org/2000/svg';
 
     function icon(name, size = 18) {

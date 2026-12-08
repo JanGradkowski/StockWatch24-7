@@ -451,6 +451,38 @@
         return catalogRequest;
     }
 
+    // Candle replay: a revealed bar's points join a view, and a step back takes the same number off again.
+    const MARKER_COUNT = '#markers';
+
+    function appendRevealed(view, item) {
+        const added = {};
+        (item.series || []).forEach(series => {
+            const target = (view.series || []).find(entry => entry.key === series.key);
+            if (!target) return;
+            const last = target.points.length ? target.points[target.points.length - 1].timestamp : -Infinity;
+            const fresh = (series.points || []).filter(point => point.timestamp > last);
+            if (!fresh.length) return;
+            target.points = [...target.points, ...fresh];
+            added[series.key] = fresh.length;
+        });
+        if ((item.markers || []).length) {
+            view.markers = [...(view.markers || []), ...item.markers];
+            added[MARKER_COUNT] = item.markers.length;
+        }
+        return added;
+    }
+
+    function removeRevealed(view, added) {
+        Object.entries(added || {}).forEach(([key, count]) => {
+            if (key === MARKER_COUNT) {
+                view.markers = (view.markers || []).slice(0, Math.max(0, (view.markers || []).length - count));
+                return;
+            }
+            const target = (view.series || []).find(entry => entry.key === key);
+            if (target) target.points = target.points.slice(0, Math.max(0, target.points.length - count));
+        });
+    }
+
     class IndicatorManager {
         /**
          * @param options.chart the price chart (panes are added to it)
@@ -502,6 +534,12 @@
             this.dataWindow = null;
             this.volumeSeries = null;
             this.mapper = null;
+            // Candle replay: the day the chart stands on (an ISO date, null when live), the day each view was
+            // calculated as of, and the page's revealed steps after a day (to bring a late answer up to date).
+            this.replayDay = null;
+            this.viewAsOf = new Map();
+            this.replayStepsAfter = null;
+            this.replaySetDataCount = 0;
             this.ready = this.init();
             this.onCrosshair = param => { this.crosshair = param?.time ? param : null; this.updateLegendValues(); };
             this.chart.subscribeCrosshairMove(this.onCrosshair);
@@ -650,6 +688,7 @@
             this.rememberRecent(type);
             this.changed();
             this.refresh(0);
+            this.onCalculationsChanged?.();
             return config;
         }
 
@@ -659,9 +698,11 @@
             this.indicators = this.indicators.filter(item => item.id !== id);
             this.clearVisuals(id);
             this.views.delete(id);
+            this.viewAsOf.delete(id);
             this.syncPanes();
             this.changed();
             this.refresh(0);
+            this.onCalculationsChanged?.();
         }
 
         find(id) { return this.indicators.find(item => item.id === id) || null; }
@@ -671,7 +712,12 @@
             if (!config) return;
             mutator(config);
             this.changed();
-            if (refetch) this.refresh(0); else this.renderIndicator(config);
+            if (refetch) {
+                this.refresh(0);
+                this.onCalculationsChanged?.();
+            } else {
+                this.renderIndicator(config);
+            }
         }
 
         toggle(id) {
@@ -682,7 +728,10 @@
             this.syncPanes();
             this.renderIndicator(config);
             // Hidden indicators are not recalculated, so a shown one fetches fresh values.
-            if (config.visible) this.refresh(0);
+            if (config.visible) {
+                this.refresh(0);
+                this.onCalculationsChanged?.();
+            }
         }
 
         visibleOnInterval(config) {
@@ -700,6 +749,7 @@
             this.interval = interval;
             this.indicators.forEach(config => this.clearVisuals(config.id));
             this.views.clear();
+            this.viewAsOf.clear();
             this.renderLegends();
         }
 
@@ -707,6 +757,9 @@
         dataChanged() {
             const times = (this.candles() || []).map(candle => candle.timestamp ?? window.StockWatchDrawing?.toSeconds(candle.time)).filter(finite);
             this.mapper = window.StockWatchDrawing ? new window.StockWatchDrawing.TimeMapper(times) : null;
+            // The price row shows the newest candle now, not when the indicators come back (in candle replay the old
+            // newest candle can be a later day's).
+            this.updateLegendValues();
             this.refresh(80);
         }
 
@@ -744,23 +797,12 @@
                 this.renderLegends();
                 return;
             }
-            // Indicators that read another indicator need it in the same request.
-            const needed = new Set(configs.map(config => config.id));
-            let added = true;
-            while (added) {
-                added = false;
-                this.indicators.forEach(config => {
-                    if (!needed.has(config.id)) return;
-                    Object.values(config.inputs || {}).forEach(value => {
-                        const match = String(value).match(/^ind:([^:]+):/);
-                        if (match && !needed.has(match[1]) && this.find(match[1])) { needed.add(match[1]); added = true; }
-                    });
-                });
-            }
-            const requested = this.indicators.filter(config => needed.has(config.id));
+            const requested = this.withSources(configs);
             const sequence = visibleOnly ? ++this.visibleSequence : ++this.requestSequence;
             const interval = this.interval;
             const visible = this.visibleTimes();
+            // In candle replay the server calculates as of the replay's day and sees no later bar.
+            const asOf = this.replayDay;
             this.loading = true;
             this.renderLegends();
             try {
@@ -770,16 +812,27 @@
                     body: JSON.stringify({
                         from: candles[0].timestamp, to: candles[candles.length - 1].timestamp,
                         visibleFrom: visible.from, visibleTo: visible.to,
-                        indicators: requested.map(config => ({id: config.id, type: config.type, parameters: this.inputValues(config)}))
+                        indicators: this.requestBody(requested),
+                        ...(asOf ? {asOf} : {})
                     })
                 });
                 const body = await response.json().catch(() => ({}));
                 if (sequence !== (visibleOnly ? this.visibleSequence : this.requestSequence) || interval !== this.interval) return;
+                // Replay started or ended meanwhile, or stepped back past the day these values stand on: not for this chart.
+                if ((asOf === null) !== (this.replayDay === null) || (asOf && asOf > this.replayDay)) {
+                    this.loading = false;
+                    this.renderLegends();
+                    return;
+                }
                 if (!response.ok) {
                     const message = body.error || body.message || body.detail || i18n.t('ind.status.failed');
                     requested.forEach(config => { config.error = message; });
                     this.loading = false;
                     this.renderLegends();
+                    return;
+                }
+                if (asOf) {
+                    this.applyReplayViews(body.indicators, asOf);
                     return;
                 }
                 (body.indicators || []).forEach(view => {
@@ -796,6 +849,184 @@
                 requested.forEach(config => { config.error = i18n.t('ind.status.failed'); });
             }
             this.renderLegends();
+        }
+
+        /** `configs` and the indicators they read: those need to be in the same request. */
+        withSources(configs) {
+            const needed = new Set(configs.map(config => config.id));
+            let added = true;
+            while (added) {
+                added = false;
+                this.indicators.forEach(config => {
+                    if (!needed.has(config.id)) return;
+                    Object.values(config.inputs || {}).forEach(value => {
+                        const match = String(value).match(/^ind:([^:]+):/);
+                        if (match && !needed.has(match[1]) && this.find(match[1])) { needed.add(match[1]); added = true; }
+                    });
+                });
+            }
+            return this.indicators.filter(config => needed.has(config.id));
+        }
+
+        requestBody(configs) {
+            return configs.map(config => ({id: config.id, type: config.type, parameters: this.inputValues(config)}));
+        }
+
+        // ---- candle replay (docs/charting-multichart-replay-sharing-plan.md §2.4, §8)
+
+        /** Candle replay stands on `day` (an ISO date) from now on, or ends (null). */
+        setReplayDay(day) {
+            const was = this.replayDay;
+            this.replayDay = day || null;
+            if (!this.replayDay) this.viewAsOf.clear();
+            if (Boolean(was) !== Boolean(this.replayDay)) this.renderLegends();
+        }
+
+        /** The indicators to calculate in replay: shown on this interval and known to the catalog. */
+        replayConfigs() {
+            return this.indicators.filter(config => this.visibleOnInterval(config) && this.definition(config.type));
+        }
+
+        /**
+         * Indicators whose values do not stand on `day`: not loaded yet, hidden after a step back, or not causal and
+         * calculated as of another day. The page recalculates them at most every 2 s.
+         */
+        replayStaleIds(day = this.replayDay) {
+            return this.replayConfigs().filter(config => {
+                const view = this.views.get(config.id);
+                if (!view) return true;
+                return !view.error && this.viewAsOf.get(config.id) !== day;
+            }).map(config => config.id);
+        }
+
+        /**
+         * Views calculated as of `asOf`. When the replay has moved on since the request went out, causal views take the
+         * points of the bars revealed after `asOf`, so they stand on the current day; the others stay as of `asOf` until
+         * the next recalculation.
+         */
+        applyReplayViews(views, asOf) {
+            const later = this.replayDay && asOf < this.replayDay ? (this.replayStepsAfter?.(asOf) || []) : [];
+            const rendered = [];
+            (views || []).forEach(view => {
+                const config = this.find(view.id);
+                if (!config) return;
+                config.error = view.error || null;
+                let at = asOf;
+                if (!view.error && view.causal) {
+                    for (const step of later) {
+                        const item = (step.indicators || []).find(entry => entry.id === view.id);
+                        if (!item) break;
+                        appendRevealed(view, item);
+                        at = step.day;
+                    }
+                }
+                this.views.set(view.id, view);
+                this.viewAsOf.set(view.id, at);
+                rendered.push(config);
+            });
+            this.loading = false;
+            this.syncPanes();
+            rendered.forEach(config => this.renderIndicator(config));
+            this.renderLegends();
+        }
+
+        /**
+         * One revealed bar: its causal values join their views and are drawn. Returns what was added, per indicator, so
+         * unrevealStep can take exactly that back.
+         */
+        revealStep(indicators, day) {
+            const counts = {};
+            (indicators || []).forEach(item => {
+                const config = this.find(item.id);
+                const view = this.views.get(item.id);
+                if (!config || !view || view.error || !view.causal) return;
+                // Only a view standing on the day before this step goes on with it. One calculated as of an earlier day
+                // would get a gap; it waits for its recalculation as of the new day instead.
+                const previous = this.viewAsOf.get(item.id) ?? null;
+                if (!previous || previous !== this.replayDay || previous >= day) return;
+                const added = appendRevealed(view, item);
+                this.viewAsOf.set(item.id, day);
+                counts[item.id] = {added, previous};
+                this.drawRevealed(config, added, false);
+            });
+            this.updateLegendValues();
+            return counts;
+        }
+
+        /** A step back to `day`: takes back what revealStep added, and hides values calculated after `day`. */
+        unrevealStep(counts, day) {
+            Object.entries(counts || {}).forEach(([id, record]) => {
+                const config = this.find(id);
+                const view = this.views.get(id);
+                if (!config || !view) return;
+                removeRevealed(view, record.added);
+                if (record.previous) this.viewAsOf.set(id, record.previous); else this.viewAsOf.delete(id);
+                this.drawRevealed(config, record.added, true);
+            });
+            // Values calculated as of a later day may rest on bars no longer shown (a non-causal indicator repaints).
+            this.emptyViews([...this.viewAsOf].filter(([, asOf]) => asOf > day).map(([id]) => id));
+            this.updateLegendValues();
+        }
+
+        /**
+         * The chart reloads as of `day` (a start, a jump, another interval). Values from the live chart, or calculated
+         * as of a later day, would show what the replay has not reached; they are emptied until the answer as of `day`.
+         */
+        hideReplayViewsAfter(day) {
+            this.emptyViews([...this.views].filter(([id, view]) => !view.error && !view.empty && !(this.viewAsOf.get(id) <= day))
+                .map(([id]) => id));
+        }
+
+        /** Empties views until their next calculation; each view stays, so its pane keeps its place. */
+        emptyViews(ids) {
+            ids.forEach(id => {
+                this.clearVisuals(id);
+                this.views.set(id, {id, type: this.find(id)?.type, series: [], markers: [], shapes: [], references: [], causal: false, empty: true});
+                this.viewAsOf.delete(id);
+            });
+            if (ids.length) this.renderLegends();
+        }
+
+        /**
+         * Draws a step's points, or takes them back: lines and histograms add or pop their newest points; lines on the
+         * price scale, fills, zones, markers and outputs with gaps are drawn again from the view.
+         */
+        drawRevealed(config, added, removing) {
+            const visuals = this.visuals.get(config.id);
+            const view = this.views.get(config.id);
+            const definition = this.definition(config.type);
+            if (!visuals || !view || !definition || !Object.keys(added).length) return;
+            const plain = !(definition.fills || []).length && !definition.zones && !(view.shapes || []).length
+                && !(definition.outputs || []).some(spec => spec.style === 'MARKERS' || spec.breaks);
+            if (!plain || added[MARKER_COUNT]) {
+                this.renderIndicator(config);
+                this.replaySetDataCount++;
+                return;
+            }
+            const byKey = new Map((view.series || []).map(series => [series.key, series]));
+            visuals.outputs.forEach((series, key) => {
+                const count = added[key];
+                const spec = definition.outputs.find(output => output.key === key);
+                const data = byKey.get(key);
+                if (!count || !spec || !data) return;
+                const style = this.outputStyle(config, spec);
+                if (series.reanchor || typeof series.update !== 'function' || typeof series.pop !== 'function') {
+                    series.setData(this.seriesData(config, spec, data, style, []));
+                    this.replaySetDataCount++;
+                } else if (removing) {
+                    series.pop(count);
+                } else {
+                    // Colours that compare with the previous value need it, so the last point before the new ones comes too.
+                    this.seriesData(config, spec, {points: data.points.slice(-(count + 1))}, style, []).slice(-count)
+                        .forEach(item => series.update(item));
+                }
+            });
+        }
+
+        /** The candles changed by a revealed bar: times map to bars again, and nothing is fetched. */
+        replayBarsChanged() {
+            const times = (this.candles() || []).map(candle => candle.timestamp ?? window.StockWatchDrawing?.toSeconds(candle.time)).filter(finite);
+            this.mapper = window.StockWatchDrawing ? new window.StockWatchDrawing.TimeMapper(times) : null;
         }
 
         // ---- panes
@@ -1356,6 +1587,11 @@
             row.append(name, values, controls);
             if (config.error) row.append(element('span', {className: 'ind-legend-error', text: config.error}));
             else if (config.visible && this.awaitsVolume(config)) row.append(element('span', {className: 'ind-legend-note', text: i18n.t('ind.status.volumeOff')}));
+            // In candle replay values that could change with later bars are recalculated when the replay rests.
+            else if (config.visible && this.replayDay
+                    && (this.views.has(config.id) ? this.views.get(config.id).causal !== true : !this.loading)) {
+                row.append(element('span', {className: 'ind-legend-note', text: i18n.t('replay.updatesWhenPaused')}));
+            }
             else if (this.loading && !this.views.has(config.id)) row.append(element('span', {className: 'ind-legend-loading', text: i18n.t('ind.status.loading')}));
             return row;
         }

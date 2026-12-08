@@ -90,8 +90,9 @@
    * - latestDay: the newest day a replay may stand on (yesterday), ISO
    * - load(D): reloads the chart as of D (candles, splits, indicators); resolves when drawn
    * - reveal({asOf, until}): resolves to one RevealedSlot ({bars, indicators, nonCausal, through, truncated})
-   * - view: {append(step) → counts, remove(counts)}: draws a step and undoes exactly what it drew
+   * - view: {append(step) → counts, remove(counts, D)}: draws a step and undoes exactly what it drew (D: the day after)
    * - recalculate(D): recalculates the non-causal indicators as of D
+   * - needsRecalculation(): optional; true while some values do not stand on D yet (late answers, a step back)
    * - onChange(snapshot), clock(), setTimer(fn, ms), clearTimer(id)
    */
   class ReplayController {
@@ -117,6 +118,8 @@
       this.waiting = false;
       this.error = null;
       this.startDay = null;
+      // A new start or a new buffer: answers to older requests are dropped.
+      this.generation = (this.generation || 0) + 1;
       this.nonCausal = [];
       this.cancelTimers();
       this.recalculation = {lastAt: -Infinity, timer: null, running: false, pending: false};
@@ -157,18 +160,20 @@
       if (!Number.isFinite(dayStart(day))) throw new Error('Invalid replay date.');
       if (day > this.options.latestDay) day = this.options.latestDay;
       this.reset();
+      // A later start (another interval, Retry, a jump, even to the same day) or an exit supersedes this one.
+      const generation = this.generation;
       this.day = day;
       this.startDay = day;
       this.set('loading');
       try {
         await this.options.load(day);
-        if (this.day !== day) return;
+        if (generation !== this.generation) return;
         this.fetchedThrough = day;
         await this.refill();
-        if (this.day !== day || this.state !== 'loading') return;
+        if (generation !== this.generation || this.state !== 'loading') return;
         this.set(this.buffer.length || !this.exhausted ? 'paused' : 'ended');
       } catch (failure) {
-        if (this.day !== day) return;
+        if (generation !== this.generation) return;
         this.error = 'load';
         this.set('error');
       }
@@ -190,6 +195,31 @@
       this.set('off');
     }
 
+    // The indicators changed: bars fetched ahead carry the old set's values, so they are fetched again from D. After a
+    // failed load there is no chart as of D to go on from: Retry or another day loads it.
+    rebuffer() {
+      if (!['paused', 'playing', 'ended', 'error'].includes(this.state) || this.error === 'load') return Promise.resolve();
+      this.stopPlaying();
+      this.generation++;
+      this.refilling = null;
+      this.refillError = null;
+      this.buffer = [];
+      this.exhausted = false;
+      this.fetchedThrough = this.day;
+      if (this.state === 'error') this.state = 'paused';
+      this.error = null;
+      this.emit();
+      this.scheduleRecalculation();
+      return this.refill();
+    }
+
+    // The steps revealed after `day`, oldest first: what a late answer calculated as of `day` has not seen. Empty when
+    // the chart did not step on from `day` since it last loaded (the answer was asked for before a jump).
+    stepsAfter(day) {
+      const from = this.history.findIndex(record => record.day === day);
+      return from < 0 ? [] : this.history.slice(from).map(record => record.step);
+    }
+
     // Fetches the next bars when the buffer runs low. One request at a time; the server caps it at 60 bars and says
     // through which day it computed them, where the next request starts.
     refill() {
@@ -202,21 +232,21 @@
       }
       const wanted = Math.max(1, BUFFER_BARS - this.buffer.length);
       const until = [addDays(asOf, spanDays(this.interval, wanted)), this.options.latestDay].sort()[0];
-      const generation = this.startDay;
+      const generation = this.generation;
       this.refilling = Promise.resolve(this.options.reveal({asOf, until})).then(slot => {
-        if (generation !== this.startDay || this.state === 'off') return;
+        if (generation !== this.generation || this.state === 'off') return;
         this.refillError = null;
         this.nonCausal = Array.isArray(slot.nonCausal) ? slot.nonCausal : [];
         this.buffer.push(...steps(slot));
         this.fetchedThrough = slot.through || until;
         if (!slot.truncated && this.fetchedThrough >= this.options.latestDay) this.exhausted = true;
       }, failure => {
-        if (generation !== this.startDay) return;
+        if (generation !== this.generation) return;
         this.refillError = failure || new Error('reveal failed');
       }).finally(() => {
-        if (generation === this.startDay) this.refilling = null;
+        if (generation === this.generation) this.refilling = null;
       }).then(() => {
-        if (generation !== this.startDay || this.state === 'off') return;
+        if (generation !== this.generation || this.state === 'off') return;
         // A request that brought no bars (a holiday stretch) moves the start on; ask again.
         if (!this.refillError && this.buffer.length < REFILL_BELOW && !this.exhausted && this.fetchedThrough > asOf) {
           return this.refill();
@@ -282,7 +312,7 @@
       if (!this.history.length || this.state === 'off' || this.state === 'selecting' || this.state === 'loading') return false;
       if (this.state === 'playing') this.pause();
       const record = this.history.pop();
-      this.options.view.remove(record.counts);
+      this.options.view.remove(record.counts, record.day);
       this.buffer.unshift(record.step);
       this.day = record.day;
       if (this.state === 'ended' || this.state === 'error') this.state = 'paused';
@@ -354,7 +384,8 @@
 
     // At most one recalculation every 2 s, sent on the trailing edge for the D current at that moment.
     scheduleRecalculation() {
-      if (typeof this.options.recalculate !== 'function' || !this.nonCausal.length) return;
+      if (typeof this.options.recalculate !== 'function') return;
+      if (!this.nonCausal.length && !(typeof this.options.needsRecalculation === 'function' && this.options.needsRecalculation())) return;
       const recalculation = this.recalculation;
       recalculation.pending = true;
       if (recalculation.timer != null || recalculation.running) return;
@@ -371,7 +402,7 @@
       recalculation.lastAt = this.clock();
       const generation = this.startDay;
       Promise.resolve().then(() => this.options.recalculate(this.day)).catch(() => {}).finally(() => {
-        if (generation !== this.startDay) return;
+        if (generation !== this.startDay || this.recalculation !== recalculation) return;
         recalculation.running = false;
         if (recalculation.pending) {
           const wait = Math.max(0, recalculation.lastAt + RECALCULATE_EVERY_MS - this.clock());

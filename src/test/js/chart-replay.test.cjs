@@ -55,7 +55,7 @@ function weekdays(from, to) {
   return bars;
 }
 
-function harness({latestDay = '2024-12-31', failReveal = () => false} = {}) {
+function harness({latestDay = '2024-12-31', failReveal = () => false, load = null} = {}) {
   const history = weekdays('2023-01-02', latestDay);
   const timers = [];
   let now = 0;
@@ -76,7 +76,10 @@ function harness({latestDay = '2024-12-31', failReveal = () => false} = {}) {
       const timer = timers.find(entry => entry.id === id);
       if (timer) timer.cancelled = true;
     },
-    load: async day => { requests.push({load: day}); },
+    load: async day => {
+      requests.push({load: day});
+      if (load) await load(day);
+    },
     async reveal({asOf, until}) {
       requests.push({asOf, until});
       if (failReveal(requests.length)) throw new Error('offline');
@@ -260,4 +263,58 @@ test('exiting stops play and ignores responses that arrive afterwards', async ()
   assert.equal(controller.state, 'off');
   assert.equal(drawn.length, shown);
   assert.equal(controller.buffer.length, 0);
+});
+
+test('a later start supersedes one still loading, even on the same day (another interval, Retry)', async () => {
+  const pending = [];
+  const {controller, flush} = harness({load: () => new Promise(resolve => pending.push(resolve))});
+  const first = controller.start('2024-03-13');
+  const second = controller.start('2024-03-13');
+  pending[0]();
+  await first;
+  await flush();
+  assert.equal(controller.state, 'loading', 'the first start does not end the second while its chart loads');
+  pending[1]();
+  await second;
+  await flush();
+  assert.equal(controller.state, 'paused');
+});
+
+test('changed indicators fetch the buffer again from D, but not after a failed load', async () => {
+  let fail = true;
+  const {controller, requests, flush} = harness({load: async () => { if (fail) throw new Error('HTTP 400'); }});
+  await controller.start('2024-03-13');
+  await flush();
+  assert.equal(controller.state, 'error');
+  const before = requests.length;
+  await controller.rebuffer();
+  await flush();
+  assert.equal(controller.state, 'error', 'still the load error: there is no chart as of D to go on from');
+  assert.equal(requests.length, before, 'nothing is revealed');
+  fail = false;
+  await controller.retry();
+  await flush();
+  assert.equal(controller.state, 'paused');
+  controller.next();
+  controller.next();
+  const fetched = requests.length;
+  await controller.rebuffer();
+  await flush();
+  assert.deepEqual({asOf: requests[fetched].asOf}, {asOf: controller.day}, 'the buffer is fetched again from D');
+  assert.ok(controller.buffer.every(step => step.day > controller.day));
+});
+
+test('a late answer catches up only along the steps made from its own day', async () => {
+  const {controller, flush} = harness();
+  await controller.start('2024-03-11');
+  await flush();
+  controller.next();
+  controller.next();
+  assert.deepEqual(controller.stepsAfter('2024-03-11').map(step => step.day), ['2024-03-12', '2024-03-13']);
+  assert.deepEqual(controller.stepsAfter('2024-03-12').map(step => step.day), ['2024-03-13']);
+  await controller.start('2024-03-20');
+  await flush();
+  controller.next();
+  assert.deepEqual(controller.stepsAfter('2024-03-11'), [], 'asked before the jump: its values stay as of their day');
+  assert.deepEqual(controller.stepsAfter('2024-03-20').map(step => step.day), ['2024-03-21']);
 });

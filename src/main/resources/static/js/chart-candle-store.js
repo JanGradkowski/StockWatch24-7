@@ -83,6 +83,30 @@
       return candles.length;
     }
 
+    // Candle replay: adds one newer bar at the end. A date already loaded, or one not after the newest bar, is skipped.
+    // Returns the number of bars added (0 or 1).
+    append(raw) {
+      const item = normalise(raw);
+      const last = this.last();
+      if (this.seenDates.has(item.candle.time) || (last && item.candle.time <= last.time)) return 0;
+      this.seenDates.add(item.candle.time);
+      this.candles = [...this.candles, item.candle];
+      this.volumes = [...this.volumes, item.volume];
+      this.latest = {...item.candle};
+      return 1;
+    }
+
+    // Candle replay: takes the newest bar off again (a step back). Returns the bar removed, or null.
+    popNewest() {
+      const last = this.last();
+      if (!last) return null;
+      this.seenDates.delete(last.time);
+      this.candles = this.candles.slice(0, -1);
+      this.volumes = this.volumes.slice(0, -1);
+      this.latest = this.candles.length ? {...this.last()} : this.latest;
+      return last;
+    }
+
     accept(rawCandles) {
       const sorted = [...(rawCandles || [])].sort((a, b) => a.timestamp - b.timestamp);
       const candles = [];
