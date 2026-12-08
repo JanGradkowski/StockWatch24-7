@@ -614,6 +614,7 @@
    */
   function setReplayAside(active) {
     document.querySelector('.stock-page')?.classList.toggle('is-candle-replay', active);
+    document.body.classList.toggle('is-candle-replay', active);
     document.querySelectorAll('#technicalAnalysisWorkspacePanel, #tickerAlertsWorkspacePanel').forEach(panel => {
       panel.querySelector(':scope > .candle-replay-placeholder')?.remove();
       if (!active) return;

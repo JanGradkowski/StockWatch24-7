@@ -1789,6 +1789,12 @@ span.ind-legend-name {
     padding: 8px;
 }
 
+/* Set aside in replay outside the chart (demo trades, the assistant): dimmed like the chart's own, not only inert. */
+:root[data-theme] body.is-candle-replay :is([data-stock-demo-trade], .sw-assistant-fab):disabled {
+    cursor: not-allowed;
+    opacity: 0.45;
+}
+
 /* While replaying, analysis that would show later prices gives way to a note. */
 .stock-page.is-candle-replay #technicalAnalysisWorkspacePanel > :not(.candle-replay-placeholder),
 .stock-page.is-candle-replay #tickerAlertsWorkspacePanel > :not(.candle-replay-placeholder) {
@@ -1805,7 +1811,8 @@ span.ind-legend-name {
     line-height: 1.5;
 }
 
-/* Phones: the player takes two rows with 44px targets. */
+/* Phones: 44px targets; the day comes first with Exit beside it, then the candle controls and speed, then Jump to date
+   and Back to live, wrapping as the width allows. */
 @media (max-width: 768px) {
     .chart-replay-bar .chart-icon-button,
     .chart-replay-bar .chart-range-button,
@@ -1816,11 +1823,32 @@ span.ind-legend-name {
     }
 
     .chart-replay-player {
-        flex-direction: column;
-        align-items: stretch;
+        gap: 8px;
+    }
+
+    .chart-replay-controls {
+        display: contents;
+    }
+
+    .chart-replay-day {
+        order: -2;
+        flex: 1 1 calc(100% - 60px);
+    }
+
+    #candleReplayExit {
+        order: -1;
+    }
+
+    .chart-replay-jump {
+        order: 1;
     }
 
     .chart-replay-end {
-        margin-left: 0;
+        order: 2;
+    }
+
+    /* The assistant is off in replay; on a phone its floating button would only cover the replay bar. */
+    body.is-candle-replay .sw-assistant-fab {
+        display: none;
     }
 }

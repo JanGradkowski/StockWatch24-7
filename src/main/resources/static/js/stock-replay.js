@@ -342,13 +342,14 @@
       await controller.start(day);
     }
 
+    // 'keep', 'discard', or null to stay in replay (Stay in replay, or Esc).
     function askKeep(count) {
       const dialog = nodes.keepDialog;
-      if (!dialog?.showModal) return Promise.resolve(false);
-      nodes.keepCount.textContent = i18n().t('replay.keepCount', count);
+      if (!dialog?.showModal) return Promise.resolve('discard');
+      nodes.keepCount.textContent = i18n().plural('replay.keepCount', count, count);
       dialog.returnValue = '';
       return new Promise(resolve => {
-        dialog.addEventListener('close', () => resolve(dialog.returnValue === 'keep'), {once: true});
+        dialog.addEventListener('close', () => resolve(['keep', 'discard'].includes(dialog.returnValue) ? dialog.returnValue : null), {once: true});
         dialog.showModal();
       });
     }
@@ -358,13 +359,20 @@
       if (!controller) return Promise.resolve();
       exiting = (async () => {
         const wasEntered = entered;
+        const manager = view.drawingManager;
+        // The drawings are asked about before leaving, over the paused player, so staying changes nothing.
+        const count = wasEntered && manager?.inSessionLayer ? manager.drawings.length : 0;
+        let keep = false;
+        if (count > 0) {
+          controller.pause();
+          const answer = await askKeep(count);
+          if (!answer || !controller) return;
+          keep = answer === 'keep';
+        }
         controller.exit();
         controller = null;
         render({state: 'off'});
         if (!wasEntered) return;
-        const manager = view.drawingManager;
-        const count = manager?.inSessionLayer ? manager.drawings.length : 0;
-        const keep = count > 0 && await askKeep(count);
         const result = await exitDrawingSession({manager, alerts: page.alerts, symbol: page.symbol, keep, headers: page.headers, fetchImpl});
         new root.StockWatchDrawing.SessionDrawingStore(sessionKey).clear();
         view.replayDay = null;

@@ -1051,8 +1051,9 @@
       <h2 id="candleReplayKeepTitle" th:text="#{js.replay.keepTitle}">Keep the drawings made during candle replay?</h2>
       <p id="candleReplayKeepCount"></p>
       <div class="unsaved-alert-dialog-actions">
-        <button type="submit" value="discard" class="btn-secondary" th:text="#{js.replay.discard}">Discard</button>
-        <button type="submit" value="keep" class="btn-accent" th:text="#{js.replay.keep}">Keep</button>
+        <button type="submit" value="stay" class="btn-secondary" th:text="#{js.replay.stay}">Stay in replay</button>
+        <button type="submit" value="discard" class="unsaved-alert-discard-btn" th:text="#{js.replay.discard}">Discard drawings</button>
+        <button type="submit" value="keep" class="btn-accent" th:text="#{js.replay.keep}">Keep drawings</button>
       </div>
     </form>
   </dialog>
