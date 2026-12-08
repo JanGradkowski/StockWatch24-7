@@ -94,6 +94,12 @@
      */
     constructor(options) {
       this.symbol = options.symbol;
+      // Several charts on one page: each saves its own layout (scope), shares the account's per-indicator defaults
+      // (typeDefaults, saved only by the chart that owns them) and lets the page choose the active chart.
+      this.scope = options.scope || 'stock';
+      this.typeDefaults = options.typeDefaults || null;
+      this.ownsTypeDefaults = options.ownsTypeDefaults !== false;
+      this.activateOnHover = options.activateOnHover !== false;
       this.intervalOf = options.interval;
       this.store = options.store;
       this.parts = options.parts;
@@ -531,11 +537,13 @@
         chart: this.chart,
         series: this.priceSeries,
         container: this.parts.stage,
-        store: new root.StockWatchDrawing.ServerDrawingStore(symbol, legacyKeys),
+        // Every chart of the symbol on the page shares one store, so they show the same drawings.
+        store: root.StockWatchDrawing.ServerDrawingStore.shared(symbol, legacyKeys),
         interval: this.interval,
         bars: () => this.chartBars(),
         priceFormatter: formatPlainPrice,
         features,
+        activateOnHover: this.activateOnHover,
         toolbarHost: this.parts.toolbarHost
       });
       manager.on('demo-trade', request => this.hooks.demoTrade?.(request));
@@ -552,6 +560,9 @@
         stage: this.parts.stage,
         symbol: this.symbol,
         interval: this.interval,
+        scope: this.scope,
+        typeDefaults: this.typeDefaults,
+        ownsTypeDefaults: this.ownsTypeDefaults,
         candles: () => this.store.bars(),
         anchors: () => this.priceAnchors(),
         volume: () => this.themedVolumeData(),

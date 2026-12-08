@@ -155,7 +155,7 @@ class FrontendSecurityTest {
 
         // The stock page keeps drawings in the account (older per-interval browser drawings move over once).
         assertTrue(stock.contains("new root.StockWatchDrawing.DrawingManager"));
-        assertTrue(stock.contains("new root.StockWatchDrawing.ServerDrawingStore(symbol, legacyKeys)"));
+        assertTrue(stock.contains("root.StockWatchDrawing.ServerDrawingStore.shared(symbol, legacyKeys)"));
         assertTrue(stock.contains("key: `stock:${symbol}:${interval}`"));
         assertTrue(stock.contains("drawingManager?.setInterval(newInterval)"));
         assertTrue(stock.contains("toolbarHost: document.getElementById('drawingToolbarHost')"));

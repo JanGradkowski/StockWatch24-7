@@ -104,6 +104,26 @@
                 state.data = data.some(point => Object.keys(point).some(key => /color$/i.test(key))) ? data : null;
                 setData(state.data ? data.map(paint) : data);
             };
+            // Candle replay adds and removes single bars; the kept copy follows, so a theme switch repaints them too.
+            if (typeof series.update === 'function') {
+                const update = series.update.bind(series);
+                series.update = (bar, historical) => {
+                    if (state.data) {
+                        let index = state.data.length - 1;
+                        while (index >= 0 && state.data[index].time !== bar.time) index--;
+                        if (index >= 0) state.data = [...state.data.slice(0, index), bar, ...state.data.slice(index + 1)];
+                        else state.data = [...state.data, bar];
+                    }
+                    return update(state.data ? paint(bar) : bar, historical);
+                };
+            }
+            if (typeof series.pop === 'function') {
+                const pop = series.pop.bind(series);
+                series.pop = count => {
+                    if (state.data) state.data = state.data.slice(0, Math.max(0, state.data.length - Math.max(0, count ?? 1)));
+                    return pop(count);
+                };
+            }
             series.setMarkers = markers => {
                 state.markers = Array.isArray(markers) ? markers : [];
                 writeMarkers(state.markers);
