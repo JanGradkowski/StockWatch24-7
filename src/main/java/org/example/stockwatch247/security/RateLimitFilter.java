@@ -157,6 +157,13 @@ public class RateLimitFilter extends OncePerRequestFilter {
         if (path.startsWith("/api/stocks/")) {
             return new Limit("stock-data", 120, Duration.ofMinutes(1), true);
         }
+        // Candle replay: the client buffers reveals and sends at most one recalculation per 2 s (30 a minute).
+        if (path.equals("/api/replay/reveal")) {
+            return new Limit("replay-reveal", 60, Duration.ofMinutes(1), true);
+        }
+        if (path.equals("/api/replay/indicators")) {
+            return new Limit("replay-indicators", 45, Duration.ofMinutes(1), true);
+        }
         if (path.startsWith("/api/alerts/") && path.endsWith("/check")) {
             return new Limit("signal-check", 30, Duration.ofMinutes(1), true);
         }

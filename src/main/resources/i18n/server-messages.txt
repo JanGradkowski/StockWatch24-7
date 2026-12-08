@@ -618,6 +618,27 @@ pl: Nieobsługiwany interwał nadrzędny.
 en: Unsupported candle interval.
 pl: Nieobsługiwany interwał świec.
 
+en: Daily, weekly or monthly candles only.
+pl: Tylko świece dzienne, tygodniowe lub miesięczne.
+
+en: Invalid replay date.
+pl: Nieprawidłowa data odtwarzania świec.
+
+en: Choose a replay date between {0} and {1}.
+pl: Wybierz datę odtwarzania świec od {0} do {1}.
+
+en: A reveal request is required.
+internal
+
+en: The reveal must end after the replay day.
+internal
+
+en: An indicator request is required.
+internal
+
+en: A replay request covers one to three charts.
+internal
+
 en: Invalid Elliott hierarchy boundary.
 pl: Nieprawidłowa granica hierarchii fal Elliotta.
 

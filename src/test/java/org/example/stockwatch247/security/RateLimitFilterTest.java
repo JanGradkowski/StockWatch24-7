@@ -131,11 +131,29 @@ class RateLimitFilterTest {
         org.mockito.Mockito.verifyNoInteractions(limiter);
     }
 
+    @Test
+    void candleReplayRevealAndRecalculationHaveTheirOwnBuckets() throws Exception {
+        RequestRateLimiter limiter = mock(RequestRateLimiter.class);
+        RateLimitFilter filter = new RateLimitFilter(limiter);
+
+        assertThat(statusAfter(filter, "POST", "/api/replay/reveal", 60)).isEqualTo(200);
+        assertThat(statusAfter(filter, "POST", "/api/replay/reveal", 1)).isEqualTo(429);
+        // A spent reveal bucket leaves recalculation and the live chart's stock-data bucket alone.
+        assertThat(statusAfter(filter, "POST", "/api/replay/indicators", 45)).isEqualTo(200);
+        assertThat(statusAfter(filter, "POST", "/api/replay/indicators", 1)).isEqualTo(429);
+        assertThat(statusAfter(filter, "GET", "/api/stocks/AAPL/candles", 1)).isEqualTo(200);
+        org.mockito.Mockito.verifyNoInteractions(limiter);
+    }
+
     /** The status of the last of {@code count} GET requests from one address. */
     private static int statusAfter(RateLimitFilter filter, String path, int count) throws Exception {
+        return statusAfter(filter, "GET", path, count);
+    }
+
+    private static int statusAfter(RateLimitFilter filter, String method, String path, int count) throws Exception {
         int status = 0;
         for (int index = 0; index < count; index++) {
-            MockHttpServletRequest request = new MockHttpServletRequest("GET", path);
+            MockHttpServletRequest request = new MockHttpServletRequest(method, path);
             request.setRemoteAddr("203.0.113.8");
             MockHttpServletResponse response = new MockHttpServletResponse();
             filter.doFilter(request, response, new MockFilterChain());

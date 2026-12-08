@@ -49,7 +49,40 @@ public class CandleCompletionService {
 
     /** As {@link #firstIncompleteCandleTimestamp(TimeInterval)}, at {@code at} instead of now. */
     public long firstIncompleteCandleTimestamp(TimeInterval interval, java.time.Instant at) {
-        LocalDate today = LocalDate.ofInstant(at, completionZone);
+        return firstIncompleteCandleTimestamp(interval, LocalDate.ofInstant(at, completionZone));
+    }
+
+    /** Today's date where candles complete (the alert schedule zone). */
+    public LocalDate today() {
+        return LocalDate.ofInstant(clock.instant(), completionZone);
+    }
+
+    /**
+     * The candle replay cut for "the end of trading day {@code asOf}": the first candle timestamp that was still
+     * forming at the start of the next day, so every candle before it was complete by then. It depends only on the
+     * date, not on the zone: {@code firstIncompleteCandleTimestamp(interval, start of asOf + 1 day)}.
+     */
+    public static long asOfCutoff(TimeInterval interval, LocalDate asOf) {
+        return firstIncompleteCandleTimestamp(interval, asOf.plusDays(1));
+    }
+
+    /** As {@link #asOfCutoff(TimeInterval, LocalDate)} for a chart interval ({@code 1d}, {@code 1wk} or {@code 1mo}). */
+    public static long asOfCutoff(String interval, LocalDate asOf) {
+        return asOfCutoff(chartInterval(interval), asOf);
+    }
+
+    /** The chart's daily, weekly or monthly interval as a {@link TimeInterval}. */
+    public static TimeInterval chartInterval(String interval) {
+        return switch (interval == null ? "" : interval) {
+            case "1d" -> TimeInterval.DAILY;
+            case "1wk" -> TimeInterval.WEEKLY;
+            case "1mo" -> TimeInterval.MONTHLY;
+            default -> throw new IllegalArgumentException(
+                    "Candle completion is only defined for daily, weekly, and monthly intervals.");
+        };
+    }
+
+    private static long firstIncompleteCandleTimestamp(TimeInterval interval, LocalDate today) {
         LocalDate activePeriodStart = switch (interval) {
             case DAILY -> today;
             case WEEKLY -> firstIncompleteWeeklyPeriodStart(today);
@@ -60,7 +93,7 @@ public class CandleCompletionService {
         return activePeriodStart.atStartOfDay(ZoneOffset.UTC).toEpochSecond();
     }
 
-    private LocalDate firstIncompleteWeeklyPeriodStart(LocalDate today) {
+    private static LocalDate firstIncompleteWeeklyPeriodStart(LocalDate today) {
         LocalDate currentWeekStart =
                 today.with(TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY));
         return today.getDayOfWeek() == DayOfWeek.SATURDAY

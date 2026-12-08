@@ -52,6 +52,21 @@ public class CorporateActionService {
     }
 
     /**
+     * The splits a candle replay standing before {@code cutoff} may show: those whose first bar on the new price basis
+     * is before the cutoff. A split is detected only once a provider returns post-split bars, so one whose first
+     * post-split bar came later was not knowable then (plan R25).
+     */
+    public List<SplitView> splitsAsOf(String symbol, String interval, long cutoff) {
+        return jdbc.query("""
+                select a.cutoff_timestamp, a.numerator, a.denominator from corporate_actions a
+                where a.symbol = ? and a.time_interval = ?
+                  and exists (select 1 from candles c where c.symbol = a.symbol and c.time_interval = a.time_interval
+                              and c.timestamp > a.cutoff_timestamp and c.timestamp < ?)
+                order by a.cutoff_timestamp
+                """, (row, index) -> new SplitView(row.getLong(1), row.getInt(2), row.getInt(3)), symbol, interval, cutoff);
+    }
+
+    /**
      * Compares completed bars that are both stored and freshly fetched. A run of the oldest
      * overlapping bars that all differ by the same clean split ratio, followed only by unchanged
      * bars, is a split. Anything less consistent is left alone and reported.

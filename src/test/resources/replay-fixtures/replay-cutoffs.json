@@ -1,0 +1,19 @@
+{
+  "description": "Candle replay cuts (docs/charting-multichart-replay-sharing-plan.md §1, §11). For a replay standing at the end of day asOf, a candle is shown when its period start is before the cut, the first period still forming at the start of asOf + 1 day: cutoff(interval, D) = firstIncompleteCandleTimestamp(interval, D+1 00:00). Cuts are candle timestamps written as dates (midnight UTC). ReplayCutoffsTest checks them against CandleCompletionService; the replay client's node test reads the same file.",
+  "cases": [
+    {"asOf": "2024-03-13", "note": "Wednesday: the week and month are still forming", "cutoffs": {"1d": "2024-03-14", "1wk": "2024-03-11", "1mo": "2024-03-01"}},
+    {"asOf": "2024-03-15", "note": "Friday: the week is complete", "cutoffs": {"1d": "2024-03-16", "1wk": "2024-03-18", "1mo": "2024-03-01"}},
+    {"asOf": "2024-03-16", "note": "Saturday", "cutoffs": {"1d": "2024-03-17", "1wk": "2024-03-18", "1mo": "2024-03-01"}},
+    {"asOf": "2024-03-17", "note": "Sunday", "cutoffs": {"1d": "2024-03-18", "1wk": "2024-03-18", "1mo": "2024-03-01"}},
+    {"asOf": "2024-03-29", "note": "Good Friday, a US market holiday", "cutoffs": {"1d": "2024-03-30", "1wk": "2024-04-01", "1mo": "2024-03-01"}},
+    {"asOf": "2024-07-04", "note": "Independence Day, a holiday on a Thursday", "cutoffs": {"1d": "2024-07-05", "1wk": "2024-07-01", "1mo": "2024-07-01"}},
+    {"asOf": "2024-12-25", "note": "Christmas, a holiday on a Wednesday", "cutoffs": {"1d": "2024-12-26", "1wk": "2024-12-23", "1mo": "2024-12-01"}},
+    {"asOf": "2024-01-30", "note": "the 30th of a 31-day month", "cutoffs": {"1d": "2024-01-31", "1wk": "2024-01-29", "1mo": "2024-01-01"}},
+    {"asOf": "2024-01-31", "note": "the 31st, a Wednesday: the month is complete, the week is not", "cutoffs": {"1d": "2024-02-01", "1wk": "2024-01-29", "1mo": "2024-02-01"}},
+    {"asOf": "2024-02-29", "note": "leap-day month end on a Thursday", "cutoffs": {"1d": "2024-03-01", "1wk": "2024-02-26", "1mo": "2024-03-01"}},
+    {"asOf": "2024-05-31", "note": "the 31st, a Friday: week and month complete", "cutoffs": {"1d": "2024-06-01", "1wk": "2024-06-03", "1mo": "2024-06-01"}},
+    {"asOf": "2024-08-31", "note": "month end on a Saturday", "cutoffs": {"1d": "2024-09-01", "1wk": "2024-09-02", "1mo": "2024-09-01"}},
+    {"asOf": "2023-12-31", "note": "year end on a Sunday", "cutoffs": {"1d": "2024-01-01", "1wk": "2024-01-01", "1mo": "2024-01-01"}},
+    {"asOf": "2024-12-31", "note": "year end on a Tuesday", "cutoffs": {"1d": "2025-01-01", "1wk": "2024-12-30", "1mo": "2025-01-01"}}
+  ]
+}

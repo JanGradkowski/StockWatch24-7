@@ -26,6 +26,8 @@ public interface CandleRepository extends JpaRepository<Candle, Long> {
 
     // 3. Sync Check: Find the absolute newest candle we have in the database
     List<Candle> findTop1BySymbolAndTimeIntervalOrderByTimestampDesc(String symbol, String timeInterval);
+    /** The oldest stored candle: the earliest day a candle replay can stand on. */
+    List<Candle> findTop1BySymbolAndTimeIntervalOrderByTimestampAsc(String symbol, String timeInterval);
     List<Candle> findTop2BySymbolAndTimeIntervalOrderByTimestampDesc(String symbol, String timeInterval);
     List<Candle> findTop10BySymbolAndTimeIntervalOrderByTimestampDesc(String symbol, String timeInterval);
     long countBySymbolAndTimeInterval(String symbol, String timeInterval);
