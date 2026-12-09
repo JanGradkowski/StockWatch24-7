@@ -29,20 +29,22 @@ import java.util.function.Supplier;
  */
 @Service
 public class ReplayJobs {
-    /** Starts per account: a chart view asks for one or two chunks per overlay. */
-    static final int STARTS_PER_MINUTE = 8;
-
     private final HistoricalSignalCacheService cache;
     private final RequestRateLimiter rateLimiter;
     private final UserRepository users;
+    /** Starts per account and minute: a chart view asks for one or two chunks per overlay. */
+    private final int startsPerMinute;
     private final Semaphore pool = new Semaphore(1);
     private final ExecutorService executor = Executors.newSingleThreadExecutor(Thread.ofPlatform()
             .name("replay-job").daemon(true).factory());
 
-    public ReplayJobs(HistoricalSignalCacheService cache, RequestRateLimiter rateLimiter, UserRepository users) {
+    public ReplayJobs(HistoricalSignalCacheService cache, RequestRateLimiter rateLimiter, UserRepository users,
+                      @org.springframework.beans.factory.annotation.Value("${charts.replay.job-starts-per-minute:8}")
+                      int startsPerMinute) {
         this.cache = cache;
         this.rateLimiter = rateLimiter;
         this.users = users;
+        this.startsPerMinute = startsPerMinute;
     }
 
     /** The result with 200 once it is stored; until then 202, after starting the scan when nothing runs yet. */
@@ -61,7 +63,7 @@ public class ReplayJobs {
     private boolean admit(Principal principal) {
         if (principal == null) return false;
         Long userId = CurrentAccount.find(users, principal.getName()).map(user -> user.getId()).orElse(null);
-        return userId != null && rateLimiter.tryAcquire("replay-job:" + userId, STARTS_PER_MINUTE, Duration.ofMinutes(1));
+        return userId != null && rateLimiter.tryAcquire("replay-job:" + userId, startsPerMinute, Duration.ofMinutes(1));
     }
 
     @PreDestroy

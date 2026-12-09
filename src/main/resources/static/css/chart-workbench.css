@@ -1852,3 +1852,10 @@ span.ind-legend-name {
         display: none;
     }
 }
+
+/* Candle replay: Elliott waves are counted on request, as of the day the replay rests on (stock-workspace.js). */
+:root[data-theme] .chart-replay-analyse { display: block; width: fit-content; margin: 0 1.25rem var(--space-2); }
+:root[data-theme] .chart-replay-analyse[hidden] { display: none; }
+@media (max-width: 768px) {
+    :root[data-theme] .chart-replay-analyse { min-height: 44px; }
+}

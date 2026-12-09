@@ -8,7 +8,7 @@ function workspace() {
   const nodes = new Map(), pending = [];
   function element() {
     const classes = new Set();
-    return {children: [], attributes: {}, listeners: {}, style: {},
+    return {children: [], attributes: {}, listeners: {}, style: {}, dataset: {},
       append(...items) { this.children.push(...items); }, replaceChildren(...items) { this.children = items; },
       setAttribute(key, value) { this.attributes[key] = value; },
       addEventListener(key, callback) { this.listeners[key] = callback; },
@@ -23,6 +23,7 @@ function workspace() {
     historicalCandlestickOverlayHistory: null, historicalCandlestickOverlaySignals: [],
     historicalCandlestickTrendSeries: series, historicalCandlestickFormationSeries: series,
     currentInterval: '1d', encodedTicker: 'AAPL', candleStore: {bars: () => []}, replayAsOf: null,
+    replayOverlayDay: null, replayRestingDay: null, replayPlaying: false,
     patternRangeLoader: null,
     loadPatternRange() {return new Promise(resolve => pending.push(resolve));},
     // The indicator manager shows the overlay as a removable row next to the indicators.
@@ -41,7 +42,7 @@ function workspace() {
     'enableHistoricalCandlestickOverlay', 'disableHistoricalCandlestickOverlay',
     'updateHistoricalCandlestickOverlayToggle', 'refreshHistoricalCandlestickOverlay',
     'apiIntervalEnum', 'updateHistoricalCandlestickOverlayStatus',
-    'clearHistoricalCandlestickOverlayVisuals']) {
+    'clearHistoricalCandlestickOverlayVisuals', 'setOverlayStatus', 'replayStatusText']) {
     const declaration = source.match(new RegExp('^  (?:async )?function '+name+'\\([\\s\\S]*?^  }', 'm'));
     assert.ok(declaration, name);
     vm.runInContext(declaration[0], context);

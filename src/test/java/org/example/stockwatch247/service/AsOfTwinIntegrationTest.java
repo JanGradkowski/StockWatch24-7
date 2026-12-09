@@ -69,7 +69,8 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
  * {@code -Dreplay.fixtures.record=true} the test rewrites {@code replay-fixtures/as-of-twins.json}, the recorded replay
  * responses the replay client's node tests serve; otherwise it checks that file still matches.
  */
-@SpringBootTest(properties = {"alerts.schedule.enabled=false", "alerts.email.enabled=false", "charts.replay.enabled=true"})
+@SpringBootTest(properties = {"alerts.schedule.enabled=false", "alerts.email.enabled=false", "charts.replay.enabled=true",
+        "charts.replay.job-starts-per-minute=1000"})
 @AutoConfigureMockMvc
 @Import(AsOfTwinIntegrationTest.TwinClock.class)
 class AsOfTwinIntegrationTest {
@@ -108,6 +109,10 @@ class AsOfTwinIntegrationTest {
     private ChartController charts;
     @Autowired
     private ReplayController replay;
+    @Autowired
+    private org.example.stockwatch247.controller.HistoricalCandlestickController candlesticks;
+    @Autowired
+    private org.example.stockwatch247.controller.ElliottWaveHierarchyController hierarchy;
     @Autowired
     private JdbcTemplate jdbc;
     @Autowired
@@ -192,6 +197,112 @@ class AsOfTwinIntegrationTest {
             }
         }
         assertThat(differences).as("as-of responses that differ from their twins").isEmpty();
+    }
+
+    /**
+     * The signal overlays (plan §8 rows 11, 12, 14 and 15): each pattern range as of D, once its replay job has stored
+     * it, equals the live range on the twin, for the two chunks the chart shows last; the Elliott hierarchy too.
+     */
+    @Test
+    void patternRangesAndTheHierarchyEqualTheirTwins() throws Exception {
+        java.security.Principal principal = patternAccount();
+        List<String> differences = new ArrayList<>();
+        Map<String, Integer> found = new TreeMap<>();
+        for (LocalDate day : DAYS) {
+            load(full(day), SPLITS);
+            Map<String, Map<String, JsonNode>> asOf = new LinkedHashMap<>();
+            for (String interval : INTERVALS) {
+                Map<String, JsonNode> responses = patternResponses(interval, day, day.toString(), principal);
+                assertNoCanaryPrice(responses, day + " " + interval);
+                responses.values().forEach(response -> List.of("signals", "structures", "candidates", "formations")
+                        .forEach(field -> found.merge(field, response.path(field).size(), Integer::sum)));
+                asOf.put(interval, responses);
+            }
+            JsonNode hierarchyAsOf = settled(() -> hierarchy.hierarchyAsOf(CHART, day.toString(), principal));
+            for (String interval : INTERVALS) {
+                load(twin(day, interval), twinSplits(day, interval));
+                CLOCK.at(day.plusDays(1).atStartOfDay(COMPLETION_ZONE).toInstant());
+                Map<String, JsonNode> live = patternResponses(interval, day, null, principal);
+                if (interval.equals("1d")) {
+                    String difference = difference(hierarchyAsOf, tree(hierarchy.hierarchy(CHART, null, principal)), "", 0);
+                    if (difference != null) differences.add(day + " hierarchy: " + difference);
+                }
+                CLOCK.at(null);
+                asOf.get(interval).forEach((call, response) -> {
+                    String difference = difference(response, live.get(call), "", 0);
+                    if (difference != null) differences.add(day + " " + interval + " " + call + ": " + difference);
+                });
+            }
+        }
+        // The comparison means something only if the scans found patterns as of the days.
+        assertThat(found.get("signals")).as("candlestick signals " + found).isPositive();
+        assertThat(found.get("structures") + found.get("candidates")).as("Elliott structures and candidates " + found).isPositive();
+        assertThat(differences).as("as-of pattern ranges that differ from their twins").isEmpty();
+    }
+
+    /** The four pattern ranges of one interval, over the two aligned chunks that end at the replay day. */
+    private Map<String, JsonNode> patternResponses(String interval, LocalDate day, String asOf,
+                                                   java.security.Principal principal) throws Exception {
+        long span = switch (interval) { case "1wk" -> 448L; case "1mo" -> 992L; default -> 128L; } * 86_400L;
+        long last = barsBefore(interval, day, 1);
+        Map<String, JsonNode> responses = new LinkedHashMap<>();
+        for (long start = Math.floorDiv(last, span) * span - span; start <= last; start += span) {
+            long from = Math.max(1, start);
+            long to = start + span - 1;
+            String chunk = ":" + from;
+            if (asOf == null) {
+                responses.put("candles" + chunk, tree(candlesticks.historicalCandlestickRange(CHART, interval, from, to, principal).getBody()));
+                responses.put("waves" + chunk, tree(charts.getElliottRange(CHART, interval, from, to, principal)));
+                responses.put("candidates" + chunk, tree(charts.getElliottCandidateRange(CHART, interval, from, to, principal)));
+                responses.put("harmonics" + chunk, tree(charts.getHarmonicRange(CHART, interval, from, to, principal)));
+            } else {
+                responses.put("candles" + chunk, settled(() -> candlesticks.historicalCandlestickRangeAsOf(CHART, interval, from, to, asOf, principal)));
+                responses.put("waves" + chunk, settled(() -> charts.getElliottRangeAsOf(CHART, interval, from, to, asOf, principal)));
+                responses.put("candidates" + chunk, settled(() -> charts.getElliottCandidateRangeAsOf(CHART, interval, from, to, asOf, principal)));
+                responses.put("harmonics" + chunk, settled(() -> charts.getHarmonicRangeAsOf(CHART, interval, from, to, asOf, principal)));
+            }
+        }
+        return responses;
+    }
+
+    /** Asks again, as the client does every 2 s, until the replay job has stored its result. */
+    private JsonNode settled(java.util.function.Supplier<org.springframework.http.ResponseEntity<Object>> call) throws Exception {
+        long deadline = System.nanoTime() + java.time.Duration.ofMinutes(3).toNanos();
+        while (true) {
+            var response = call.get();
+            if (response.getStatusCode().value() == 200) return tree(response.getBody());
+            assertThat(response.getStatusCode().value()).isEqualTo(202);
+            assertThat(tree(response.getBody()).path("status").asString()).isEqualTo("ANALYSING");
+            if (System.nanoTime() > deadline) throw new AssertionError("The replay job never finished.");
+            Thread.sleep(50);
+        }
+    }
+
+    private java.security.Principal patternAccount() {
+        var account = new org.example.stockwatch247.model.User();
+        account.setEmail("replay-patterns-" + java.util.UUID.randomUUID().toString().substring(0, 8) + "@example.com");
+        account.setFirstName("Replay");
+        account.setLastName("Patterns");
+        account.setPasswordHash("test-only-password-hash");
+        account.setVerified(true);
+        String email = users.saveAndFlush(account).getEmail();
+        return () -> email;
+    }
+
+    /** No price in a pattern (entries, targets, stops, pivots, levels) comes from the canary bar after the cut. */
+    private static void assertNoCanaryPrice(Map<String, JsonNode> responses, String label) {
+        responses.forEach((call, response) -> assertPricesBelowCanary(response, label + " " + call, ""));
+    }
+
+    private static void assertPricesBelowCanary(JsonNode node, String label, String name) {
+        if (node.isObject()) {
+            for (var entry : node.properties()) assertPricesBelowCanary(entry.getValue(), label, entry.getKey());
+        } else if (node.isArray()) {
+            for (JsonNode item : node) assertPricesBelowCanary(item, label, name);
+        } else if (node.isNumber() && java.util.regex.Pattern.compile("(?i).*(price|target|stop|entry|level).*")
+                .matcher(name).matches()) {
+            assertThat(node.asDouble()).as(label + " " + name).isLessThan(CANARY / 10);
+        }
     }
 
     @Test

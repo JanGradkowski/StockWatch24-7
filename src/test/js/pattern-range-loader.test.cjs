@@ -73,3 +73,45 @@ test('failed batches are retryable and families and intervals use separate cache
   await loader.load('candles', '1wk', range);
   assert.equal(requests, 4);
 });
+
+test('a chunk as of a replay day is asked with asOf, polled every 2 s while the server answers 202, and kept by day', async () => {
+  const span = 128 * 86400;
+  const calls = [];
+  const waits = [];
+  let analysing = 0;
+  const answers = [{status: 202}, {status: 202}, {status: 200, signals: [{signalTimestamp: span + 10}]}];
+  const loader = new PatternRangeLoader('AAPL', async url => {
+    calls.push(url);
+    const answer = url.includes('asOf=2024-03-13') ? answers.shift() : {status: 200, signals: []};
+    return {ok: answer.status < 300, status: answer.status, json: async () => ({signals: answer.signals || []})};
+  }, {wait: async ms => { waits.push(ms); }});
+  const range = {from: span + 1, to: span + 100};
+  const result = await loader.load('candles', '1d', range, {asOf: '2024-03-13', onAnalysing: () => { analysing += 1; }});
+  assert.deepEqual(result.signals, [{signalTimestamp: span + 10}]);
+  assert.equal(calls.length, 3);
+  assert.ok(calls.every(url => url.endsWith('&asOf=2024-03-13')));
+  assert.deepEqual(waits, [2000, 2000]);
+  assert.equal(analysing, 2);
+  // The same day comes from the cache however old; another day, and the live chart, have keys of their own.
+  await loader.load('candles', '1d', range, {asOf: '2024-03-13'});
+  assert.equal(calls.length, 3);
+  await loader.load('candles', '1d', range);
+  assert.equal(calls.length, 4);
+  assert.ok(!calls[3].includes('asOf'));
+  assert.ok([...loader.cache.keys()].every(key => key.includes('@2024-03-13') || !key.includes('@')));
+});
+
+test('moving to another replay day aborts the polls of the previous one', async () => {
+  const span = 128 * 86400;
+  const signals = [];
+  const loader = new PatternRangeLoader('AAPL', async (url, options) => {
+    signals.push(options.signal);
+    return {ok: true, status: url.includes('2024-03-13') ? 202 : 200, json: async () => ({signals: []})};
+  }, {wait: (ms, signal) => PatternRangeLoader.pause(10_000, signal)});
+  const range = {from: span + 1, to: span + 100};
+  const first = loader.load('candles', '1d', range, {asOf: '2024-03-13'});
+  await new Promise(resolve => setImmediate(resolve));
+  await loader.load('candles', '1d', range, {asOf: '2024-03-14'});
+  await assert.rejects(first, {name: 'AbortError'});
+  assert.equal(signals[0].aborted, true);
+});

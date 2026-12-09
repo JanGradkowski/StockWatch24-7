@@ -304,6 +304,8 @@
         splitsDay = snapshot.day;
         void page.reloadSplits?.();
       }
+      // Signal overlays load as of the day the replay rests on, and go when a step back passes their day.
+      if (ready && snapshot.day) page.overlaysAt?.(snapshot.day, state);
       lastState = state;
     }
 

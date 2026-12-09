@@ -32,11 +32,19 @@
             }
         }
 
-        async showInterval(interval, { asOfTimestamp } = {}) {
+        /**
+         * With `replayDay` (a candle replay day, YYYY-MM-DD) the hierarchy is the one as of that day: the server
+         * answers 202 while it counts, and this asks again every 2 s.
+         */
+        async showInterval(interval, { asOfTimestamp, replayDay = null } = {}) {
             this.interval = normalizeInterval(interval);
             const nextAsOf = finiteTimestamp(asOfTimestamp);
             if (nextAsOf && nextAsOf !== this.asOfTimestamp) {
                 this.asOfTimestamp = nextAsOf;
+                this.hierarchy = null;
+            }
+            if ((replayDay || null) !== (this.replayDay || null)) {
+                this.replayDay = replayDay || null;
                 this.hierarchy = null;
             }
             if (!this.hierarchy) await this.load();
@@ -48,14 +56,16 @@
             this.request?.abort();
             const controller = new AbortController();
             this.request = controller;
-            const query = this.asOfTimestamp
-                ? `?asOfExclusive=${encodeURIComponent(this.asOfTimestamp)}` : '';
+            const query = this.replayDay ? `?asOf=${encodeURIComponent(this.replayDay)}`
+                : this.asOfTimestamp ? `?asOfExclusive=${encodeURIComponent(this.asOfTimestamp)}` : '';
             this.setStatus(i18n.t('elliottHierarchy.building'));
             try {
-                const response = await fetch(
-                    `/api/stocks/${encodeURIComponent(this.symbol)}/elliott-waves/hierarchy${query}`,
-                    { signal: controller.signal, headers: { Accept: 'application/json' } }
-                );
+                const url = `/api/stocks/${encodeURIComponent(this.symbol)}/elliott-waves/hierarchy${query}`;
+                let response = await fetch(url, { signal: controller.signal, headers: { Accept: 'application/json' } });
+                while (response.status === 202 && this.replayDay) {
+                    await window.PatternRangeLoader.pause(2000, controller.signal);
+                    response = await fetch(url, { signal: controller.signal, headers: { Accept: 'application/json' } });
+                }
                 if (!response.ok) throw new Error(i18n.t('elliottHierarchy.requestFailed', response.status));
                 this.hierarchy = await response.json();
                 if (!this.hierarchy?.available) {

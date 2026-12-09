@@ -176,6 +176,45 @@ class ReplayControllerTest {
         verify(marketData, times(0)).loadCandlePage(anyString(), anyString(), any(), org.mockito.ArgumentMatchers.anyInt());
     }
 
+    @Test
+    void signalOverlaysAsOfADayAreNotFoundWhileReplayIsOffWhateverTheOtherInputs() {
+        var ranges = new org.example.stockwatch247.service.ReplayPatternRanges(OFF, dates, null, null, null);
+        ChartController charts = chartController(mock(MarketDataService.class), mock(ChartTechnicalIndicatorService.class),
+                mock(CorporateActionService.class), OFF);
+        charts.configureReplayOverlays(ranges);
+        var candlesticks = new HistoricalCandlestickController(
+                mock(org.example.stockwatch247.service.HistoricalCandlestickService.class));
+        candlesticks.configureReplayOverlays(ranges);
+        var hierarchy = new ElliottWaveHierarchyController(
+                mock(org.example.stockwatch247.service.ElliottWaveHierarchyService.class));
+        hierarchy.configureReplayOverlays(ranges);
+        long to = 128L * 86_400 - 1;
+        assertNotFound(() -> charts.getElliottRangeAsOf("AAPL", "1d", 1, to, "2024-03-13", null));
+        assertNotFound(() -> charts.getElliottCandidateRangeAsOf("AAPL", "1d", 1, to, "2024-03-13", null));
+        assertNotFound(() -> charts.getHarmonicRangeAsOf("AAPL", "1d", 1, to, "2024-03-13", null));
+        assertNotFound(() -> candlesticks.historicalCandlestickRangeAsOf("AAPL", "1d", 1, to, "2024-03-13", null));
+        assertNotFound(() -> hierarchy.hierarchyAsOf("AAPL", "2024-03-13", null));
+        // Invalid input learns nothing either: the switch is checked first.
+        assertNotFound(() -> charts.getHarmonicRangeAsOf("not a symbol!", "1h", 5, 1, "yesterday", null));
+        assertNotFound(() -> candlesticks.historicalCandlestickRangeAsOf("not a symbol!", "1h", 5, 1, "yesterday", null));
+        assertNotFound(() -> hierarchy.hierarchyAsOf("not a symbol!", "yesterday", null));
+    }
+
+    @Test
+    void signalOverlaysAsOfADayCheckTheirInputsWhileReplayIsOn() {
+        var ranges = new org.example.stockwatch247.service.ReplayPatternRanges(ON, dates, null, null, null);
+        ChartController charts = chartController(mock(MarketDataService.class), mock(ChartTechnicalIndicatorService.class),
+                mock(CorporateActionService.class), ON);
+        charts.configureReplayOverlays(ranges);
+        long to = 128L * 86_400 - 1;
+        assertRejected(() -> charts.getHarmonicRangeAsOf("AAPL", "1h", 1, to, "2024-03-13", null),
+                "Daily, weekly or monthly candles only.");
+        assertRejected(() -> charts.getHarmonicRangeAsOf("AAPL", "1d", 5, to, "2024-03-13", null),
+                "Pattern ranges are requested in aligned chunks.");
+        assertThatThrownBy(() -> charts.getHarmonicRangeAsOf("AAPL", "1d", 1, to, "13/03/2024", null))
+                .isInstanceOf(IllegalArgumentException.class);
+    }
+
     private ChartController chartController(MarketDataService marketData, ChartTechnicalIndicatorService indicators,
                                             CorporateActionService corporateActions, ChartFeatures features) {
         ChartController controller = new ChartController(mock(CandleRepository.class), mock(LivePricingService.class), marketData,
