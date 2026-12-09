@@ -115,3 +115,21 @@ test('moving to another replay day aborts the polls of the previous one', async 
   await assert.rejects(first, {name: 'AbortError'});
   assert.equal(signals[0].aborted, true);
 });
+
+test('a replay poll answered 429 waits longer and asks again, a few times at most', async () => {
+  const span = 128 * 86400;
+  const waits = [];
+  const statuses = [429, 202, 200];
+  const loader = new PatternRangeLoader('AAPL', async () => {
+    const status = statuses.shift() ?? 429;
+    return {ok: status === 200, status, json: async () => ({signals: [{signalTimestamp: span + 5}]})};
+  }, {wait: async ms => { waits.push(ms); }});
+  const range = {from: span + 1, to: span + 100};
+  const result = await loader.load('candles', '1d', range, {asOf: '2024-03-13'});
+  assert.equal(result.signals.length, 1);
+  assert.deepEqual(waits, [6000, 2000]);
+  // A bucket that stays spent fails the chunk after five waits instead of polling forever.
+  waits.length = 0;
+  await assert.rejects(loader.load('candles', '1d', range, {asOf: '2024-03-14'}), /could not be loaded/);
+  assert.equal(waits.length, 5);
+});

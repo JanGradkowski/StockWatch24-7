@@ -90,11 +90,13 @@
         const url = `/api/stocks/${this.ticker}/${path}?interval=${encodeURIComponent(interval)}`
           + `&from=${chunk.from}&to=${chunk.to}` + (asOf ? `&asOf=${encodeURIComponent(asOf)}` : '');
         const fetchSettled = async () => {
-          for (;;) {
+          // A replay scan is asked about again every 2 s; a busy poll bucket (429) waits longer, a few times.
+          for (let limited = 0; ;) {
             const response = await this.request(url, {signal: controller.signal, cache: 'no-store'});
-            if (response.status !== 202 || !asOf) return response;
-            onAnalysing?.();
-            await this.wait(this.pollMs, controller.signal);
+            if (!asOf || (response.status !== 202 && (response.status !== 429 || limited >= 5))) return response;
+            if (response.status === 429) limited += 1;
+            else onAnalysing?.();
+            await this.wait(response.status === 429 ? this.pollMs * 3 : this.pollMs, controller.signal);
           }
         };
         entry.promise = fetchSettled()
