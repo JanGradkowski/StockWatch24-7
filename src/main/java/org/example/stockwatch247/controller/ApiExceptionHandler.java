@@ -1,6 +1,7 @@
 package org.example.stockwatch247.controller;
 
 import jakarta.servlet.http.HttpServletRequest;
+import org.example.stockwatch247.security.LogSafePaths;
 import org.example.stockwatch247.service.ConflictException;
 import org.example.stockwatch247.service.MarketDataUnavailableException;
 import org.example.stockwatch247.service.TechnicalOutlookCapacityException;
@@ -55,7 +56,7 @@ public class ApiExceptionHandler {
 
     @ExceptionHandler(IllegalArgumentException.class)
     public Object invalidRequest(IllegalArgumentException exception, HttpServletRequest request) {
-        log.debug("Rejected {} {}: {}", request.getMethod(), request.getRequestURI(), exception.toString());
+        log.debug("Rejected {} {}: {}", request.getMethod(), LogSafePaths.of(request), exception.toString());
         return respond(request, HttpStatus.BAD_REQUEST, Map.of("error", "Invalid request."), null, null);
     }
 
@@ -71,7 +72,7 @@ public class ApiExceptionHandler {
     public Object insiderDataUnavailable(InsiderDataUnavailableException exception,
                                          HttpServletRequest request) {
         log.warn("Insider data unavailable on {} {}: {}",
-                request.getMethod(), request.getRequestURI(), exception.getMessage());
+                request.getMethod(), LogSafePaths.of(request), exception.getMessage());
         return respond(request, HttpStatus.SERVICE_UNAVAILABLE,
                 Map.of("error", exception.getMessage(), "code", "INSIDER_DATA_UNAVAILABLE"),
                 exception.getMessage(), null);
@@ -81,7 +82,7 @@ public class ApiExceptionHandler {
     public Object marketDataUnavailable(MarketDataUnavailableException exception,
                                         HttpServletRequest request) {
         log.warn("Market data unavailable on {} {} for {} {}: {}",
-                request.getMethod(), request.getRequestURI(), exception.symbol(), exception.interval(),
+                request.getMethod(), LogSafePaths.of(request), exception.symbol(), exception.interval(),
                 exception.diagnosticMessage());
         return respond(request, HttpStatus.SERVICE_UNAVAILABLE,
                 Map.of("error", exception.getMessage(), "code", "CANDLE_DATA_UNAVAILABLE"),
@@ -105,7 +106,7 @@ public class ApiExceptionHandler {
     @ExceptionHandler(IllegalStateException.class)
     public Object serverFault(IllegalStateException exception, HttpServletRequest request) {
         String requestId = UUID.randomUUID().toString();
-        log.error("Request {} failed on {} {}", requestId, request.getMethod(), request.getRequestURI(), exception);
+        log.error("Request {} failed on {} {}", requestId, request.getMethod(), LogSafePaths.of(request), exception);
         return respond(request, HttpStatus.INTERNAL_SERVER_ERROR,
                 Map.of("error", "The request could not be completed.", "requestId", requestId), null, requestId);
     }
@@ -114,7 +115,7 @@ public class ApiExceptionHandler {
     @ExceptionHandler(NoResourceFoundException.class)
     public Object missingResource(NoResourceFoundException exception,
                                   HttpServletRequest request) {
-        log.debug("Resource not found on {} {}", request.getMethod(), request.getRequestURI());
+        log.debug("Resource not found on {} {}", request.getMethod(), LogSafePaths.of(request));
         if (!rendersPage(request, null)) {
             return ResponseEntity.notFound().build();
         }
@@ -126,21 +127,21 @@ public class ApiExceptionHandler {
                                    HttpServletRequest request) {
         // The response stream is already unusable, so do not attempt to write
         // another response or report an expected browser cancellation as a 500.
-        log.debug("Client disconnected while processing {} {}", request.getMethod(), request.getRequestURI());
+        log.debug("Client disconnected while processing {} {}", request.getMethod(), LogSafePaths.of(request));
     }
 
     @ExceptionHandler(HttpMessageNotWritableException.class)
     public void responseWriteFailed(HttpMessageNotWritableException exception,
                                     HttpServletRequest request) {
         if (isClientDisconnect(exception)) {
-            log.debug("Client disconnected while writing {} {}", request.getMethod(), request.getRequestURI());
+            log.debug("Client disconnected while writing {} {}", request.getMethod(), LogSafePaths.of(request));
             return;
         }
         // A response may already be committed, so attempting to serialize a
         // second JSON error can create another write failure. Preserve the
         // diagnostic without writing to the unusable response.
         log.error("Response serialization failed on {} {}",
-                request.getMethod(), request.getRequestURI(), exception);
+                request.getMethod(), LogSafePaths.of(request), exception);
     }
 
     @ExceptionHandler(Exception.class)
@@ -149,13 +150,13 @@ public class ApiExceptionHandler {
         if (clientError != null) {
             // A missing or malformed parameter, an unreadable body or a wrong method is the caller's
             // mistake: answer with its 4xx status instead of reporting a server failure.
-            log.debug("Rejected {} {} with {}: {}", request.getMethod(), request.getRequestURI(),
+            log.debug("Rejected {} {} with {}: {}", request.getMethod(), LogSafePaths.of(request),
                     clientError.value(), exception.toString());
             return respond(request, clientError, Map.of("error", "Invalid request."), null, null);
         }
         String requestId = UUID.randomUUID().toString();
         log.error("Unexpected request failure {} on {} {}",
-                requestId, request.getMethod(), request.getRequestURI(), exception);
+                requestId, request.getMethod(), LogSafePaths.of(request), exception);
         return respond(request, HttpStatus.INTERNAL_SERVER_ERROR,
                 Map.of("error", "An unexpected error occurred.", "requestId", requestId), null, requestId);
     }

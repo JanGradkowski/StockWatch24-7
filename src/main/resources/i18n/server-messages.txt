@@ -2401,3 +2401,57 @@ internal
 
 en: The analysis failed. Try again.
 pl: Analiza się nie powiodła. Spróbuj ponownie.
+
+# --- Shared charts ----------------------------------------------------------------------------------
+
+en: Only US-listed stocks and ETFs can be shared for now.
+pl: Na razie można udostępniać tylko akcje i fundusze ETF notowane w USA.
+
+en: A shared chart can have at most 200 drawings.
+pl: Udostępniony wykres może mieć najwyżej 200 rysunków.
+
+en: This chart is too large to share.
+pl: Ten wykres jest za duży, aby go udostępnić.
+
+en: You have too many active links. Turn one off first.
+pl: Masz za dużo aktywnych linków. Najpierw wyłącz jeden z nich.
+
+en: This text is too long.
+pl: Ten tekst jest za długi.
+
+en: This signature can't be used. Choose another.
+pl: Tego podpisu nie można użyć. Wybierz inny.
+
+en: This indicator set is too large to copy.
+pl: Ten zestaw wskaźników jest za duży, aby go skopiować.
+
+en: This chart link isn't available. It may have expired or been turned off.
+pl: Ten link do wykresu jest niedostępny. Mógł wygasnąć lub zostać wyłączony.
+
+# The end of an indicator-set template copied from a shared chart: "AAPL breakout (shared)".
+en: (shared)
+pl: (udostępniony)
+
+en: A share request is required.
+internal
+
+en: A shared chart has one to three charts.
+internal
+
+en: Invalid visible range.
+internal
+
+en: A share update is required.
+internal
+
+en: Invalid chart number.
+internal
+
+en: Invalid chart links.
+internal
+
+en: Invalid link expiry.
+internal
+
+en: Text must not contain control characters.
+internal
