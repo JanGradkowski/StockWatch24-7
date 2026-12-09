@@ -100,6 +100,9 @@ test('status lines name the day the overlay stands on, and say it updates when p
   status.textContent = 'Building the hierarchy…';
   context.replayOverlaysAt('2024-03-21', 'playing');
   assert.equal(status.textContent, 'Building the hierarchy…');
+  // An overlay that is off leaves its line empty, day or not.
+  context.setOverlayStatus(status, '', '2024-03-19');
+  assert.equal(status.textContent, '');
   // The live chart shows no day.
   context.replayAsOf = null;
   context.setOverlayStatus(status, 'Two formations', null);

@@ -193,11 +193,12 @@
   }
 
   function replayStatusText(text, day) {
-    if (!day || !replayAsOf) return text;
+    // An empty line stays empty: the overlay is off or not loaded.
+    if (!day || !replayAsOf || !text) return text;
     const date = i18n.date(Date.parse(`${day}T00:00:00Z`), {year: 'numeric', month: 'short', day: 'numeric', timeZone: 'UTC'});
     const parts = [i18n.t('replay.asOf', date)];
     if (replayPlaying) parts.push(i18n.t('replay.updatesWhenPaused'));
-    return text ? `${parts.join(' · ')} · ${text}` : parts.join(' · ');
+    return `${parts.join(' · ')} · ${text}`;
   }
 
   function retagOverlayStatuses() {
