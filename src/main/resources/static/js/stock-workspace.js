@@ -626,6 +626,7 @@
   /** The chart as it stood at the end of `day`: candles, splits and indicators that were complete by then. */
   async function loadChartAsOf(day) {
     if (!replayAsOf) resetReplayOverlays();
+    forgetOverlaysAfter(day);
     replayAsOf = day;
     const loaded = await loadChartData(currentInterval);
     if (!loaded) throw new Error(lastChartLoadError || i18n.t('sw.chartLoadFailed'));
@@ -633,6 +634,7 @@
 
   /** A step moved the replay's day: older pages and splits are asked for as of it, and the header shows its close. */
   function replayDayChanged(day) {
+    forgetOverlaysAfter(day);
     replayAsOf = day;
     updatePriceHeaderFromLatestCandle();
   }
@@ -672,6 +674,15 @@
       retagOverlayStatuses();
     }
     updateReplayAnalyseWaves();
+  }
+
+  /**
+   * Overlays found as of a later day than `day` read candles the chart no longer shows: forgotten before the chart
+   * moves back (a jump redraws the overlays while it loads, before the bar's next state).
+   */
+  function forgetOverlaysAfter(day) {
+    if (replayOverlayDay && replayOverlayDay > day) replayOverlayDay = null;
+    if (replayElliottDay && replayElliottDay > day) replayElliottDay = null;
   }
 
   /** "Analyse waves at this candle": Elliott counts as of the day the replay rests on, only when asked (they are slow). */

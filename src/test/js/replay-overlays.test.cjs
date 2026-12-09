@@ -29,7 +29,7 @@ function page() {
   vm.createContext(context);
   const source = fs.readFileSync('src/main/resources/static/js/stock-workspace.js', 'utf8');
   for (const name of ['replayOverlaysAt', 'updateReplayAnalyseWaves', 'analyseReplayWaves', 'resetReplayOverlays',
-    'setOverlayStatus', 'replayStatusText', 'retagOverlayStatuses']) {
+    'setOverlayStatus', 'replayStatusText', 'retagOverlayStatuses', 'forgetOverlaysAfter']) {
     const declaration = source.match(new RegExp('^  (?:async )?function ' + name + '\\([\\s\\S]*?^  }', 'm'));
     assert.ok(declaration, name);
     vm.runInContext(declaration[0], context);
@@ -114,4 +114,18 @@ test('entering and leaving replay forget every overlay day and empty the range c
   assert.equal(context.replayOverlayDay, null);
   assert.equal(context.replayElliottDay, null);
   assert.equal(context.resets, 1);
+});
+
+test('a jump back forgets later overlays before the chart reloads, so none flash as of a later day', () => {
+  const {context} = page();
+  context.replayOverlayDay = '2024-03-19';
+  context.replayElliottDay = '2024-03-15';
+  context.forgetOverlaysAfter('2024-03-18');
+  assert.equal(context.replayOverlayDay, null);
+  assert.equal(context.replayElliottDay, '2024-03-15');
+  const source = fs.readFileSync('src/main/resources/static/js/stock-workspace.js', 'utf8');
+  for (const name of ['loadChartAsOf', 'replayDayChanged']) {
+    const body = source.match(new RegExp('^  (?:async )?function ' + name + '\\([\\s\\S]*?^  }', 'm'))[0];
+    assert.ok(body.indexOf('forgetOverlaysAfter(day)') < body.indexOf('replayAsOf = day'), name);
+  }
 });
