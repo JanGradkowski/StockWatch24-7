@@ -22,7 +22,11 @@ function page() {
     historicalCandlestickOverlayEnabled: true, harmonicOverlaysEnabled: true,
     elliottOverlaysEnabled: true, elliottSubwavesEnabled: false,
     patternRangeLoader: {reset() { context.resets = (context.resets || 0) + 1; }},
-    refreshHistoricalCandlestickOverlay: () => refreshed.push(['candles', context.replayOverlayDay]),
+    // As the real refreshes do: an overlay switched on while the replay rests loads as of the resting day.
+    refreshHistoricalCandlestickOverlay: () => {
+      if (!context.replayOverlayDay && context.replayRestingDay) context.replayOverlayDay = context.replayRestingDay;
+      refreshed.push(['candles', context.replayOverlayDay]);
+    },
     refreshHarmonicOverlays: () => refreshed.push(['harmonics', context.replayOverlayDay]),
     refreshHistoricalElliottOverlays: () => refreshed.push(['waves', context.replayElliottDay])
   };
@@ -68,6 +72,11 @@ test('a step back before the overlays\' day clears them at once', () => {
   assert.equal(context.replayOverlayDay, null);
   assert.equal(context.replayElliottDay, null);
   assert.deepEqual(refreshed, [['candles', null], ['harmonics', null], ['waves', null]]);
+  // Stepping back again by hand starts no scan per step: only the day it rests on loads, after the pause.
+  context.replayOverlaysAt('2024-03-15', 'paused');
+  assert.equal(refreshed.length, 3);
+  fire();
+  assert.deepEqual(refreshed.slice(3), [['candles', '2024-03-15'], ['harmonics', '2024-03-15']]);
 });
 
 test('Elliott waves are counted only when asked, as of the day the replay rests on', () => {

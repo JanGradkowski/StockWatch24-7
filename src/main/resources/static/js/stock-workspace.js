@@ -653,6 +653,13 @@
     let passed = false;
     if (replayOverlayDay && replayOverlayDay > day) { replayOverlayDay = null; passed = true; }
     if (replayElliottDay && replayElliottDay > day) { replayElliottDay = null; passed = true; }
+    if (passed) {
+      // Cleared now; the day stepped back to loads only once the replay has rested on it (no scan per step back).
+      replayRestingDay = null;
+      void refreshHistoricalCandlestickOverlay(currentInterval);
+      void refreshHarmonicOverlays(currentInterval);
+      void refreshHistoricalElliottOverlays(currentInterval);
+    }
     const resting = ['paused', 'ended'].includes(state) ? day : null;
     if (resting !== replayRestingDay) {
       replayRestingDay = resting;
@@ -667,13 +674,7 @@
         }, 1200);
       }
     }
-    if (passed) {
-      void refreshHistoricalCandlestickOverlay(currentInterval);
-      void refreshHarmonicOverlays(currentInterval);
-      void refreshHistoricalElliottOverlays(currentInterval);
-    } else if (playingChanged) {
-      retagOverlayStatuses();
-    }
+    if (!passed && playingChanged) retagOverlayStatuses();
     updateReplayAnalyseWaves();
   }
 
