@@ -160,6 +160,34 @@ class RateLimitFilterTest {
         org.mockito.Mockito.verifyNoInteractions(limiter);
     }
 
+    @Test
+    void sharedChartsCountLinkCreationPerAccountAndReadsLocally() throws Exception {
+        RequestRateLimiter limiter = mock(RequestRateLimiter.class);
+        when(limiter.tryAcquire(org.mockito.ArgumentMatchers.anyString(), org.mockito.ArgumentMatchers.anyInt(),
+                org.mockito.ArgumentMatchers.any())).thenReturn(true);
+        RateLimitFilter filter = new RateLimitFilter(limiter);
+        SecurityContextHolder.getContext().setAuthentication(
+                UsernamePasswordAuthenticationToken.authenticated("Owner@Example.com", null, java.util.List.of()));
+        try {
+            MockHttpServletRequest create = new MockHttpServletRequest("POST", "/api/chart-shares");
+            MockHttpServletResponse created = new MockHttpServletResponse();
+            filter.doFilter(create, created, new MockFilterChain());
+            assertThat(created.getStatus()).isEqualTo(200);
+            verify(limiter).tryAcquire(eq("chart-share-create:user:owner@example.com"), eq(20), eq(java.time.Duration.ofHours(1)));
+            // Listing and turning links off are not creation.
+            MockHttpServletRequest list = new MockHttpServletRequest("GET", "/api/chart-shares");
+            filter.doFilter(list, new MockHttpServletResponse(), new MockFilterChain());
+            org.mockito.Mockito.verifyNoMoreInteractions(limiter);
+
+            assertThat(statusAfter(filter, "/api/shared-chart", 60)).isEqualTo(200);
+            assertThat(statusAfter(filter, "/api/shared-chart/candles", 60)).isEqualTo(200);
+            assertThat(statusAfter(filter, "/api/shared-chart/indicators", 1)).isEqualTo(429);
+            org.mockito.Mockito.verifyNoMoreInteractions(limiter);
+        } finally {
+            SecurityContextHolder.clearContext();
+        }
+    }
+
     private static int statusAsOf(RateLimitFilter filter, String path, String asOf, int count) throws Exception {
         int status = 0;
         for (int index = 0; index < count; index++) {

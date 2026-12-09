@@ -90,6 +90,44 @@ class ApiExceptionHandlerTest {
     }
 
     @Test
+    void aSharedChartTokenInAPathNeverReachesTheLog() throws Exception {
+        String token = "q3Zx8Lr1oT6vYc2N0mHk4sWbE9uJdA7fGpRiKlMnOpQ";
+        Logger logger = (Logger) org.slf4j.LoggerFactory.getLogger(ApiExceptionHandler.class);
+        ListAppender<ILoggingEvent> appender = new ListAppender<>();
+        appender.start();
+        boolean originalAdditive = logger.isAdditive();
+        Level originalLevel = logger.getLevel();
+        logger.setAdditive(false);
+        logger.setLevel(Level.DEBUG);
+        logger.addAppender(appender);
+        try {
+            handler.invalidRequest(new IllegalArgumentException("bad"), request("GET", "/shared-chart/" + token));
+            handler.missingResource(mock(NoResourceFoundException.class), request("GET", "/api/shared-chart/" + token));
+            handler.clientDisconnected(new AsyncRequestNotUsableException("closed"), request("GET", "/shared-chart/" + token));
+            handler.serverFault(new IllegalStateException("broken"), request("GET", "/api/shared-chart/" + token + "/candles"));
+            handler.unexpected(new RuntimeException("boom"), request("GET", "/shared-chart/" + token));
+            assertThat(appender.list).hasSize(5).allSatisfy(event ->
+                    assertThat(event.getFormattedMessage()).doesNotContain(token).contains("[redacted]"));
+        } finally {
+            logger.detachAppender(appender);
+            logger.setLevel(originalLevel);
+            logger.setAdditive(originalAdditive);
+            appender.stop();
+        }
+        // Every log line of the handler goes through LogSafePaths, not only the ones exercised above.
+        String source = java.nio.file.Files.readString(java.nio.file.Path.of(
+                "src/main/java/org/example/stockwatch247/controller/ApiExceptionHandler.java"));
+        java.util.regex.Matcher logs = java.util.regex.Pattern.compile("log\\.(?:debug|info|warn|error)\\([^;]*;", java.util.regex.Pattern.DOTALL)
+                .matcher(source);
+        int calls = 0;
+        while (logs.find()) {
+            calls++;
+            assertThat(logs.group()).doesNotContain("getRequestURI").doesNotContain("getServletPath");
+        }
+        assertThat(calls).isGreaterThanOrEqualTo(10);
+    }
+
+    @Test
     void unexpectedFailureLogsItsStackTraceAndReturnsTraceableRequestId() {
         Logger logger = (Logger) org.slf4j.LoggerFactory.getLogger(ApiExceptionHandler.class);
         ListAppender<ILoggingEvent> appender = new ListAppender<>();

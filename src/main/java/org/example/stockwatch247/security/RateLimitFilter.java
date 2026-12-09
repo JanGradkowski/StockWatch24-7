@@ -173,6 +173,14 @@ public class RateLimitFilter extends OncePerRequestFilter {
         if (path.equals("/api/replay/indicators")) {
             return new Limit("replay-indicators", 45, Duration.ofMinutes(1), true);
         }
+        // Shared charts: creating links is counted per account in the database; reading one is counted here. Unknown
+        // links have their own per-account limit in SharedChartController.
+        if ("POST".equals(method) && path.equals("/api/chart-shares")) {
+            return new Limit("chart-share-create", 20, Duration.ofHours(1));
+        }
+        if (path.equals("/api/shared-chart") || path.startsWith("/api/shared-chart/")) {
+            return new Limit("shared-chart-data", 120, Duration.ofMinutes(1), true);
+        }
         if (path.startsWith("/api/alerts/") && path.endsWith("/check")) {
             return new Limit("signal-check", 30, Duration.ofMinutes(1), true);
         }
