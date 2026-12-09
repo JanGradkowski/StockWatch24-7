@@ -82,6 +82,9 @@
      * @param options.interval function returning the chart's interval ('1d', '1wk', '1mo')
      * @param options.store the chart's StockWatchCandleStore
      * @param options.parts the chart's elements: {stage, container, priceOnlyContainer, priceOnlyLegend, body, toolbarHost}
+     * @param options.readOnly true shows a shared chart: drawings and indicators are shown, never edited or saved
+     * @param options.drawingStore the drawings' store when they are not the account's ({load, persist})
+     * @param options.indicatorFetchers {layout(), indicators()} when the indicators are not the account's
      * @param options.hooks what the page does when the chart changes; every hook is optional:
      *   priceRepaint() the price pane repainted: overlays drawn as HTML follow it;
      *   seriesReplaced() a new main series replaced the old one (chart type changed);
@@ -100,6 +103,9 @@
       this.typeDefaults = options.typeDefaults || null;
       this.ownsTypeDefaults = options.ownsTypeDefaults !== false;
       this.activateOnHover = options.activateOnHover !== false;
+      this.readOnly = options.readOnly === true;
+      this.drawingStore = options.drawingStore || null;
+      this.indicatorFetchers = options.indicatorFetchers || null;
       this.intervalOf = options.interval;
       this.store = options.store;
       this.parts = options.parts;
@@ -125,6 +131,8 @@
       this.repaintQueued = false;
       // Candle replay's day (an ISO date) while the chart stands on it; null for the live chart.
       this.replayDay = null;
+      // A shared chart's last day (an ISO date): its image says so instead of today's date.
+      this.pricesUpTo = null;
       // Elliott and harmonic points, candlestick hit areas and the volume profile are HTML or their own canvas. The
       // price pane draws this view on every repaint, scale changes (invert, log, percentage) included, and they follow.
       const views = [{ zOrder: () => 'bottom', renderer: () => ({ draw: () => this.followRepaint() }) }];
@@ -580,7 +588,10 @@
         series: this.priceSeries,
         container: this.parts.stage,
         // Every chart of the symbol on the page shares one store, so they show the same drawings.
-        store: root.StockWatchDrawing.ServerDrawingStore.shared(symbol, legacyKeys),
+        store: this.drawingStore || root.StockWatchDrawing.ServerDrawingStore.shared(symbol, legacyKeys),
+        readOnly: this.readOnly,
+        // A shared chart has no drawing tools.
+        ui: this.readOnly ? false : undefined,
         interval: this.interval,
         bars: () => this.chartBars(),
         priceFormatter: formatPlainPrice,
@@ -605,6 +616,8 @@
         scope: this.scope,
         typeDefaults: this.typeDefaults,
         ownsTypeDefaults: this.ownsTypeDefaults,
+        readOnly: this.readOnly,
+        fetchers: this.indicatorFetchers,
         candles: () => this.store.bars(),
         anchors: () => this.priceAnchors(),
         volume: () => this.themedVolumeData(),
@@ -682,10 +695,14 @@
       const container = priceOnly ? this.parts.priceOnlyContainer : this.parts.container;
       const light = root.StockWatchCharts.isLight();
       const styles = getComputedStyle(root.document.body);
-      // In candle replay the image says which day the chart stands on, not today's date.
+      // In candle replay the image says which day the chart stands on, and a shared chart the day its prices end,
+      // not today's date.
+      const day = iso => i18n().date(new Date(`${iso}T00:00:00Z`), { year: 'numeric', month: 'short', day: 'numeric', timeZone: 'UTC' });
       const stamp = this.replayDay
-        ? i18n().t('replay.imageHeader', i18n().date(new Date(`${this.replayDay}T00:00:00Z`), { year: 'numeric', month: 'short', day: 'numeric', timeZone: 'UTC' }))
-        : i18n().date(new Date(), { year: 'numeric', month: 'short', day: 'numeric' });
+        ? i18n().t('replay.imageHeader', day(this.replayDay))
+        : this.pricesUpTo
+          ? i18n().t('share.view.pricesUpTo', day(this.pricesUpTo))
+          : i18n().date(new Date(), { year: 'numeric', month: 'short', day: 'numeric' });
       const typeName = priceOnly ? ` · ${i18n().t(`sw.chartType.${this.chartType}`)}` : '';
       const legends = priceOnly ? [] : [...this.parts.stage.querySelectorAll('.ind-legend:not([hidden])')].map(legend => ({
         top: parseFloat(legend.style.top) || 0,

@@ -68,15 +68,19 @@ public class SettingsController {
         this.harmonicPatternPreferences = harmonicPatternPreferences;
     }
 
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private org.example.stockwatch247.config.ChartFeatures chartFeatures;
+
     @GetMapping({"/settings", "/settings/appearance", "/settings/analysis-alerts", "/settings/detection",
             "/settings/scoring", "/settings/candlestick-patterns", "/settings/elliott-waves",
-            "/settings/harmonic-formations", "/settings/language", "/settings/alert-delivery"})
+            "/settings/harmonic-formations", "/settings/language", "/settings/alert-delivery", "/settings/shared-charts"})
     public String page(Model model, Principal principal, HttpSession session, HttpServletRequest request) {
         User user = current(principal);
         // A form that answers with the page itself (a new Telegram link) names its tab.
         String settingsTab = request.getAttribute("settingsTab") instanceof String forced ? forced
                 : request.getRequestURI().endsWith("/appearance") ? "appearance"
                 : request.getRequestURI().endsWith("/alert-delivery") ? "delivery"
+                : request.getRequestURI().endsWith("/shared-charts") ? "shared-charts"
                 : request.getRequestURI().endsWith("/language") ? "language"
                 : request.getRequestURI().endsWith("/analysis-alerts") ? "analysis"
                 : request.getRequestURI().endsWith("/scoring") ? "scoring"
@@ -86,6 +90,10 @@ public class SettingsController {
                 : request.getRequestURI().endsWith("/detection") ? "detection" : "general";
         boolean deliveryShown = alertChannels != null && alertChannels.enabled();
         if ("delivery".equals(settingsTab) && !deliveryShown) {
+            throw new org.springframework.web.server.ResponseStatusException(org.springframework.http.HttpStatus.NOT_FOUND);
+        }
+        // The owner's shared chart links (docs/charting-multichart-replay-sharing-plan.md §5), while sharing is on.
+        if ("shared-charts".equals(settingsTab) && (chartFeatures == null || !chartFeatures.sharing())) {
             throw new org.springframework.web.server.ResponseStatusException(org.springframework.http.HttpStatus.NOT_FOUND);
         }
         model.addAttribute("deliveryShown", deliveryShown);

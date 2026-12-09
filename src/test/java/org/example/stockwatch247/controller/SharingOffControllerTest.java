@@ -27,13 +27,22 @@ class SharingOffControllerTest {
 
     @Test
     void ownerEndpointsAnswerNotFound() {
-        ChartShareController owner = new ChartShareController(off, shares, users);
+        ChartShareController owner = new ChartShareController(off, shares, users, mock(org.example.stockwatch247.service.UsListings.class));
         assertNotFound(() -> owner.create(null, principal));
         assertNotFound(() -> owner.list(principal));
         assertNotFound(() -> owner.update("00000000-0000-0000-0000-000000000000", null, principal));
         assertNotFound(() -> owner.revoke("00000000-0000-0000-0000-000000000000", principal));
         assertNotFound(() -> owner.revokeAll(principal));
+        assertNotFound(() -> owner.eligibility("AAPL", principal));
         verifyNoInteractions(shares, users);
+    }
+
+    @Test
+    void thePageAndItsSignInStepAnswerNotFound() {
+        SharedChartPageController page = new SharedChartPageController(off);
+        MockHttpServletResponse response = new MockHttpServletResponse();
+        assertNotFound(() -> page.shell(response));
+        assertNotFound(() -> page.signIn(response));
     }
 
     @Test

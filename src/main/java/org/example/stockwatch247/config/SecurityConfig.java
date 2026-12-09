@@ -7,6 +7,7 @@ import org.example.stockwatch247.security.CspNonceFilter;
 import org.example.stockwatch247.security.AbsoluteSessionTimeoutFilter;
 import org.example.stockwatch247.security.AccountSessionValidationFilter;
 import org.example.stockwatch247.security.MfaAuthenticationSuccessHandler;
+import org.example.stockwatch247.security.SignInRequests;
 import jakarta.servlet.DispatcherType;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
@@ -65,6 +66,8 @@ public class SecurityConfig {
                                 "/images/**", "/signup", "/login", "/login/2fa", "/login/2fa/cancel", "/verify-email", "/resend-verification",
                                 "/forgot-password", "/reset-password", "/cancel-account-deletion", "/about",
                                 "/email/unsubscribe",
+                                // A shared chart's shell: no data, and its script calls the API only once signed in.
+                                "/shared-chart",
                                 // The installable app: browsers fetch the manifest without cookies.
                                 "/manifest.webmanifest", "/sw.js", "/icons/**", "/offline").permitAll()
 
@@ -91,6 +94,10 @@ public class SecurityConfig {
                         .deleteCookies("JSESSIONID")
                         .permitAll()
                 )
+                // Remember pages, never API calls, for the return after sign-in; the shared-chart API answers 401
+                // instead of redirecting to the login form (docs/charting-multichart-replay-sharing-plan.md §7, N1).
+                .requestCache(cache -> cache.requestCache(SignInRequests.pageCache()))
+                .exceptionHandling(errors -> errors.authenticationEntryPoint(SignInRequests.entryPoint()))
                 .sessionManagement(session -> session
                         .sessionFixation(fixation -> fixation.migrateSession())
                 )

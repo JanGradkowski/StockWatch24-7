@@ -1,0 +1,100 @@
+<!DOCTYPE html>
+<html lang="en" th:lang="${#locale.language}" xmlns:th="http://www.thymeleaf.org" th:attr="data-account-theme=${accountTheme},data-learning-mode=${learningMode == true ? 'on' : null}">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="robots" content="noindex, nofollow, noarchive">
+  <meta name="referrer" content="no-referrer">
+  <title th:text="#{sharedChart.pageTitle}">Shared chart — StockWatch 24/7</title>
+  <script th:src="@{/i18n/messages.js(lang=${#locale.language},v=${T(org.example.stockwatch247.i18n.I18nScriptController).VERSION})}"></script><script th:src="@{/js/theme.js}"></script>
+  <th:block th:replace="~{fragments/pwa :: head}"></th:block>
+  <link rel="stylesheet" th:href="@{/css/tokens.css}"><link rel="stylesheet" th:href="@{/css/style.css}">
+  <link rel="stylesheet" th:href="@{/css/design.css}">
+  <link rel="stylesheet" th:href="@{/css/refresh.css}">
+  <link rel="stylesheet" th:href="@{/css/app.css}">
+  <!-- Signed-out visitors get the shell only: no chart scripts and no CSRF token, so a link preview or a scanner
+       never starts a session here (docs/charting-multichart-replay-sharing-plan.md §2.5, N11). -->
+  <th:block th:if="${showAppNavigation == true}">
+    <script th:src="@{/js/design-ui.js}" defer></script>
+    <script th:src="@{/js/vendor/lightweight-charts/5.2.1/lightweight-charts.standalone.production.js}"></script>
+    <script th:src="@{/js/chart-theme.js}"></script>
+    <script th:src="@{/js/chart-types.js}"></script>
+    <script th:src="@{/js/chart-indicators.js}"></script>
+    <th:block th:replace="~{fragments/chart-workbench :: drawingAssets}"></th:block>
+    <script th:src="@{/js/chart-snapshot.js}"></script>
+    <script th:src="@{/js/chart-candle-store.js}"></script>
+    <script th:src="@{/js/chart-instance.js}"></script>
+  </th:block>
+  <link rel="stylesheet" th:href="@{/css/shared-chart.css}">
+  <script th:src="@{/js/shared-chart.js}" defer></script>
+</head>
+<body class="shared-chart-body ui-refresh">
+<th:block th:if="${showAppNavigation == true}">
+  <div th:replace="~{fragments/navbar :: navbar}"></div>
+</th:block>
+<nav th:unless="${showAppNavigation == true}" class="navbar landing-nav shared-chart-nav" aria-label="Main navigation" th:aria-label="#{sidebar.mainAria}">
+  <a class="logo" th:href="@{/}" aria-label="StockWatch 24/7 home" th:aria-label="#{sidebar.logoHome}">
+    <span class="logo-mark" aria-hidden="true"></span>
+    <span class="logo-word">StockWatch <span>24/7</span></span>
+  </a>
+</nav>
+
+<main id="sharedChartPage" class="page-container shared-chart-page" th:attr="data-signed-in=${showAppNavigation == true}">
+  <header id="sharedChartHeader" class="shared-chart-head" hidden>
+    <div class="shared-chart-head-text">
+      <div class="eyebrow" th:text="#{sharedChart.eyebrow}">Shared chart</div>
+      <h1 id="sharedChartTitle" class="title" th:text="#{sharedChart.eyebrow}">Shared chart</h1>
+      <p class="shared-chart-byline">
+        <span th:text="#{sharedChart.sharedBy}">Shared by a StockWatch user</span>
+        <span id="sharedChartSignature" hidden></span>
+      </p>
+    </div>
+    <div class="shared-chart-badges">
+      <span class="shared-chart-badge" th:text="#{sharedChart.readOnly}">Read-only</span>
+      <span id="sharedChartAsOf" class="shared-chart-badge shared-chart-badge-quiet"></span>
+    </div>
+    <p id="sharedChartNote" class="shared-chart-note" hidden></p>
+  </header>
+
+  <section id="sharedChartSignIn" class="shared-chart-state" hidden aria-labelledby="sharedChartSignInHeading">
+    <h1 id="sharedChartSignInHeading" th:text="#{sharedChart.signIn.heading}">Sign in to view this shared chart</h1>
+    <p th:text="#{sharedChart.signIn.body}">Only signed-in StockWatch users can open shared chart links.</p>
+    <div class="shared-chart-state-actions">
+      <a class="btn-accent" th:href="@{/shared-chart/sign-in}" th:text="#{sharedChart.signIn.action}">Sign in</a>
+      <a class="btn-secondary" th:href="@{/signup}" th:text="#{sharedChart.signIn.signUp}">Create an account</a>
+    </div>
+  </section>
+
+  <section id="sharedChartUnavailable" class="shared-chart-state" hidden aria-labelledby="sharedChartUnavailableHeading">
+    <h1 id="sharedChartUnavailableHeading" th:text="#{sharedChart.unavailable.heading}">This chart link isn't available</h1>
+    <p th:text="#{sharedChart.unavailable.body}">It may have expired or been turned off. Ask the person who shared it for a new link.</p>
+    <div class="shared-chart-state-actions">
+      <a class="btn-secondary" th:href="${showAppNavigation == true} ? @{/home} : @{/}" th:text="${showAppNavigation == true} ? #{sharedChart.toDashboard} : #{sharedChart.toHome}">Go to StockWatch</a>
+    </div>
+  </section>
+
+  <section id="sharedChartError" class="shared-chart-state" hidden aria-labelledby="sharedChartErrorHeading">
+    <h1 id="sharedChartErrorHeading" th:text="#{sharedChart.error.heading}">This shared chart couldn't be opened</h1>
+    <p id="sharedChartErrorMessage"></p>
+    <div class="shared-chart-state-actions">
+      <button id="sharedChartRetry" type="button" class="btn-secondary" th:text="#{sharedChart.retry}">Try again</button>
+    </div>
+  </section>
+
+  <section id="sharedChartContent" class="shared-chart-content" hidden>
+    <div class="shared-chart-toolbar" role="toolbar" aria-label="Shared chart" th:aria-label="#{sharedChart.toolbar}">
+      <button id="sharedChartFit" type="button" class="view-toggle" th:text="#{sharedChart.fit}">Fit</button>
+      <button id="sharedChartDataWindow" type="button" class="view-toggle" aria-pressed="false" th:text="#{stock.dataWindow}">Data window</button>
+      <button id="sharedChartDownload" type="button" class="view-toggle" th:text="#{stock.snapshot.download}">Download image</button>
+      <span class="shared-chart-toolbar-gap" aria-hidden="true"></span>
+      <button id="sharedChartCopy" type="button" class="btn-secondary" th:text="#{sharedChart.copy}">Copy to my charts</button>
+      <a id="sharedChartOpen" class="btn-accent" href="/home" th:text="#{sharedChart.open}">Open in StockWatch</a>
+    </div>
+    <div id="sharedChartSlots" class="shared-chart-slots"></div>
+    <p id="sharedChartStatus" class="shared-chart-status" role="status" aria-live="polite"></p>
+    <p class="shared-chart-credit" th:text="#{js.sw.snapshot.credit}">Market data: third-party providers · personal, non-commercial use · not investment advice</p>
+  </section>
+
+</main>
+</body>
+</html>

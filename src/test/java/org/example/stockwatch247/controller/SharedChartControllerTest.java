@@ -31,6 +31,7 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
@@ -234,5 +235,11 @@ class SharedChartControllerTest {
                                 """))
                 .andExpect(status().isBadRequest()).andReturn().getResponse().getContentAsString();
         assertThat(refused).contains("Only US-listed stocks and ETFs can be shared for now.");
+
+        // The stock page asks first, so the share item can say why it is off before anyone fills in the dialog.
+        mvc.perform(get("/api/chart-shares/eligibility").param("symbol", symbol).with(as(owner)))
+                .andExpect(status().isOk()).andExpect(content().json("{\"eligible\":true}"));
+        mvc.perform(get("/api/chart-shares/eligibility").param("symbol", "VOD.L").with(as(owner)))
+                .andExpect(status().isOk()).andExpect(content().json("{\"eligible\":false}"));
     }
 }

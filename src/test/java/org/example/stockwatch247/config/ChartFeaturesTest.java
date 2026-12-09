@@ -9,12 +9,12 @@ class ChartFeaturesTest {
     private final ApplicationContextRunner runner = new ApplicationContextRunner().withUserConfiguration(ChartFeatures.class);
 
     @Test
-    void candleReplayIsOnAndTheUnfinishedFeaturesAreOff() {
+    void candleReplayAndSharedLinksAreOnAndMultiChartIsOff() {
         runner.run(context -> {
             ChartFeatures features = context.getBean(ChartFeatures.class);
             assertThat(features.replay()).isTrue();
             assertThat(features.multiChart()).isFalse();
-            assertThat(features.sharing()).isFalse();
+            assertThat(features.sharing()).isTrue();
         });
     }
 
@@ -30,5 +30,9 @@ class ChartFeaturesTest {
                 assertThat(context.getBean(ChartFeatures.class).multiChart()).isTrue());
         runner.withPropertyValues("charts.replay.enabled=false").run(context ->
                 assertThat(context.getBean(ChartFeatures.class).replay()).isFalse());
+        runner.withPropertyValues("charts.sharing.enabled=false").run(context -> {
+            assertThat(context.getBean(ChartFeatures.class).sharing()).isFalse();
+            assertThat(context.getBean(ChartFeatures.class).replay()).isTrue();
+        });
     }
 }
