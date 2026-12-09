@@ -21,6 +21,7 @@ import org.example.stockwatch247.service.CorporateActionService;
 import org.example.stockwatch247.service.TwelveDataService;
 import org.example.stockwatch247.service.YahooFinanceService;
 import org.springframework.data.domain.PageRequest;
+import org.springframework.http.ResponseEntity;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.web.bind.annotation.*;
 
@@ -467,6 +468,71 @@ public class ChartController {
                               String version, Object settings, Class<T> type, java.util.function.Supplier<T> calculation) {
         return historicalSignalCacheService == null ? calculation.get()
                 : historicalSignalCacheService.getOrCompute(family, symbol, interval, "RANGE_V1:" + version, settings, type, calculation);
+    }
+
+    // ---- signal overlays as of a candle replay day (plan §4.1): 202 while the scan runs, then the stored result
+
+    private org.example.stockwatch247.service.ReplayPatternRanges replayRanges;
+
+    @Autowired(required = false)
+    void configureReplayOverlays(org.example.stockwatch247.service.ReplayPatternRanges replayRanges) {
+        this.replayRanges = replayRanges;
+    }
+
+    private org.example.stockwatch247.service.ReplayPatternRanges.Range replayRange(String symbol, String interval,
+                                                                                String asOf, long from, long to) {
+        requireReplayEnabled(asOf);
+        if (replayRanges == null) {
+            throw new org.springframework.web.server.ResponseStatusException(org.springframework.http.HttpStatus.NOT_FOUND);
+        }
+        return replayRanges.range(symbol, interval, asOf, from, to);
+    }
+
+    @GetMapping(value = "/{symbol}/elliott-waves/history/range", params = "asOf")
+    public ResponseEntity<Object> getElliottRangeAsOf(@PathVariable String symbol, @RequestParam String interval,
+                                                      @RequestParam long from, @RequestParam long to,
+                                                      @RequestParam String asOf, Principal principal) {
+        var range = replayRange(symbol, interval, asOf, from, to);
+        TimeInterval timeframe = elliottInterval(range.interval());
+        var settings = elliottPreferences(principal).profile(timeframe).rules();
+        var detector = elliottWaveDetectionService.configured(settings);
+        return replayRanges.answer(HistoricalSignalCacheService.Family.ELLIOTT_WAVE, range,
+                ElliottWaveDetectionService.DETECTION_RULE_VERSION, List.of("structures", settings, from, to),
+                ElliottWaveHistoryOverlay.class, principal, () -> {
+                    var structures = range.inputs().get().structures(detector, settings).stream()
+                            .filter(structure -> structure.points().getLast().timestamp() >= from
+                                    && structure.points().getFirst().timestamp() <= to)
+                            .map(structure -> rangeWaveOverlay(range.interval(), detector, structure)).toList();
+                    return new ElliottWaveHistoryOverlay(range.interval(), labelStyle(range.interval()), from, structures);
+                });
+    }
+
+    @GetMapping(value = "/{symbol}/elliott-waves/candidates/range", params = "asOf")
+    public ResponseEntity<Object> getElliottCandidateRangeAsOf(@PathVariable String symbol, @RequestParam String interval,
+                                                               @RequestParam long from, @RequestParam long to,
+                                                               @RequestParam String asOf, Principal principal) {
+        var range = replayRange(symbol, interval, asOf, from, to);
+        var settings = elliottPreferences(principal).profile(elliottInterval(range.interval())).rules();
+        return replayRanges.answer(HistoricalSignalCacheService.Family.ELLIOTT_WAVE, range,
+                ElliottWaveDetectionService.DETECTION_RULE_VERSION, List.of("candidates-v2", settings, from, to),
+                ElliottCandidateRange.class, principal,
+                () -> new ElliottCandidateRange(elliottWaveDetectionService.configured(settings)
+                        .findPatternCandidates(range.inputs().get().waves(), from, to)));
+    }
+
+    @GetMapping(value = "/{symbol}/harmonic-formations/history/range", params = "asOf")
+    public ResponseEntity<Object> getHarmonicRangeAsOf(@PathVariable String symbol, @RequestParam String interval,
+                                                       @RequestParam long from, @RequestParam long to,
+                                                       @RequestParam String asOf, Principal principal) {
+        var range = replayRange(symbol, interval, asOf, from, to);
+        var preferences = harmonicPreferences(principal);
+        return replayRanges.answer(HistoricalSignalCacheService.Family.HARMONIC_FORMATION, range,
+                HarmonicPatternDetectionService.RULE_VERSION,
+                List.of(preferences.version(), preferences.rules(), preferences.patternRules(), from, to),
+                HarmonicHistoryOverlay.class, principal,
+                () -> new HarmonicHistoryOverlay(range.interval(), from, HarmonicPatternDetectionService.RULE_VERSION,
+                        harmonicPatternDetectionService.configured(preferences.rules(), preferences.patternRules())
+                                .detectRange(range.inputs().get().raw(), from, to)));
     }
 
     private ElliottWaveOverlay rangeWaveOverlay(String interval, ElliottWaveDetectionService detector,

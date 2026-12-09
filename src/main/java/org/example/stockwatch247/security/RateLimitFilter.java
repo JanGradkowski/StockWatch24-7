@@ -131,6 +131,10 @@ public class RateLimitFilter extends OncePerRequestFilter {
         response.getWriter().write("{\"error\":\"Too many requests. Please try again later.\"}");
     }
 
+    private static final java.util.regex.Pattern REPLAY_OVERLAY_PATH = java.util.regex.Pattern.compile(
+            "^/api/stocks/[^/]+/(?:candlestick-patterns/history/range|harmonic-formations/history/range"
+                    + "|elliott-waves/history/range|elliott-waves/candidates/range|elliott-waves/hierarchy)$");
+
     private Limit limitFor(HttpServletRequest request) {
         String method = request.getMethod();
         String path = request.getRequestURI();
@@ -153,6 +157,11 @@ public class RateLimitFilter extends OncePerRequestFilter {
         }
         if (path.startsWith("/api/stocks/search")) {
             return new Limit("stock-search", 30, Duration.ofMinutes(1), true);
+        }
+        // Candle replay overlays: the page asks again every 2 s per chunk while a scan runs, and each ask is a cache
+        // read. The scans themselves are limited per account by the replay-job bucket (ReplayJobs).
+        if (request.getParameter("asOf") != null && REPLAY_OVERLAY_PATH.matcher(path).matches()) {
+            return new Limit("replay-overlays", 300, Duration.ofMinutes(1), true);
         }
         if (path.startsWith("/api/stocks/")) {
             return new Limit("stock-data", 120, Duration.ofMinutes(1), true);

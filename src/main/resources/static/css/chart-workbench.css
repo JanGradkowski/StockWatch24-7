@@ -1852,3 +1852,15 @@ span.ind-legend-name {
         display: none;
     }
 }
+
+/* Candle replay: Elliott waves are counted on request, as of the day the replay rests on (stock-workspace.js). */
+/* Stands in for the Elliott status line until asked: lined up with the status lines and no louder than them
+   (.btn-secondary in the selector outranks refresh.css's button sizing, which loads later). */
+:root[data-theme] .chart-replay-analyse { display: block; width: fit-content; margin: 0 1.25rem var(--space-2); }
+:root[data-theme] .ui-refresh .btn-secondary.chart-replay-analyse {
+    min-height: 28px; margin: 4px 12px 0; padding: 4px 10px; border-radius: 6px; font-size: var(--fs-xs);
+}
+:root[data-theme] .chart-replay-analyse[hidden] { display: none; }
+@media (max-width: 768px) {
+    :root[data-theme] .ui-refresh .btn-secondary.chart-replay-analyse { min-height: 44px; padding: 0 14px; font-size: var(--fs-sm); }
+}
