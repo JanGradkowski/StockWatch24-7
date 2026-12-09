@@ -17,7 +17,7 @@ public class ChartFeatures {
 
     public ChartFeatures(@Value("${charts.replay.enabled:true}") boolean replay,
                          @Value("${charts.multi.enabled:false}") boolean multiChart,
-                         @Value("${charts.sharing.enabled:false}") boolean sharing) {
+                         @Value("${charts.sharing.enabled:true}") boolean sharing) {
         this.replay = replay;
         this.multiChart = multiChart;
         this.sharing = sharing;

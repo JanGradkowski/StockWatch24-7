@@ -22,8 +22,9 @@ public class CspNonceFilter extends OncePerRequestFilter {
         String nonce = Base64.getEncoder().encodeToString(nonceBytes);
         request.setAttribute("cspNonce", nonce);
         // Lightweight Charts positions its canvases with generated style attributes. Keep that
-        // narrowly-scoped compatibility exception on the authenticated chart page only.
+        // narrowly-scoped compatibility exception on the chart pages only (the shared chart's shell holds no data).
         String styleAttributes = request.getRequestURI().startsWith("/stock/")
+                || request.getRequestURI().equals("/shared-chart")
                 || request.getRequestURI().startsWith("/activity-signals/")
                 || request.getRequestURI().startsWith("/technical-outlook/changes/")
                 ? "style-src-attr 'unsafe-inline'; "

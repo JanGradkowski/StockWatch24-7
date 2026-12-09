@@ -2053,6 +2053,7 @@
                 this.reload();
             }
             this.emit('persisted', result);
+            return result;
         }
 
         /** Loads the store's drawings; pendingReload holds the load in progress, so callers can wait for it. */

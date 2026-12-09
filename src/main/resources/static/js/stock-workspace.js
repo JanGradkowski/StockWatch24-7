@@ -5027,6 +5027,16 @@
   document.getElementById('dataWindowToggle').addEventListener('click', toggleDataWindow);
   document.getElementById('chartImageDownload').addEventListener('click', downloadChartImage);
   document.getElementById('chartImageCopy').addEventListener('click', copyChartImage);
+  // Share link… (chart-share-dialog.js, when shared links are on): the chart as saved, read-only, for signed-in users.
+  if (typeof StockWatchShareDialog !== 'undefined') {
+    StockWatchShareDialog.attach({
+      symbol: ticker,
+      interval: () => currentInterval,
+      chart: chartView,
+      inReplay: () => Boolean(chartView.replayDay),
+      menu: document.getElementById('chartImageMenu')
+    });
+  }
   // The menu closes after a choice; focus goes back to the camera button instead of a hidden menu item.
   document.querySelectorAll('#chartImageMenu .chart-control-menu-item').forEach(item => item.addEventListener('click', () => {
     document.getElementById('chartImageButton').focus({ preventScroll: true });

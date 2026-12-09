@@ -21,6 +21,7 @@
   <script th:src="@{/js/elliott-wave-hierarchy.js}"></script>
   <link rel="stylesheet" th:href="@{/css/refresh.css}">
   <link rel="stylesheet" th:href="@{/css/app.css}">
+  <link th:if="${chartFeatures?.sharing()}" rel="stylesheet" th:href="@{/css/shared-chart.css}">
   <style th:attr="nonce=${cspNonce}">
     /* Page styling lives in the local stylesheet; the nonce keeps this template CSP-safe. */
   </style>
@@ -288,6 +289,11 @@
           <div class="chart-control-menu-panel" role="group" aria-label="Chart image" th:aria-label="#{stock.snapshot.menu}">
             <button id="chartImageDownload" type="button" class="view-toggle chart-control-menu-item" th:text="#{stock.snapshot.download}">Download image</button>
             <button id="chartImageCopy" type="button" class="view-toggle chart-control-menu-item" th:text="#{stock.snapshot.copy}">Copy image</button>
+            <th:block th:if="${chartFeatures?.sharing()}">
+              <button id="chartShareLink" type="button" class="view-toggle chart-control-menu-item" aria-haspopup="dialog"
+                      aria-describedby="chartShareLinkNote" th:text="#{stock.snapshot.share}">Share link…</button>
+              <p id="chartShareLinkNote" class="chart-control-menu-note" hidden></p>
+            </th:block>
           </div>
         </details>
         <button id="chartFullscreenButton" type="button" class="chart-icon-button" aria-pressed="false" title="Full screen" th:title="#{stock.fullscreen}" aria-label="Full screen" th:aria-label="#{stock.fullscreen}" data-chart-icon="fullscreen"></button>
@@ -1059,6 +1065,59 @@
       </div>
     </form>
   </dialog>
+  <!-- Share link (docs/charting-multichart-replay-sharing-plan.md §5): the chart as its owner saved it, read-only, for
+       signed-in users, with prices up to yesterday. chart-share-dialog.js runs it. -->
+  <dialog th:if="${chartFeatures?.sharing()}" id="chartShareDialog" class="unsaved-alert-dialog chart-share-dialog"
+          aria-labelledby="chartShareHeading">
+    <form id="chartShareForm" class="unsaved-alert-dialog-content chart-share-form" novalidate>
+      <h2 id="chartShareHeading" th:text="#{share.dialog.heading}">Share this chart</h2>
+      <p class="chart-share-audience" th:text="#{share.dialog.audience}">Only signed-in StockWatch users can open the link. It shows this chart read-only, with prices up to yesterday's close.</p>
+      <div id="chartShareSetup" class="chart-share-setup">
+        <fieldset class="chart-share-included">
+          <legend th:text="#{share.dialog.included}">Included</legend>
+          <label class="chart-share-check"><input id="chartShareDrawings" type="checkbox" checked> <span id="chartShareDrawingsLabel"></span></label>
+          <p id="chartShareIndicators" class="chart-share-included-line"></p>
+        </fieldset>
+        <label class="chart-share-field"><span th:text="#{share.dialog.expires}">Link expires in</span>
+          <select id="chartShareExpiry">
+            <option value="1" th:text="#{share.dialog.expiry.1}">1 day</option>
+            <option value="7" th:text="#{share.dialog.expiry.7}">7 days</option>
+            <option value="30" selected th:text="#{share.dialog.expiry.30}">30 days</option>
+            <option value="90" th:text="#{share.dialog.expiry.90}">90 days</option>
+            <option value="365" th:text="#{share.dialog.expiry.365}">1 year</option>
+          </select>
+        </label>
+        <label class="chart-share-field"><span th:text="#{share.dialog.title}">Title (optional)</span>
+          <input id="chartShareTitle" type="text" maxlength="120" autocomplete="off"></label>
+        <label class="chart-share-field"><span th:text="#{share.dialog.note}">Note (optional)</span>
+          <textarea id="chartShareNote" maxlength="1000" rows="3"></textarea></label>
+        <label class="chart-share-field"><span th:text="#{share.dialog.signature}">Signature (optional)</span>
+          <input id="chartShareByline" type="text" maxlength="60" autocomplete="off"
+                 aria-describedby="chartShareBylineHelp">
+          <small id="chartShareBylineHelp" th:text="#{share.dialog.signatureHelp}">Shown after "Shared by a StockWatch user". Your name and email are never shown.</small></label>
+        <p class="chart-share-hint" th:text="#{share.dialog.visibility}">People with this link can see these drawings and notes.</p>
+        <p id="chartShareError" class="chart-share-error" role="alert"></p>
+        <div class="unsaved-alert-dialog-actions">
+          <button id="chartShareCancel" type="button" class="btn-secondary" th:text="#{common.cancel}">Cancel</button>
+          <button id="chartShareCreate" type="submit" class="btn-accent" th:text="#{share.dialog.create}">Create link</button>
+        </div>
+      </div>
+      <div id="chartShareResult" class="chart-share-result" hidden>
+        <label class="chart-share-field" for="chartShareUrl"><span th:text="#{share.dialog.link}">Link</span></label>
+        <div class="chart-share-url-row">
+          <input id="chartShareUrl" type="text" readonly>
+          <button id="chartShareCopyLink" type="button" class="btn-accent" th:text="#{share.dialog.copyLink}">Copy link</button>
+        </div>
+        <p class="chart-share-warning" th:text="#{share.dialog.copyNow}">Copy the link now; it isn't shown again.</p>
+        <p id="chartShareExpiresAt" class="chart-share-hint"></p>
+        <p id="chartShareCopied" class="chart-share-copied" role="status" aria-live="polite"></p>
+        <div class="unsaved-alert-dialog-actions">
+          <a class="btn-secondary" th:href="@{/settings/shared-charts}" th:text="#{share.dialog.manage}">Manage links</a>
+          <button id="chartShareDone" type="button" class="btn-secondary" th:text="#{share.dialog.done}">Done</button>
+        </div>
+      </div>
+    </form>
+  </dialog>
   <dialog id="unsavedAlertDialog" class="unsaved-alert-dialog" aria-labelledby="unsavedAlertTitle">
     <div class="unsaved-alert-dialog-content">
       <span class="unsaved-alert-kicker" th:text="#{stock.unsavedKicker}">Unsaved changes</span>
@@ -1128,6 +1187,7 @@
 <script th:src="@{/js/chart-replay.js}"></script>
 <script th:src="@{/js/stock-replay.js}"></script>
 </th:block>
+<script th:if="${chartFeatures?.sharing()}" th:src="@{/js/chart-share-dialog.js}"></script>
 <script th:src="@{/js/stock-workspace.js}"></script>
 </body>
 </html>

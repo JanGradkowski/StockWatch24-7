@@ -1,5 +1,10 @@
 (() => {
     'use strict';
+    // A shared chart's link token waits in the tab's storage across sign-in (shared-chart.js); signing out from any
+    // page forgets it, so the next person in this tab can't open that chart.
+    document.querySelectorAll?.('.logout-form').forEach(form => form.addEventListener('submit', () => {
+        try { sessionStorage.removeItem('stockwatch.share.token'); } catch (_) { /* nothing stored */ }
+    }));
     const sidebar = document.getElementById('appSidebar');
     const menu = document.getElementById('appMenuToggle');
     if (!sidebar || !menu || sidebar.dataset.initialized) return;

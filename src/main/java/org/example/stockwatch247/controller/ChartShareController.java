@@ -5,6 +5,7 @@ import org.example.stockwatch247.model.User;
 import org.example.stockwatch247.repository.UserRepository;
 import org.example.stockwatch247.security.CurrentAccount;
 import org.example.stockwatch247.service.ChartShareService;
+import org.example.stockwatch247.service.UsListings;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.DeleteMapping;
@@ -14,6 +15,7 @@ import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.server.ResponseStatusException;
 
@@ -33,11 +35,20 @@ public class ChartShareController {
     private final ChartFeatures features;
     private final ChartShareService shares;
     private final UserRepository users;
+    private final UsListings listings;
 
-    public ChartShareController(ChartFeatures features, ChartShareService shares, UserRepository users) {
+    public ChartShareController(ChartFeatures features, ChartShareService shares, UserRepository users, UsListings listings) {
         this.features = features;
         this.shares = shares;
         this.users = users;
+        this.listings = listings;
+    }
+
+    /** Whether the stock page may offer "Share link…" for this symbol: US-listed stocks and ETFs only (plan §5). */
+    @GetMapping("/eligibility")
+    public Map<String, Boolean> eligibility(@RequestParam String symbol, Principal principal) {
+        owner(principal);
+        return Map.of("eligible", listings.isUsListed(symbol));
     }
 
     @PostMapping

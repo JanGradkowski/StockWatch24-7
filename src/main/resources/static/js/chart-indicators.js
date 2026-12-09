@@ -496,11 +496,16 @@
          * @param options.scope the saved layout this chart uses (default 'stock', the page's first chart)
          * @param options.typeDefaults optional {defaults} shared by every chart on the page: per-type defaults belong to
          *        the account, not to one chart
+         * @param options.readOnly true shows the saved indicators only: nothing is edited or saved (a shared chart)
+         * @param options.fetchers optional {layout(), indicators()} replacing the account's layout and the calculation
+         *        request: layout() resolves to a layout payload, indicators() to a fetch Response (a shared chart)
          * @param options.ownsTypeDefaults false for charts whose layout must not carry those defaults; they ask the
          *        owning chart to save them instead (default true)
          */
         constructor(options) {
             this.scope = options.scope || LAYOUT_SCOPE;
+            this.readOnly = options.readOnly === true;
+            this.fetchers = options.fetchers || null;
             this.sharedDefaults = options.typeDefaults || null;
             this.ownsTypeDefaults = options.ownsTypeDefaults !== false;
             if (this.sharedDefaults && this.ownsTypeDefaults) this.sharedDefaults.save = () => this.scheduleSave();
@@ -788,6 +793,8 @@
 
         async fetchIndicators(visibleOnly) {
             await this.ready;
+            // A shared chart's values were worked out once for the range its owner saw: scrolling asks for nothing.
+            if (visibleOnly && this.fetchers?.indicators) return;
             const candles = this.candles() || [];
             if (!candles.length) return;
             const configs = this.indicators.filter(config => this.visibleOnInterval(config) && this.definition(config.type)
@@ -806,7 +813,8 @@
             this.loading = true;
             this.renderLegends();
             try {
-                const response = await fetch(`/api/stocks/${encodeURIComponent(this.symbol)}/chart-indicators?interval=${encodeURIComponent(interval)}`, {
+                // A shared chart's values come from its own endpoint, worked out from the owner's saved settings.
+                const response = this.fetchers?.indicators ? await this.fetchers.indicators() : await fetch(`/api/stocks/${encodeURIComponent(this.symbol)}/chart-indicators?interval=${encodeURIComponent(interval)}`, {
                     method: 'POST', credentials: 'same-origin',
                     headers: {'Content-Type': 'application/json', ...csrfHeaders()},
                     body: JSON.stringify({
@@ -1574,11 +1582,16 @@
         legendRow(config) {
             const row = element('div', {className: `ind-legend-row${config.visible ? '' : ' hidden-indicator'}${config.error ? ' has-error' : ''}`,
                 attrs: {'data-indicator': config.id}});
-            const name = element('button', {className: 'ind-legend-name', text: this.label(config),
-                attrs: {type: 'button', title: this.name(config.type)}, on: {click: () => this.openSettings(config.id)}});
+            // A shared chart can hide an indicator for a closer look; its settings are the owner's and stay as they are.
+            const name = this.readOnly
+                ? element('span', {className: 'ind-legend-name', text: this.label(config), attrs: {title: this.name(config.type)}})
+                : element('button', {className: 'ind-legend-name', text: this.label(config),
+                    attrs: {type: 'button', title: this.name(config.type)}, on: {click: () => this.openSettings(config.id)}});
             const values = element('span', {className: 'ind-legend-values'});
             const controls = element('span', {className: 'ind-legend-controls'});
-            controls.append(
+            if (this.readOnly) controls.append(
+                iconButton(i18n.t(config.visible ? 'ind.action.hide' : 'ind.action.show'), config.visible ? 'eye' : 'eyeOff', () => this.toggle(config.id)));
+            else controls.append(
                 iconButton(i18n.t(config.visible ? 'ind.action.hide' : 'ind.action.show'), config.visible ? 'eye' : 'eyeOff', () => this.toggle(config.id)),
                 iconButton(i18n.t('ind.action.settings'), 'gear', () => this.openSettings(config.id)),
                 iconButton(i18n.t('ind.action.more'), 'more', event => this.openRowMenu(config, event.currentTarget)),
@@ -2137,26 +2150,42 @@
         }
 
         scheduleSave() {
+            if (this.readOnly) return;
             window.clearTimeout(this.saveTimer);
             this.saveTimer = window.setTimeout(() => this.saveLayout(), 900);
         }
 
+        /** Saves the layout with the account; resolves to whether the server took it (a share link needs it there). */
         async saveLayout() {
+            if (this.readOnly) return false;
+            window.clearTimeout(this.saveTimer);
             const payload = JSON.stringify(this.snapshot());
             writeLocal(`stockwatch:chart-layout:v1:${this.scope}`, JSON.parse(payload));
             try {
-                await fetch(`/api/chart-state/layouts/${this.scope}`, {method: 'PUT', credentials: 'same-origin',
+                const response = await fetch(`/api/chart-state/layouts/${this.scope}`, {method: 'PUT', credentials: 'same-origin',
                     headers: {'Content-Type': 'application/json', ...csrfHeaders()}, body: payload});
-            } catch (error) { /* kept in this browser */ }
+                return response.ok;
+            } catch (error) {
+                return false; /* kept in this browser */
+            }
         }
 
         async loadLayout() {
             let layout = null;
+            if (this.fetchers?.layout) {
+                try { layout = await this.fetchers.layout(); } catch (error) { layout = null; }
+                this.applyLayout(layout);
+                return;
+            }
             try {
                 const response = await fetch(`/api/chart-state/layouts/${this.scope}`, {credentials: 'same-origin'});
                 if (response.ok && response.status !== 204) layout = (await response.json()).payload;
             } catch (error) { /* fall back to this browser */ }
             if (!layout) layout = readLocal(`stockwatch:chart-layout:v1:${this.scope}`, null);
+            this.applyLayout(layout);
+        }
+
+        applyLayout(layout) {
             this.layoutState = layout || {};
             if (this.sharedDefaults && this.ownsTypeDefaults) this.sharedDefaults.defaults = this.layoutState.typeDefaults || {};
             this.paneHeights = layout?.paneHeights || {};
