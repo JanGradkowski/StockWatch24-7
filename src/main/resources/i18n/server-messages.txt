@@ -2392,3 +2392,12 @@ internal
 
 en: The push secret is not 16 bytes.
 internal
+
+# --- Candle replay signal overlays ---------------------------------------------------------------------
+
+# The status of a 202 while a replay scan runs; the page reads it and shows its own text.
+en: ANALYSING
+internal
+
+en: The analysis failed. Try again.
+pl: Analiza się nie powiodła. Spróbuj ponownie.

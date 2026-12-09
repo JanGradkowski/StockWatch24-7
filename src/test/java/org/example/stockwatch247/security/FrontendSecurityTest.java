@@ -70,7 +70,7 @@ class FrontendSecurityTest {
         assertTrue(stock.contains("data-alert-family=\"HARMONIC_FORMATION\""));
         assertTrue(stock.contains("function refreshHarmonicOverlays"));
         assertTrue(stock.contains("function renderHarmonicFormation"));
-        assertTrue(stock.contains("loadPatternRange('harmonics', interval)"));
+        assertTrue(stock.contains("loadPatternRange('harmonics', interval, status)"));
         assertTrue(stock.contains("addEventListener('click', toggleHarmonicOverlays)"));
         assertTrue(stock.contains("id=\"harmonicFormationHoverCard\""));
         assertTrue(stock.contains("id=\"harmonicFormationHitTargets\""));
@@ -633,8 +633,8 @@ class FrontendSecurityTest {
         assertFalse(stock.contains("currentInterval !== '1d' && endpoint?.timestamp"));
         assertTrue(stock.contains("tracked ? 'sw.elliott.openSignal' : 'sw.elliott.openHistorical'"));
         assertFalse(stock.contains("id=\"historicElliottBtn\""));
-        assertTrue(stock.contains("loadPatternRange('waves', interval)"));
-        assertTrue(stock.contains("loadPatternRange('candidates', interval)"));
+        assertTrue(stock.contains("loadPatternRange('waves', interval, status)"));
+        assertTrue(stock.contains("loadPatternRange('candidates', interval, status)"));
         assertTrue(stock.contains("function visiblePatternRange(paddingCandles = 20)"));
         assertTrue(stock.contains("structure.structureId || elliottStructureFallbackId(structure)"));
         assertTrue(stock.contains("id=\"elliottWaveHoverCard\""));
@@ -688,7 +688,7 @@ class FrontendSecurityTest {
         assertTrue(stock.contains("value=\"1wk\""));
         assertTrue(stock.contains("value=\"1mo\""));
         assertTrue(stock.contains("/candlestick-patterns/history?interval="));
-        assertTrue(stock.contains("loadPatternRange('candles', interval)"));
+        assertTrue(stock.contains("loadPatternRange('candles', interval, status)"));
         assertTrue(stock.contains("${baseUrl}?fullHistory=true"));
         assertTrue(stock.contains("&lookbackCandles=${encodeURIComponent(lookbackCandles)}"));
         assertTrue(stock.contains("cache: 'no-store'"));
