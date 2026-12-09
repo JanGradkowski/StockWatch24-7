@@ -74,6 +74,11 @@ public class HistoricalPatternInputs {
         }
     }
 
+    /** Inputs for {@link AsOfPatternInputs}: the candles a candle replay day can see, in a snapshot of their own. */
+    Snapshot snapshotOf(List<Candle> raw, TimeInterval timeframe) {
+        return new Snapshot(List.copyOf(raw), timeframe);
+    }
+
     private record InputKey(String symbol, String interval, long generation, long cutoff) { }
 
     public final class Snapshot {

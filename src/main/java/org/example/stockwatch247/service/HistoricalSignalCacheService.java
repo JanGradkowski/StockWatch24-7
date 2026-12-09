@@ -151,6 +151,139 @@ public class HistoricalSignalCacheService {
         }
     }
 
+    /** Detector versions of candle replay rows start with this; they are purged after 7 days. */
+    public static final String REPLAY_VERSION_PREFIX = "REPLAY_V1:";
+
+    /**
+     * One candle replay calculation (docs/charting-multichart-replay-sharing-plan.md §4.1): a detector's result as of a
+     * cutoff, keyed by {@code REPLAY_V1:asOf=<cutoff>:<version>}, so each replay day has its own row.
+     * {@code inputsFingerprint} covers exactly the candles the calculation reads (by default
+     * {@link #candleFingerprint} of the stored candles before the cutoff), so a write to a later candle, today's live
+     * candle included, never invalidates it.
+     */
+    public record ReplayJob(Family family, String symbol, String interval, long cutoff, String detectorVersion,
+                            Object effectiveSettings, String inputsFingerprint) {
+        public ReplayJob {
+            Objects.requireNonNull(family, "family");
+            Objects.requireNonNull(inputsFingerprint, "inputsFingerprint");
+            symbol = symbol.toUpperCase(Locale.ROOT);
+        }
+    }
+
+    public enum JobStatus {
+        /** The result is in {@link JobState#result()}. */
+        DONE,
+        /** This call started the calculation. */
+        STARTED,
+        /** Another request's calculation is running, or none could start now (the pool is busy or not admitted). */
+        RUNNING,
+        /** Nothing is running and nothing is stored: {@code start} may run it. Only {@code peek} answers this. */
+        IDLE,
+        /** The last calculation failed a moment ago; {@link JobState#failure()} says why. */
+        FAILED
+    }
+
+    public record JobState<T>(JobStatus status, T result, String failure) {
+        static <T> JobState<T> of(JobStatus status) { return new JobState<>(status, null, null); }
+    }
+
+    private final BoundedTtlCache<String, String> replayFailures = new BoundedTtlCache<>(256, 60);
+
+    /** The stored result, or whether a calculation runs: one cache read and one lease lookup, never a wait. */
+    public <T> JobState<T> peek(ReplayJob job, Class<T> resultType) {
+        CacheIdentity identity = replayIdentity(job);
+        Optional<T> cached = read(identity, new CandleSnapshot(job.inputsFingerprint()), resultType);
+        if (cached.isPresent()) return new JobState<>(JobStatus.DONE, cached.get(), null);
+        Boolean held = jdbcTemplate.query("select lease_until > current_timestamp from historical_signal_cache_leases where cache_key = ?",
+                rs -> rs.next() && rs.getBoolean(1), identity.lockKey());
+        if (Boolean.TRUE.equals(held)) return JobState.of(JobStatus.RUNNING);
+        String failure = replayFailures.get(identity.lockKey(), java.time.Instant.now().getEpochSecond());
+        return failure == null ? JobState.of(JobStatus.IDLE) : new JobState<>(JobStatus.FAILED, null, failure);
+    }
+
+    /**
+     * Returns the stored result, or starts the calculation on {@code executor} and returns at once. Unlike
+     * {@link #getOrCompute} it never waits: one {@code claim()} attempt, and a permit from {@code pool} (never the live
+     * {@code computations} semaphore). When the lease is held elsewhere, the pool is busy or {@code admit} refuses (the
+     * account's job bucket, asked last so a refused start costs nothing), it starts nothing and answers RUNNING; the
+     * caller polls with this method again. The result is written only while this call's lease is still owned and the
+     * inputs are unchanged, so instances dedupe as {@code getOrCompute} does.
+     */
+    public <T> JobState<T> start(ReplayJob job, Class<T> resultType, java.util.concurrent.Semaphore pool,
+                                 java.util.concurrent.Executor executor, java.util.function.BooleanSupplier admit,
+                                 Supplier<T> calculation) {
+        JobState<T> seen = peek(job, resultType);
+        if (seen.status() != JobStatus.IDLE) return seen;
+        if (!pool.tryAcquire()) return JobState.of(JobStatus.RUNNING);
+        CacheIdentity identity = replayIdentity(job);
+        String lockKey = identity.lockKey();
+        java.util.UUID owner = java.util.UUID.randomUUID();
+        boolean handedOff = false;
+        try {
+            if (!claim(lockKey, owner)) return JobState.of(JobStatus.RUNNING);
+            if (!admit.getAsBoolean()) {
+                releaseLease(lockKey, owner);
+                return JobState.of(JobStatus.RUNNING);
+            }
+            executor.execute(() -> {
+                try {
+                    T result = calculation.get();
+                    if (job.inputsFingerprint().equals(replayInputs(job))) {
+                        transactionTemplate.executeWithoutResult(status -> {
+                            if (ownsLease(lockKey, owner)) write(identity, new CandleSnapshot(job.inputsFingerprint()), result);
+                        });
+                    }
+                } catch (RuntimeException failure) {
+                    String message = failure instanceof IllegalArgumentException && failure.getMessage() != null
+                            ? failure.getMessage() : "The analysis failed. Try again.";
+                    replayFailures.put(lockKey, message, java.time.Instant.now().getEpochSecond());
+                    org.slf4j.LoggerFactory.getLogger(HistoricalSignalCacheService.class)
+                            .warn("Candle replay analysis {} failed: {}", identity.family(), failure.toString());
+                } finally {
+                    releaseLease(lockKey, owner);
+                    pool.release();
+                }
+            });
+            handedOff = true;
+            return JobState.of(JobStatus.STARTED);
+        } catch (java.util.concurrent.RejectedExecutionException busy) {
+            releaseLease(lockKey, owner);
+            return JobState.of(JobStatus.RUNNING);
+        } finally {
+            if (!handedOff) pool.release();
+        }
+    }
+
+    /** The stored candles a job reads now: by default those of its symbol and interval before its cutoff. */
+    private String replayInputs(ReplayJob job) {
+        return job.family() == Family.ELLIOTT_HIERARCHY ? hierarchyFingerprint(job.symbol(), job.cutoff())
+                : candleFingerprint(job.symbol(), job.interval(), Long.MIN_VALUE, job.cutoff());
+    }
+
+    /** The Elliott hierarchy reads monthly, weekly and daily candles; one fingerprint covers all three. */
+    public String hierarchyFingerprint(String symbol, long cutoff) {
+        return sha256(candleFingerprint(symbol, "1mo", Long.MIN_VALUE, cutoff) + '|'
+                + candleFingerprint(symbol, "1wk", Long.MIN_VALUE, cutoff) + '|'
+                + candleFingerprint(symbol, "1d", Long.MIN_VALUE, cutoff));
+    }
+
+    private CacheIdentity replayIdentity(ReplayJob job) {
+        String settingsHash = fingerprint(java.util.Arrays.asList(CrossPatternConfluenceService.VERSION, job.effectiveSettings()));
+        return new CacheIdentity(job.symbol(), job.interval(), job.family().name(),
+                REPLAY_VERSION_PREFIX + "asOf=" + job.cutoff() + ':' + job.detectorVersion(), settingsHash);
+    }
+
+    private boolean ownsLease(String key, java.util.UUID owner) {
+        return Boolean.TRUE.equals(jdbcTemplate.query("""
+            select owner = ? and lease_until > current_timestamp
+            from historical_signal_cache_leases where cache_key = ? for update
+            """, rs -> rs.next() && rs.getBoolean(1), owner, key));
+    }
+
+    private void releaseLease(String key, java.util.UUID owner) {
+        jdbcTemplate.update("delete from historical_signal_cache_leases where cache_key = ? and owner = ?", key, owner);
+    }
+
     private boolean claim(String key, java.util.UUID owner) {
         return jdbcTemplate.update("""
             insert into historical_signal_cache_leases values (?, ?, current_timestamp + interval '5 minutes')
@@ -288,6 +421,9 @@ public class HistoricalSignalCacheService {
         jdbcTemplate.update("delete from historical_signal_cache_leases where lease_until < current_timestamp - interval '1 day'");
         jdbcTemplate.update(
                 "delete from historical_signal_cache where last_accessed_at < current_timestamp - interval '30 days'");
+        // Candle replay rows are one per replay day, so they go sooner.
+        jdbcTemplate.update("delete from historical_signal_cache where detector_version like ? "
+                + "and last_accessed_at < current_timestamp - interval '7 days'", REPLAY_VERSION_PREFIX + "%");
     }
 
     public enum Family {
@@ -299,7 +435,9 @@ public class HistoricalSignalCacheService {
         /** Alert-mode harmonic formations over a stock's recent candles. */
         HARMONIC_ALERTS,
         /** Candlestick signals of a stock's recent candles, as alerts read them. */
-        CANDLESTICK_RECENT
+        CANDLESTICK_RECENT,
+        /** The monthly → weekly → daily Elliott hierarchy as of a candle replay day. */
+        ELLIOTT_HIERARCHY
     }
 
     private record CacheIdentity(String symbol, String interval, String family,

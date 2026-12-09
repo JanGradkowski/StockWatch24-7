@@ -58,6 +58,30 @@ public class HistoricalCandlestickController {
         return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(scan);
     }
 
+    private org.example.stockwatch247.service.ReplayPatternRanges replayRanges;
+
+    @Autowired(required = false)
+    void configureReplayOverlays(org.example.stockwatch247.service.ReplayPatternRanges replayRanges) {
+        this.replayRanges = replayRanges;
+    }
+
+    /** As above, as of a candle replay day: 202 while the scan runs (plan §4.1, §8 row 14). */
+    @GetMapping(value = "/{symbol}/candlestick-patterns/history/range", params = "asOf")
+    public ResponseEntity<Object> historicalCandlestickRangeAsOf(@PathVariable String symbol,
+            @RequestParam String interval, @RequestParam long from, @RequestParam long to, @RequestParam String asOf,
+            Principal principal) {
+        if (replayRanges == null) {
+            throw new org.springframework.web.server.ResponseStatusException(org.springframework.http.HttpStatus.NOT_FOUND);
+        }
+        var range = replayRanges.range(symbol, interval, asOf, from, to);
+        var trend = trendRules(principal, range.interval());
+        var definitions = patternDefinitions(principal);
+        return replayRanges.answer(HistoricalSignalCacheService.Family.CANDLESTICK, range,
+                HistoricalCandlestickService.SCORE_VERSION, java.util.List.of(from, to, trend, definitions),
+                HistoricalOverlayScan.class, principal, () -> historicalCandlestickService.scanOverlayRange(
+                        range.symbol(), range.interval(), from, to, trend, definitions, range.inputs().get().raw()));
+    }
+
     @Autowired
     public HistoricalCandlestickController(HistoricalCandlestickService historicalCandlestickService,
                                            UserRepository userRepository,
