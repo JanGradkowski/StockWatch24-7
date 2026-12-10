@@ -536,6 +536,12 @@
             this.legends = new Map();
             this.crosshair = null;
             this.legendCollapsed = false;
+            // Several charts on a page: how many indicators this chart draws, why the rest wait, and whether one more
+            // may be added (set by the page's layout; a single chart has no such limit).
+            this.renderLimit = Infinity;
+            this.renderLimitNote = '';
+            this.canAdd = options.canAdd || null;
+            this.onIndicatorsChanged = null;
             this.dataWindow = null;
             this.volumeSeries = null;
             this.mapper = null;
@@ -689,6 +695,11 @@
                 this.announce(i18n.t('ind.status.limit'));
                 return null;
             }
+            // Several charts on a page share a limit (N5); the layout decides.
+            if (this.canAdd && !this.canAdd(1)) {
+                this.announce(i18n.t('ind.status.layoutLimit'));
+                return null;
+            }
             this.indicators.push(config);
             this.rememberRecent(type);
             this.changed();
@@ -744,6 +755,7 @@
         }
 
         changed() {
+            this.onIndicatorsChanged?.();
             this.renderLegends();
             this.scheduleSave();
             this.drawings?.emit?.('indicators');
@@ -1285,12 +1297,35 @@
             this.visuals.forEach(visuals => visuals.rebuilds.forEach(rebuild => rebuild()));
         }
 
+        /** Indicators shown on this interval, in order: the first `renderLimit` of them are drawn. */
+        drawnIndicators() {
+            return this.indicators.filter(config => this.visibleOnInterval(config));
+        }
+
+        heldBack(config) {
+            return Number.isFinite(this.renderLimit) && this.drawnIndicators().indexOf(config) >= this.renderLimit;
+        }
+
+        /**
+         * Several charts on a page (R7, N5): this chart draws only its first `limit` indicators and its legend says why
+         * (`note`). Nothing is removed or saved differently; a higher limit draws the rest again.
+         */
+        setRenderLimit(limit, note = '') {
+            const next = Number.isFinite(limit) ? Math.max(0, limit) : Infinity;
+            if (next === this.renderLimit && note === this.renderLimitNote) return;
+            const redraw = next !== this.renderLimit;
+            this.renderLimit = next;
+            this.renderLimitNote = note || '';
+            if (redraw) this.indicators.forEach(config => this.renderIndicator(config));
+            this.renderLegends();
+        }
+
         renderIndicator(config) {
             if (!config) return;
             this.clearVisuals(config.id);
             const view = this.views.get(config.id);
             const definition = this.definition(config.type);
-            if (!view || !definition || view.error || !this.visibleOnInterval(config)) return;
+            if (!view || !definition || view.error || !this.visibleOnInterval(config) || this.heldBack(config)) return;
             const slot = this.slotOf(config);
             const paneIndex = this.paneIndex(slot);
             if (paneIndex < 0) return;
@@ -1506,6 +1541,9 @@
                     rows.push(this.legendRow(config));
                 });
                 if (slot === 'price') rows.push(...this.overlayRows());
+                if (slot === 'price' && this.renderLimitNote) {
+                    rows.push(element('div', {className: 'ind-legend-limit-note', text: this.renderLimitNote}));
+                }
                 if (slot === 'price' && rows.length > (this.priceInfo ? 3 : 2)) {
                     // Under the symbol row, so it stays in view when the legend is cut off at the bottom of its pane.
                     rows.splice(this.priceInfo ? 1 : 0, 0, element('button', {
@@ -1580,7 +1618,7 @@
         }
 
         legendRow(config) {
-            const row = element('div', {className: `ind-legend-row${config.visible ? '' : ' hidden-indicator'}${config.error ? ' has-error' : ''}`,
+            const row = element('div', {className: `ind-legend-row${config.visible && !this.heldBack(config) ? '' : ' hidden-indicator'}${config.error ? ' has-error' : ''}`,
                 attrs: {'data-indicator': config.id}});
             // A shared chart can hide an indicator for a closer look; its settings are the owner's and stay as they are.
             const name = this.readOnly
@@ -2191,6 +2229,7 @@
             this.paneHeights = layout?.paneHeights || {};
             this.extras = layout?.extras || {};
             this.indicators = (layout?.indicators || []).filter(config => config && this.definition(config.type)).slice(0, 30);
+            this.onIndicatorsChanged?.();
             this.renderLegends();
             this.onLayoutLoaded?.(this.extras);
         }
@@ -2227,6 +2266,11 @@
             }
             this.menu([
                 ...templates.map(template => ({label: template.name, action: () => {
+                    const incoming = (template.payload?.indicators || []).filter(config => this.definition(config.type)).length;
+                    if (this.canAdd && !this.canAdd(incoming - this.indicators.length)) {
+                        this.announce(i18n.t('ind.status.layoutLimit'));
+                        return;
+                    }
                     this.indicators.forEach(config => this.clearVisuals(config.id));
                     this.views.clear();
                     this.indicators = (template.payload?.indicators || []).filter(config => this.definition(config.type)).map(config => ({...config}));

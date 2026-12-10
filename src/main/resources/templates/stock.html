@@ -212,6 +212,7 @@
               <span class="chart-control-menu-chevron" aria-hidden="true"></span>
             </summary>
             <div class="chart-control-menu-panel" role="group" aria-label="Buy and short signal overlays" th:aria-label="#{stock.signalOverlaysAria}">
+              <p th:if="${chartFeatures?.multiChart()}" class="chart-layout-chart-one-note" data-chart-one-note hidden th:text="#{stock.layout.chartOneOnly}">These show on chart 1.</p>
               <button id="candlestickOverlayToggle"
                       type="button"
                       class="view-toggle chart-control-menu-item learn-control" data-term="candlestickPattern"
@@ -241,6 +242,7 @@
               <span class="chart-control-menu-chevron" aria-hidden="true"></span>
             </summary>
             <div class="chart-control-menu-panel" role="group" aria-label="Chart tools" th:aria-label="#{stock.chartTools}">
+              <p th:if="${chartFeatures?.multiChart()}" class="chart-layout-chart-one-note" data-chart-one-note hidden th:text="#{stock.layout.chartOneOnly}">These show on chart 1.</p>
               <button id="anchoredVolumeProfileToggle"
                       type="button"
                       class="view-toggle chart-control-menu-item learn-control" data-term="anchoredVolumeProfile"
@@ -283,6 +285,19 @@
         <button th:if="${chartFeatures?.replay()}" id="candleReplayButton" type="button" class="chart-icon-button" aria-pressed="false"
                 aria-controls="candleReplayBar" title="Candle replay" th:title="#{js.replay.start}" aria-label="Candle replay" th:aria-label="#{js.replay.start}"
                 data-chart-icon="replay"></button>
+        <details th:if="${chartFeatures?.multiChart()}" id="chartLayoutMenu" class="chart-control-menu chart-layout-menu">
+          <summary class="chart-icon-button" title="Chart layout" th:title="#{stock.layout.menu}" aria-label="Chart layout" th:aria-label="#{stock.layout.menu}" data-chart-icon="layout"></summary>
+          <div class="chart-control-menu-panel" role="group" aria-label="Chart layout" th:aria-label="#{stock.layout.menu}">
+            <button type="button" class="view-toggle chart-control-menu-item is-selected" data-chart-layout="1" aria-pressed="true" th:text="#{stock.layout.single}">1 chart</button>
+            <button type="button" class="view-toggle chart-control-menu-item" data-chart-layout="2h" aria-pressed="false" th:text="#{stock.layout.sideBySide}">2 side by side</button>
+            <button type="button" class="view-toggle chart-control-menu-item" data-chart-layout="2v" aria-pressed="false" th:text="#{stock.layout.stacked}">2 stacked</button>
+            <div class="chart-layout-links" data-chart-links hidden>
+              <span class="chart-control-menu-section-label" th:text="#{stock.layout.links}">Keep charts in step</span>
+              <button type="button" class="view-toggle chart-control-menu-item" data-chart-link="symbol" aria-pressed="true" th:text="#{stock.layout.linkSymbol}">Same stock on every chart</button>
+              <button type="button" class="view-toggle chart-control-menu-item" data-chart-link="interval" aria-pressed="false" th:text="#{stock.layout.linkInterval}">Same interval on every chart</button>
+            </div>
+          </div>
+        </details>
         <button id="dataWindowToggle" type="button" class="chart-icon-button" aria-pressed="false" title="Data window" th:title="#{stock.dataWindow}" aria-label="Data window" th:aria-label="#{stock.dataWindow}" data-chart-icon="data"></button>
         <details id="chartImageMenu" class="chart-control-menu chart-image-menu">
           <summary id="chartImageButton" class="chart-icon-button" title="Save chart image" th:title="#{stock.screenshot}" aria-label="Save chart image" th:aria-label="#{stock.screenshot}" data-chart-icon="camera"></summary>
@@ -1026,6 +1041,31 @@
     </div>
   </dialog>
 
+  <dialog th:if="${chartFeatures?.multiChart()}" id="chartSlotSymbolDialog"
+          class="congressional-history-dialog compare-symbol-dialog"
+          aria-labelledby="chartSlotSymbolTitle">
+    <form id="chartSlotSymbolForm" class="congressional-history-dialog-content compare-symbol-dialog-content">
+      <div class="congressional-history-heading">
+        <div>
+          <h2 id="chartSlotSymbolTitle" th:text="#{stock.layout.symbolTitle}">Choose a stock for this chart</h2>
+          <p id="chartSlotSymbolHelp"></p>
+        </div>
+        <button type="button" class="congressional-dialog-close" data-chart-slot-symbol-close
+                aria-label="Close" th:aria-label="#{common.close}">&times;</button>
+      </div>
+      <label class="compare-symbol-field">
+        <span th:text="#{stock.compareSymbol}">Symbol</span>
+        <input id="chartSlotSymbolInput" type="search" maxlength="20" autocomplete="off" spellcheck="false" required
+               aria-describedby="chartSlotSymbolHelp chartSlotSymbolError" aria-controls="chartSlotSymbolResults">
+      </label>
+      <div id="chartSlotSymbolResults" class="compare-symbol-results" role="listbox" aria-label="Matching symbols" th:aria-label="#{stock.compareResultsAria}"></div>
+      <p id="chartSlotSymbolError" class="rsi-period-error" role="alert"></p>
+      <div class="rsi-period-actions">
+        <button type="button" class="btn-secondary" data-chart-slot-symbol-close th:text="#{common.cancel}">Cancel</button>
+        <button type="submit" class="btn-accent" th:text="#{stock.layout.symbolApply}">Show on chart</button>
+      </div>
+    </form>
+  </dialog>
   <dialog id="compareSymbolDialog"
           class="congressional-history-dialog compare-symbol-dialog"
           aria-labelledby="compareSymbolTitle">
@@ -1188,6 +1228,10 @@
 <script th:src="@{/js/stock-replay.js}"></script>
 </th:block>
 <script th:if="${chartFeatures?.sharing()}" th:src="@{/js/chart-share-dialog.js}"></script>
+<th:block th:if="${chartFeatures?.multiChart()}">
+<script th:src="@{/js/chart-layout.js}"></script>
+<script th:src="@{/js/stock-multi-chart.js}"></script>
+</th:block>
 <script th:src="@{/js/stock-workspace.js}"></script>
 </body>
 </html>
