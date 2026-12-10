@@ -36,6 +36,11 @@
     let layout = Layout.normalizeLayout(null, options.interval());
     let saved = {};
     let activeIndex = 0;
+    // Phones show one chart at a time: the one picked in the segmented control above the charts.
+    let phoneFocus = 0;
+    const picker = element('div', 'chart-layout-picker', {role: 'group', 'aria-label': i18n().t('multi.picker')});
+    picker.hidden = true;
+    body.before(picker);
     let saveTimer = null;
     let replaying = false;
     const extras = new Map();
@@ -70,6 +75,17 @@
         entry.rail.hidden = !active;
       });
       if (mainRail) mainRail.hidden = multi && activeIndex !== 0;
+      syncRailOpen();
+    }
+
+    // On phones the rail folds away behind the drawing-tools button, which opens chart 1's rail host; the active
+    // chart's rail follows it.
+    function syncRailOpen() {
+      const open = Boolean(mainRail?.classList.contains('is-open'));
+      extras.forEach(entry => entry.rail.classList.toggle('is-open', open));
+    }
+    if (mainRail && typeof root.MutationObserver === 'function') {
+      new root.MutationObserver(syncRailOpen).observe(mainRail, {attributes: true, attributeFilter: ['class']});
     }
 
     function paintActive() {
@@ -298,22 +314,46 @@
 
     // ---- the layout
 
+    function phone() {
+      return Layout.viewport(root.innerWidth || 1280) === 'phone';
+    }
+
     function rendered() {
-      return Layout.renderedSlots(layout, root.innerWidth || 1280, activeIndex);
+      return Layout.renderedSlots(layout, root.innerWidth || 1280, phone() ? phoneFocus : activeIndex);
+    }
+
+    function paintPicker(multi) {
+      picker.hidden = !(multi && phone());
+      if (picker.hidden) return;
+      picker.replaceChildren(...layout.slots.map((_, index) => {
+        const button = element('button', 'view-toggle', {type: 'button', 'aria-pressed': String(index === phoneFocus)});
+        button.classList.toggle('active', index === phoneFocus);
+        button.textContent = i18n().t('multi.chartN').replace('{0}', String(index + 1));
+        button.addEventListener('click', () => {
+          phoneFocus = index;
+          render();
+          activate(index);
+        });
+        return button;
+      }));
     }
 
     function render() {
       const multi = Layout.isMulti(layout) && !replaying;
-      body.dataset.chartGrid = multi ? layout.kind : '1';
-      extraHost.hidden = !multi;
-      const wanted = multi ? new Set(rendered().filter(index => index > 0)) : new Set();
+      if (phoneFocus >= layout.slots.length) phoneFocus = 0;
+      const shown = multi ? rendered() : [0];
+      // One chart on screen (a phone) uses the single-chart grid, so it gets the full width.
+      body.dataset.chartGrid = shown.length > 1 ? layout.kind : '1';
+      extraHost.hidden = !shown.some(index => index > 0);
+      paintPicker(multi);
+      const wanted = new Set(shown.filter(index => index > 0));
       extras.forEach(entry => {
         if (!wanted.has(entry.index)) dispose(entry);
       });
       wanted.forEach(index => {
         if (!extras.has(index)) build(index);
       });
-      mainStage.hidden = multi && !rendered().includes(0);
+      mainStage.hidden = !shown.includes(0);
       sizeStages();
       paintMenu();
       paintActive();

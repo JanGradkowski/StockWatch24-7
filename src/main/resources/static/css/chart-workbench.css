@@ -944,6 +944,23 @@
     grid-column: 2;
 }
 
+/* Alone on screen (a phone), another chart takes the full width like chart 1. */
+.chart-workbench-body > .chart-layout-extra {
+    flex: 1;
+    min-width: 0;
+}
+
+.chart-layout-picker {
+    display: flex;
+    gap: 4px;
+    margin: 0 0 6px;
+}
+
+.chart-layout-picker .view-toggle {
+    min-height: 44px;
+    flex: 1 1 0;
+}
+
 .chart-layout-extra {
     display: grid;
     grid-template-columns: minmax(0, 1fr);
@@ -1737,7 +1754,8 @@ span.ind-legend-name {
         display: inline-flex;
     }
 
-    #drawingToolbarHost:not(.is-open) {
+    #drawingToolbarHost:not(.is-open),
+    .chart-layout-slot-rail:not(.is-open) {
         display: none;
     }
 }
