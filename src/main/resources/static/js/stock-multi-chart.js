@@ -195,6 +195,24 @@
       return head;
     }
 
+    // An extra chart follows its box: the grid switching between side by side and stacked, the window, the splitter.
+    const resizing = new Set();
+    let resizeFrame = null;
+    function resizeExtras() {
+      resizeFrame = null;
+      resizing.forEach(target => {
+        const entry = [...extras.values()].find(item => item.container === target || item.priceOnlyContainer === target);
+        if (!entry || !target.clientWidth || !target.clientHeight) return;
+        const chart = target === entry.container ? entry.chart.chart : entry.chart.priceOnly?.chart;
+        chart?.resize(target.clientWidth, target.clientHeight);
+      });
+      resizing.clear();
+    }
+    const boxes = typeof root.ResizeObserver === 'function' ? new root.ResizeObserver(records => {
+      records.forEach(record => resizing.add(record.target));
+      if (resizeFrame === null) resizeFrame = root.requestAnimationFrame(resizeExtras);
+    }) : null;
+
     function build(index) {
       const section = element('section', 'chart-layout-slot', {role: 'group', 'data-slot': String(index + 1)});
       section.setAttribute('aria-label', slotLabel(index));
@@ -248,7 +266,9 @@
       chart.chart.timeScale().subscribeVisibleLogicalRangeChange(range => {
         if (range && range.from < HISTORY_PREFETCH_BARS) void loadOlder(entry);
       });
-      const entry = {index, section, stage, message, rail: toolbarHost, store, chart, controller: null};
+      const entry = {index, section, stage, container, priceOnlyContainer, message, rail: toolbarHost, store, chart, controller: null};
+      boxes?.observe(container);
+      boxes?.observe(priceOnlyContainer);
       section.addEventListener('pointerdown', () => activate(index), true);
       section.addEventListener('focusin', () => activate(index));
       extras.set(index, entry);
@@ -258,6 +278,8 @@
 
     function dispose(entry) {
       entry.controller?.abort();
+      boxes?.unobserve(entry.container);
+      boxes?.unobserve(entry.priceOnlyContainer);
       if (activeIndex === entry.index) activate(0);
       const drawings = entry.chart.drawingManager;
       if (drawings) {
@@ -476,6 +498,12 @@
         if (!extras.has(index)) build(index);
       });
       mainStage.hidden = !shown.includes(0);
+      // Stacked charts split chart 1's height; the page sizes chart 1 and this sizes the others to match.
+      const share = heightShare();
+      if (share !== lastShare) {
+        lastShare = share;
+        options.layoutChanged?.();
+      }
       sizeStages();
       scheduleLimits();
       // The layout stays as saved while replaying, so its menu is put away until replay ends.
@@ -483,6 +511,11 @@
       paintMenu();
       paintActive();
       placeRail();
+    }
+
+    let lastShare = 1;
+    function heightShare() {
+      return Layout.isMulti(layout) && !replaying && layout.kind === '2v' && rendered().length > 1 ? 0.5 : 1;
     }
 
     function paintMenu() {
@@ -699,6 +732,7 @@
       pageIntervalChanged,
       showDateRange,
       goToDate,
+      heightShare,
       /**
        * Candle replay runs on chart 1 until replay knows several charts (R4, N4): the other charts are flushed and
        * put away, chart 1 takes the active chart's interval, and none of it is saved. Leaving replay brings the layout

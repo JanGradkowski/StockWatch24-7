@@ -571,7 +571,9 @@
   function updateStageHeight() {
     const stage = document.getElementById('priceChartStage');
     if (!stage) return;
-    stage.style.height = chartIsFullscreen() ? '' : `${currentChartHeight()}px`;
+    // Two stacked charts share the chart height, so both stay in view; the handle still sizes the whole.
+    const share = stockMultiChart?.heightShare?.() ?? 1;
+    stage.style.height = chartIsFullscreen() ? '' : `${Math.round(currentChartHeight() * share)}px`;
     const handle = document.getElementById('priceChartPanel').querySelector('.chart-resize-handle');
     handle?.setAttribute('aria-valuenow', String(currentChartHeight()));
     scheduleGeneralWorkspaceChartResize();
@@ -810,7 +812,8 @@
       headers: secureJsonHeaders,
       status: showChartStatus,
       changePageInterval: interval => changeInterval(interval),
-      activeChanged: chart => paintActiveToolbar(chart)
+      activeChanged: chart => paintActiveToolbar(chart),
+      layoutChanged: () => updateStageHeight()
     });
   }
 
