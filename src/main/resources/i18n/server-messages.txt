@@ -1669,6 +1669,9 @@ internal
 en: Invalid layout scope.
 internal
 
+en: Ask for 1 to 8 layout scopes.
+internal
+
 en: Invalid template subject.
 internal
 

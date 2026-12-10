@@ -441,6 +441,17 @@ public class MarketDataService {
     }
 
     public CandlePage loadCandlePage(String rawSymbol, String rawInterval, Long beforeTimestamp, int requestedLimit) {
+        return loadCandlePage(rawSymbol, rawInterval, beforeTimestamp, requestedLimit, false);
+    }
+
+    /**
+     * A page of candles. With {@code background}, a first page that has stored candles never waits for the provider:
+     * the refresh is queued on the interactive executor and the stored page comes back at once (multi-chart slots after
+     * the first, docs/charting-multichart-replay-sharing-plan.md §4.2, R17). An empty cache still waits, as it has
+     * nothing to show.
+     */
+    public CandlePage loadCandlePage(String rawSymbol, String rawInterval, Long beforeTimestamp, int requestedLimit,
+                                     boolean background) {
         String symbol = SecurityInputValidator.requireMarketSymbol(rawSymbol);
         String interval = SecurityInputValidator.requireInterval(rawInterval);
         Long before = SecurityInputValidator.requireBeforeTimestamp(beforeTimestamp);
@@ -448,7 +459,7 @@ public class MarketDataService {
 
         CandleSyncResult syncResult;
         if (before == null) {
-            syncResult = refreshForFirstPage(symbol, interval);
+            syncResult = refreshForFirstPage(symbol, interval, background);
         } else {
             List<Candle> cached = queryDescending(symbol, interval, before, limit + 1);
             if (cached.size() <= limit && !historyStateStore.isEndReached(symbol, interval)) {
@@ -513,7 +524,7 @@ public class MarketDataService {
      * wait the stored page is returned and the refresh finishes in the background for the next load.
      * An empty cache has nothing to show, so it waits for the providers as before.
      */
-    private CandleSyncResult refreshForFirstPage(String symbol, String interval) {
+    private CandleSyncResult refreshForFirstPage(String symbol, String interval, boolean background) {
         boolean cached = !candleRepository.findBySymbolAndTimeIntervalOrderByTimestampDesc(
                 symbol, interval, PageRequest.of(0, 1)).isEmpty();
         if (!cached) return syncCandles(symbol, interval, null);
@@ -521,8 +532,10 @@ public class MarketDataService {
         try {
             refresh = interactiveRefreshes.submit(() -> syncCandles(symbol, interval, null));
         } catch (java.util.concurrent.RejectedExecutionException busy) {
-            return syncCandles(symbol, interval, null);
+            // A background page never queues a second time: the stored candles are enough until the next load.
+            return background ? new CandleSyncResult(CandleSource.CACHE, 0, null) : syncCandles(symbol, interval, null);
         }
+        if (background) return new CandleSyncResult(CandleSource.CACHE_REFRESH_IN_PROGRESS, 0, null);
         try {
             return refresh.get(INTERACTIVE_REFRESH_WAIT_MILLIS, TimeUnit.MILLISECONDS);
         } catch (java.util.concurrent.TimeoutException slow) {

@@ -147,6 +147,21 @@ public class ChartController {
         }
     }
 
+    /**
+     * {@code refresh=background}: the page comes from storage at once and the provider refresh runs behind it (the
+     * extra charts of a multi-chart layout, plan §4.2). It answers 404 while {@code charts.multi.enabled} is off.
+     */
+    static boolean backgroundRefresh(String refresh, org.example.stockwatch247.config.ChartFeatures chartFeatures) {
+        if (refresh == null) return false;
+        if (chartFeatures == null || !chartFeatures.multiChart()) {
+            throw new org.springframework.web.server.ResponseStatusException(org.springframework.http.HttpStatus.NOT_FOUND);
+        }
+        if (!"background".equals(refresh)) {
+            throw new org.example.stockwatch247.service.UserInputException("refresh can only be background.");
+        }
+        return true;
+    }
+
     public List<CorporateActionService.SplitView> getSplits(String symbol, String interval) {
         return getSplits(symbol, interval, null);
     }
@@ -171,12 +186,17 @@ public class ChartController {
     }
 
     public CandlePageResponse getHistoricalCandles(String symbol, String interval, Long before, int limit) {
-        return getHistoricalCandles(symbol, interval, before, limit, null, null);
+        return getHistoricalCandles(symbol, interval, before, limit, null, null, null);
     }
 
     public CandlePageResponse getHistoricalCandles(String symbol, String interval, Long before, int limit,
                                                    Principal principal) {
-        return getHistoricalCandles(symbol, interval, before, limit, null, principal);
+        return getHistoricalCandles(symbol, interval, before, limit, null, null, principal);
+    }
+
+    public CandlePageResponse getHistoricalCandles(String symbol, String interval, Long before, int limit, String asOf,
+                                                   Principal principal) {
+        return getHistoricalCandles(symbol, interval, before, limit, asOf, null, principal);
     }
 
     /**
@@ -190,8 +210,10 @@ public class ChartController {
             @RequestParam(required = false) Long before,
             @RequestParam(defaultValue = "1000") int limit,
             @RequestParam(required = false) String asOf,
+            @RequestParam(required = false) String refresh,
             Principal principal) {
         requireReplayEnabled(asOf);
+        boolean background = backgroundRefresh(refresh, chartFeatures);
         symbol = SecurityInputValidator.requireMarketSymbol(symbol);
         interval = asOf == null ? SecurityInputValidator.requireInterval(interval)
                 : SecurityInputValidator.requireChartInterval(interval);
@@ -203,7 +225,9 @@ public class ChartController {
             return new CandlePageResponse(page.candles().stream().map(CandleResponse::from).toList(),
                     page.nextCursor(), page.hasMore(), page.source().name(), page.failureMessage());
         }
-        MarketDataService.CandlePage page = marketDataService.loadCandlePage(symbol, interval, before, limit);
+        MarketDataService.CandlePage page = background
+                ? marketDataService.loadCandlePage(symbol, interval, before, limit, true)
+                : marketDataService.loadCandlePage(symbol, interval, before, limit);
         // A stock opened with its daily candles stored gets its analysis prepared in the background (not followed).
         if (before == null && "1d".equals(interval) && principal != null && sharedAnalysis != null && userRepository != null) {
             String opened = symbol;

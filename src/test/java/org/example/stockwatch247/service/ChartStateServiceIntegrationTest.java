@@ -55,6 +55,26 @@ class ChartStateServiceIntegrationTest {
     }
 
     @Test
+    void layoutsAreReadTogetherInTheOrderAskedForAndOnlyTheOwnersOnes() {
+        long owner = user();
+        long other = user();
+        state.saveLayout(owner, "stock", "{\"version\":1,\"indicators\":[]}");
+        state.saveLayout(owner, "stock.slot2", "{\"version\":1,\"indicators\":[{\"id\":\"rsi\"}]}");
+        state.saveLayout(other, "stock.multi", "{\"version\":1,\"kind\":\"2h\"}");
+
+        assertThat(state.layouts(owner, List.of("stock.multi", "stock.slot2", "stock", "stock")))
+                .extracting(ChartStateService.StoredLayout::scope).containsExactly("stock.slot2", "stock");
+        assertThat(state.layouts(owner, List.of("stock.slot2")).getFirst().payload().path("indicators").get(0).path("id").asString())
+                .isEqualTo("rsi");
+        assertThat(state.layouts(other, List.of("stock", "stock.slot2"))).isEmpty();
+
+        assertThatThrownBy(() -> state.layouts(owner, List.of())).isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> state.layouts(owner, List.of("a", "b", "c", "d", "e", "f", "g", "h", "i")))
+                .isInstanceOf(IllegalArgumentException.class).hasMessageContaining("1 to 8");
+        assertThatThrownBy(() -> state.layouts(owner, List.of("stock", "../x"))).isInstanceOf(IllegalArgumentException.class);
+    }
+
+    @Test
     void invalidDrawingsAreRejected() {
         long owner = user();
         assertThatThrownBy(() -> state.saveDrawing(owner, "AAPL", "d1", "[1,2]", null)).hasMessageContaining("JSON object");
