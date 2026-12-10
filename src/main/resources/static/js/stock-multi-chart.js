@@ -2,8 +2,8 @@
 // extra charts with their own candles and saved indicators, and which chart is active. Loaded only while
 // charts.multi.enabled is on; the rules come from chart-layout.js.
 //
-// Not done yet: the rest of the toolbar (Indicators and chart type already follow the active chart), the symbol search
-// in a chart's header, links between charts (PR 10) and the full replay collapse.
+// Not done yet: the rest of the toolbar (Indicators and chart type already follow the active chart); the crosshair and
+// time links come with chart-sync.js (PR 10).
 (function (root) {
   'use strict';
 
@@ -173,8 +173,11 @@
     function header(index) {
       const slot = layout.slots[index];
       const head = element('div', 'chart-layout-slot-head');
-      const name = element('span', 'chart-layout-slot-symbol');
+      // The stock this chart shows; its button opens a compare-style search (plan §5).
+      const name = element('button', 'chart-layout-slot-symbol', {type: 'button', 'aria-haspopup': 'dialog',
+        title: i18n().t('multi.changeSymbol')});
       name.textContent = Layout.slotSymbol(slot, symbol);
+      name.addEventListener('click', () => openSymbolDialog(index));
       const intervals = element('div', 'chart-layout-slot-intervals', {role: 'group', 'aria-label': i18n().t('multi.intervals')});
       for (const interval of Layout.INTERVALS) {
         const button = element('button', 'view-toggle chart-range-button', {type: 'button', 'aria-pressed': String(interval === slot.interval)});
@@ -433,6 +436,13 @@
         button.setAttribute('aria-pressed', String(kind === layout.kind));
         button.classList.toggle('is-selected', kind === layout.kind);
       });
+      const links = menu.querySelector('[data-chart-links]');
+      if (links) links.hidden = !Layout.isMulti(layout);
+      menu.querySelectorAll('[data-chart-link]').forEach(button => {
+        const on = Boolean(layout.links[button.dataset.chartLink]);
+        button.setAttribute('aria-pressed', String(on));
+        button.classList.toggle('is-selected', on);
+      });
     }
 
     function scheduleSave() {
@@ -463,23 +473,113 @@
       scheduleSave();
     }
 
-    function changeInterval(index, interval, fromPage = false) {
-      const next = Layout.changeInterval(layout, index, interval);
+    /**
+     * A new layout from an interval, symbol or link change: chart 1's interval is the page's own switch (with the
+     * interval link on the page moves too), and an extra chart whose stock or interval changed is built again.
+     */
+    function applyLayout(next, fromPage = false) {
       if (next === layout) return;
-      const before = layout.slots.map(slot => slot.interval);
+      const before = layout;
       layout = next;
-      // Chart 1's interval is the page's own switch; with the interval link on, the page moves too.
-      if (!fromPage && layout.slots[0].interval !== before[0]) options.changePageInterval?.(layout.slots[0].interval);
+      if (!fromPage && layout.slots[0].interval !== before.slots[0].interval) options.changePageInterval?.(layout.slots[0].interval);
       layout.slots.forEach((slot, at) => {
-        if (at > 0 && slot.interval !== before[at] && extras.has(at)) {
-          const wasActive = activeIndex === at;
-          dispose(extras.get(at));
-          build(at);
-          if (wasActive) activate(at);
-        }
+        const old = before.slots[at];
+        if (at === 0 || !old || !extras.has(at)) return;
+        if (slot.interval === old.interval && Layout.slotSymbol(slot, symbol) === Layout.slotSymbol(old, symbol)) return;
+        const wasActive = activeIndex === at;
+        dispose(extras.get(at));
+        build(at);
+        if (wasActive) activate(at);
       });
+      paintMenu();
       paintActive();
       scheduleSave();
+    }
+
+    function changeInterval(index, interval, fromPage = false) {
+      applyLayout(Layout.changeInterval(layout, index, interval), fromPage);
+    }
+
+    // ---- a chart's stock: a compare-style search; with the symbol link on, the page opens the stock instead
+
+    const symbolDialog = root.document.getElementById('chartSlotSymbolDialog');
+    let symbolTarget = 1;
+    let symbolSearchTimer = null;
+    let symbolSearchSequence = 0;
+
+    function symbolPart(id) {
+      return symbolDialog?.querySelector(`#${id}`);
+    }
+
+    function openSymbolDialog(index) {
+      if (!symbolDialog) return;
+      symbolTarget = index;
+      const input = symbolPart('chartSlotSymbolInput');
+      input.value = '';
+      symbolPart('chartSlotSymbolError').textContent = '';
+      symbolPart('chartSlotSymbolResults').replaceChildren();
+      symbolPart('chartSlotSymbolHelp').textContent = layout.links.symbol
+        ? i18n().t('multi.symbolLinked') : i18n().t('multi.symbolOwn', symbol);
+      symbolDialog.showModal();
+      input.focus();
+    }
+
+    async function chooseSymbol(value) {
+      const result = Layout.changeSymbol(layout, symbolTarget, value);
+      if (!result.navigate && result.layout === layout) {
+        symbolPart('chartSlotSymbolError').textContent = i18n().t('sw.compare.invalid');
+        symbolPart('chartSlotSymbolInput').focus();
+        return;
+      }
+      symbolDialog.close();
+      if (result.navigate) {
+        if (result.navigate === String(symbol).toUpperCase()) return;
+        await save();
+        root.location.assign(`/stock/${encodeURIComponent(result.navigate)}`);
+        return;
+      }
+      applyLayout(result.layout);
+    }
+
+    async function searchSymbols(query) {
+      const sequence = ++symbolSearchSequence;
+      const results = symbolPart('chartSlotSymbolResults');
+      try {
+        const response = await fetch(`/api/stocks/search/local?q=${encodeURIComponent(query)}`, {credentials: 'same-origin'});
+        const items = response.ok ? await response.json() : [];
+        if (sequence !== symbolSearchSequence) return;
+        results.replaceChildren(...(Array.isArray(items) ? items : []).slice(0, 8).map(item => {
+          const option = element('button', 'compare-symbol-option', {type: 'button', role: 'option'});
+          const code = element('strong');
+          code.textContent = String(item.symbol || '');
+          const name = element('span');
+          name.textContent = String(item.name || '');
+          option.append(code, name);
+          option.addEventListener('click', () => void chooseSymbol(code.textContent));
+          return option;
+        }));
+      } catch (error) {
+        results.replaceChildren();
+      }
+    }
+
+    if (symbolDialog) {
+      const input = symbolPart('chartSlotSymbolInput');
+      input.addEventListener('input', () => {
+        symbolPart('chartSlotSymbolError').textContent = '';
+        root.clearTimeout(symbolSearchTimer);
+        const query = input.value.trim();
+        if (!query) {
+          symbolPart('chartSlotSymbolResults').replaceChildren();
+          return;
+        }
+        symbolSearchTimer = root.setTimeout(() => void searchSymbols(query), 200);
+      });
+      symbolPart('chartSlotSymbolForm').addEventListener('submit', event => {
+        event.preventDefault();
+        void chooseSymbol(input.value);
+      });
+      symbolDialog.querySelectorAll('[data-chart-slot-symbol-close]').forEach(button => button.addEventListener('click', () => symbolDialog.close()));
     }
 
     function removeChart(index) {
@@ -492,6 +592,12 @@
     }
 
     menu?.addEventListener('click', event => {
+      // A link toggle keeps the menu open, so both can be set in one go.
+      const link = event.target.closest('[data-chart-link]');
+      if (link) {
+        applyLayout(Layout.setLink(layout, link.dataset.chartLink, link.getAttribute('aria-pressed') !== 'true'));
+        return;
+      }
       const button = event.target.closest('[data-chart-layout]');
       if (!button) return;
       setKind(button.dataset.chartLayout);

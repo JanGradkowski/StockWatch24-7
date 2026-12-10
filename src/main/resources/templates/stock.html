@@ -289,6 +289,11 @@
             <button type="button" class="view-toggle chart-control-menu-item is-selected" data-chart-layout="1" aria-pressed="true" th:text="#{stock.layout.single}">1 chart</button>
             <button type="button" class="view-toggle chart-control-menu-item" data-chart-layout="2h" aria-pressed="false" th:text="#{stock.layout.sideBySide}">2 side by side</button>
             <button type="button" class="view-toggle chart-control-menu-item" data-chart-layout="2v" aria-pressed="false" th:text="#{stock.layout.stacked}">2 stacked</button>
+            <div class="chart-layout-links" data-chart-links hidden>
+              <span class="chart-control-menu-section-label" th:text="#{stock.layout.links}">Keep charts in step</span>
+              <button type="button" class="view-toggle chart-control-menu-item" data-chart-link="symbol" aria-pressed="true" th:text="#{stock.layout.linkSymbol}">Same stock on every chart</button>
+              <button type="button" class="view-toggle chart-control-menu-item" data-chart-link="interval" aria-pressed="false" th:text="#{stock.layout.linkInterval}">Same interval on every chart</button>
+            </div>
           </div>
         </details>
         <button id="dataWindowToggle" type="button" class="chart-icon-button" aria-pressed="false" title="Data window" th:title="#{stock.dataWindow}" aria-label="Data window" th:aria-label="#{stock.dataWindow}" data-chart-icon="data"></button>
@@ -1034,6 +1039,31 @@
     </div>
   </dialog>
 
+  <dialog th:if="${chartFeatures?.multiChart()}" id="chartSlotSymbolDialog"
+          class="congressional-history-dialog compare-symbol-dialog"
+          aria-labelledby="chartSlotSymbolTitle">
+    <form id="chartSlotSymbolForm" class="congressional-history-dialog-content compare-symbol-dialog-content">
+      <div class="congressional-history-heading">
+        <div>
+          <h2 id="chartSlotSymbolTitle" th:text="#{stock.layout.symbolTitle}">Choose a stock for this chart</h2>
+          <p id="chartSlotSymbolHelp"></p>
+        </div>
+        <button type="button" class="congressional-dialog-close" data-chart-slot-symbol-close
+                aria-label="Close" th:aria-label="#{common.close}">&times;</button>
+      </div>
+      <label class="compare-symbol-field">
+        <span th:text="#{stock.compareSymbol}">Symbol</span>
+        <input id="chartSlotSymbolInput" type="search" maxlength="20" autocomplete="off" spellcheck="false" required
+               aria-describedby="chartSlotSymbolHelp chartSlotSymbolError" aria-controls="chartSlotSymbolResults">
+      </label>
+      <div id="chartSlotSymbolResults" class="compare-symbol-results" role="listbox" aria-label="Matching symbols" th:aria-label="#{stock.compareResultsAria}"></div>
+      <p id="chartSlotSymbolError" class="rsi-period-error" role="alert"></p>
+      <div class="rsi-period-actions">
+        <button type="button" class="btn-secondary" data-chart-slot-symbol-close th:text="#{common.cancel}">Cancel</button>
+        <button type="submit" class="btn-accent" th:text="#{stock.layout.symbolApply}">Show on chart</button>
+      </div>
+    </form>
+  </dialog>
   <dialog id="compareSymbolDialog"
           class="congressional-history-dialog compare-symbol-dialog"
           aria-labelledby="compareSymbolTitle">

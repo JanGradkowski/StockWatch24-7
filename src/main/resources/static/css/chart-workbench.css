@@ -956,6 +956,25 @@
     padding: 2px 0;
 }
 
+/* The layout menu sits at the right end of the chart's actions, so it opens leftwards, over the chart. */
+:root[data-theme] .chart-layout-menu > .chart-control-menu-panel,
+.chart-layout-menu > .chart-control-menu-panel {
+    left: auto;
+    right: 0;
+}
+
+.chart-layout-links {
+    display: grid;
+    gap: 0.25rem;
+    margin-top: 0.25rem;
+    padding-top: 0.35rem;
+    border-top: 1px solid var(--glass-border);
+}
+
+.chart-layout-links[hidden] {
+    display: none;
+}
+
 .chart-layout-picker {
     display: flex;
     gap: 4px;
@@ -989,7 +1008,26 @@
 }
 
 .chart-layout-slot-symbol {
+    font: inherit;
     font-weight: 600;
+    color: inherit;
+    background: transparent;
+    border: 1px solid transparent;
+    border-radius: 6px;
+    padding: 4px 8px;
+    min-height: 32px;
+    cursor: pointer;
+}
+
+.chart-layout-slot-symbol::after {
+    content: "\25BE";
+    margin-left: 4px;
+    color: var(--muted-text);
+}
+
+.chart-layout-slot-symbol:hover,
+.chart-layout-slot-symbol:focus-visible {
+    border-color: var(--border-color, rgba(127, 127, 127, 0.4));
 }
 
 .chart-layout-slot-intervals {

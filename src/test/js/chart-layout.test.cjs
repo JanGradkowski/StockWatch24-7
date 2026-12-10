@@ -150,3 +150,13 @@ test('slot labels come from a translated template', () => {
   assert.equal(Layout.slotLabel(1, 'MSFT', 'weekly', 'Chart {0}: {1}, {2}'), 'Chart 2: MSFT, weekly');
   assert.equal(Layout.slotLabel(0, 'AAPL', 'dzienny', 'Wykres {0}: {1}, {2}'), 'Wykres 1: AAPL, dzienny');
 });
+
+test('a saved layout keeps its links when the page opens on another interval or with a fixed stock saved', () => {
+  const saved = {kind: '2h', links: {symbol: false, interval: true, crosshair: true, time: true},
+    slots: [{symbolMode: 'page', interval: '1wk'}, {symbolMode: 'fixed', symbol: 'MSFT', interval: '1wk'}]};
+  const linked = Layout.normalizeLayout(saved, '1d');
+  assert.deepEqual(linked.slots.map(slot => slot.interval), ['1d', '1d']);
+  assert.equal(linked.slots[1].symbol, 'MSFT');
+  const symbolLinked = Layout.normalizeLayout({...saved, links: {...saved.links, symbol: true, interval: false}}, '1d');
+  assert.deepEqual(symbolLinked.slots.map(slot => [slot.symbolMode, slot.interval]), [['page', '1d'], ['page', '1wk']]);
+});

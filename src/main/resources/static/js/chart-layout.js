@@ -93,7 +93,11 @@
     const slots = Array.from({length: count}, (_, index) => normalSlot(rawSlots[index], kind, index, pageInterval));
     // Chart 1 always follows the page, so a link to /stock/MSFT shows MSFT whatever was saved.
     if (pageInterval && kind !== 'dwm') slots[0].interval = normalInterval(pageInterval, slots[0].interval);
-    return {version: VERSION, kind, slots, links: normalLinks(source.links, kind), weights: normalWeights(source.weights, count)};
+    // Links hold on load too: the page may open on another interval than the one saved.
+    const links = normalLinks(source.links, kind);
+    if (links.symbol) slots.forEach(slot => { slot.symbolMode = 'page'; slot.symbol = null; });
+    if (links.interval) slots.forEach(slot => { slot.interval = slots[0].interval; });
+    return {version: VERSION, kind, slots, links, weights: normalWeights(source.weights, count)};
   }
 
   function isMulti(layout) {
