@@ -372,8 +372,9 @@
   // ---- price scale
 
   function updatePriceScaleButtons() {
-    chartView.syncAutoScale();
-    const scale = chartView.scale;
+    const target = activeChart();
+    target.syncAutoScale();
+    const scale = target.scale;
     document.querySelectorAll('[data-chart-scale]').forEach(button => {
       const key = button.dataset.chartScale;
       const active = key === 'invert' ? scale.invert : (key === 'auto' ? scale.auto : scale.mode === key);
@@ -383,7 +384,8 @@
   }
 
   function togglePriceScale(key) {
-    chartView.togglePriceScale(key);
+    activeChart().togglePriceScale(key);
+    updatePriceScaleButtons();
   }
 
   // ---- date ranges
@@ -418,6 +420,11 @@
   }
 
   async function showDateRange(preset) {
+    // Another chart is active: it loads its own history and moves its own view.
+    if (activeChart() !== chartView) {
+      await stockMultiChart.showDateRange(preset);
+      return;
+    }
     if (!candleStore.bars().length) return;
     const last = candleStore.bars()[candleStore.bars().length - 1].timestamp;
     const start = StockWatchChartTypes.rangeStart(preset, last);
@@ -469,6 +476,10 @@
     event.preventDefault();
     const value = document.getElementById('goToDateInput').value;
     const seconds = Date.parse(`${value}T00:00:00Z`) / 1000;
+    if (Number.isFinite(seconds) && activeChart() !== chartView) {
+      if (await stockMultiChart.goToDate(seconds)) showChartStatus(i18n.t('sw.dateBeforeHistory'));
+      return;
+    }
     if (!Number.isFinite(seconds) || !candleStore.bars().length) return;
     await ensureHistoryFrom(seconds);
     if (seconds < candleStore.bars()[0].timestamp) showChartStatus(i18n.t('sw.dateBeforeHistory'));
@@ -482,17 +493,20 @@
 
   // ---- screenshot, full screen, data window
 
+  // The image is of the active chart.
   function downloadChartImage() {
-    const canvas = chartView.imageCanvas();
-    if (canvas) StockWatchChartSnapshot.download(canvas, chartView.imageName());
+    const target = activeChart();
+    const canvas = target.imageCanvas();
+    if (canvas) StockWatchChartSnapshot.download(canvas, target.imageName());
   }
 
   // Runs inside the click, so Safari still counts the clipboard write as the user's own action.
   function copyChartImage() {
-    const canvas = chartView.imageCanvas();
+    const target = activeChart();
+    const canvas = target.imageCanvas();
     if (!canvas) return;
     const fallBack = () => {
-      StockWatchChartSnapshot.download(canvas, chartView.imageName());
+      StockWatchChartSnapshot.download(canvas, target.imageName());
       showChartStatus(i18n.t('sw.snapshot.copyFallback'));
     };
     if (!StockWatchChartSnapshot.canCopy()) {
@@ -525,10 +539,11 @@
   }
 
   function toggleDataWindow() {
-    if (!chartView.indicatorManager) return;
-    const open = chartView.indicatorManager.toggleDataWindow();
+    const manager = activeChart().indicatorManager;
+    if (!manager) return;
+    const open = manager.toggleDataWindow();
     document.getElementById('dataWindowToggle').setAttribute('aria-pressed', String(open));
-    chartView.indicatorManager.setExtra('dataWindow', open);
+    manager.setExtra('dataWindow', open);
   }
 
   // ---- stage height: one height for the whole chart, whatever panes it has
@@ -592,13 +607,15 @@
 
   function updateVolumeChartToggle() {
     const button = document.getElementById('volumeChartToggle');
-    button.classList.toggle('active', chartView.volumeEnabled);
-    button.setAttribute('aria-pressed', String(chartView.volumeEnabled));
-    button.textContent = i18n.t(chartView.volumeEnabled ? 'sw.volumeOn' : 'sw.volume');
+    const enabled = activeChart().volumeEnabled;
+    button.classList.toggle('active', enabled);
+    button.setAttribute('aria-pressed', String(enabled));
+    button.textContent = i18n.t(enabled ? 'sw.volumeOn' : 'sw.volume');
   }
 
   function toggleVolumeChart() {
-    chartView.setVolumeEnabled(!chartView.volumeEnabled);
+    const target = activeChart();
+    target.setVolumeEnabled(!target.volumeEnabled);
     updateVolumeChartToggle();
   }
 
@@ -793,9 +810,20 @@
       headers: secureJsonHeaders,
       status: showChartStatus,
       changePageInterval: interval => changeInterval(interval),
-      // The toolbar shows what the active chart uses.
-      activeChanged: chart => paintChartType(chart.chartType)
+      activeChanged: chart => paintActiveToolbar(chart)
     });
+  }
+
+  /**
+   * The toolbar shows what the active chart uses: its chart type, volume, price scale and data window. Buy/Short
+   * signals and Chart tools stay with chart 1 (their overlays are bound to it), and their menus say so.
+   */
+  function paintActiveToolbar(chart = activeChart()) {
+    paintChartType(chart.chartType);
+    updateVolumeChartToggle();
+    updatePriceScaleButtons();
+    document.getElementById('dataWindowToggle').setAttribute('aria-pressed', String(Boolean(chart.indicatorManager?.dataWindow)));
+    document.querySelectorAll('[data-chart-one-note]').forEach(note => { note.hidden = chart === chartView; });
   }
 
   // ---- compare
@@ -815,12 +843,14 @@
         input.focus();
         return;
       }
-      if (symbol === String(ticker).toUpperCase()) {
+      // Compare draws on the active chart, against that chart's own stock.
+      const target = activeChart();
+      if (symbol === String(target.symbol || ticker).toUpperCase()) {
         error.textContent = i18n.t('sw.compare.same');
         input.focus();
         return;
       }
-      if (!chartView.indicatorManager?.add('COMPARE', { inputs: { symbol } })) {
+      if (!target.indicatorManager?.add('COMPARE', { inputs: { symbol } })) {
         error.textContent = i18n.t('sw.compare.failed');
         return;
       }

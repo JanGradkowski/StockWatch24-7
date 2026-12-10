@@ -212,6 +212,7 @@
               <span class="chart-control-menu-chevron" aria-hidden="true"></span>
             </summary>
             <div class="chart-control-menu-panel" role="group" aria-label="Buy and short signal overlays" th:aria-label="#{stock.signalOverlaysAria}">
+              <p th:if="${chartFeatures?.multiChart()}" class="chart-layout-chart-one-note" data-chart-one-note hidden th:text="#{stock.layout.chartOneOnly}">These show on chart 1.</p>
               <button id="candlestickOverlayToggle"
                       type="button"
                       class="view-toggle chart-control-menu-item learn-control" data-term="candlestickPattern"
@@ -241,6 +242,7 @@
               <span class="chart-control-menu-chevron" aria-hidden="true"></span>
             </summary>
             <div class="chart-control-menu-panel" role="group" aria-label="Chart tools" th:aria-label="#{stock.chartTools}">
+              <p th:if="${chartFeatures?.multiChart()}" class="chart-layout-chart-one-note" data-chart-one-note hidden th:text="#{stock.layout.chartOneOnly}">These show on chart 1.</p>
               <button id="anchoredVolumeProfileToggle"
                       type="button"
                       class="view-toggle chart-control-menu-item learn-control" data-term="anchoredVolumeProfile"

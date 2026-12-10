@@ -1542,7 +1542,7 @@
                 });
                 if (slot === 'price') rows.push(...this.overlayRows());
                 if (slot === 'price' && this.renderLimitNote) {
-                    rows.push(element('div', {className: 'ind-legend-note', text: this.renderLimitNote}));
+                    rows.push(element('div', {className: 'ind-legend-limit-note', text: this.renderLimitNote}));
                 }
                 if (slot === 'price' && rows.length > (this.priceInfo ? 3 : 2)) {
                     // Under the symbol row, so it stays in view when the legend is cut off at the bottom of its pane.

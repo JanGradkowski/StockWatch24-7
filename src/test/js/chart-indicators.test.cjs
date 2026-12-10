@@ -575,13 +575,13 @@ test('with several charts a chart draws only its first indicators up to its limi
 
     manager.setRenderLimit(1, '+2 hidden while this chart isn\'t active');
     assert.equal(priceLines(), 1);
-    assert.equal(window.document.querySelector('.ind-legend-note')?.textContent, '+2 hidden while this chart isn\'t active');
+    assert.equal(window.document.querySelector('.ind-legend-limit-note')?.textContent, '+2 hidden while this chart isn\'t active');
     assert.deepEqual([...window.document.querySelectorAll('.ind-legend-row.hidden-indicator')].map(row => row.dataset.indicator), ids.slice(1));
     // Nothing is removed: the layout still holds all three, and lifting the limit draws them again.
     assert.equal(manager.indicators.length, 3);
     manager.setRenderLimit(Infinity, '');
     assert.equal(priceLines(), 3);
-    assert.equal(window.document.querySelector('.ind-legend-note'), null);
+    assert.equal(window.document.querySelector('.ind-legend-limit-note'), null);
 
     const asked = [];
     manager.canAdd = adding => { asked.push(adding); return false; };

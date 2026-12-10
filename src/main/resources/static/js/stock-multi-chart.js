@@ -2,8 +2,8 @@
 // extra charts with their own candles and saved indicators, and which chart is active. Loaded only while
 // charts.multi.enabled is on; the rules come from chart-layout.js.
 //
-// Not done yet: the rest of the toolbar (Indicators and chart type already follow the active chart); the crosshair and
-// time links come with chart-sync.js (PR 10).
+// The toolbar acts on the active chart, except Buy/Short signals and Chart tools, whose overlays stay with chart 1.
+// The crosshair and time links come with chart-sync.js (PR 10).
 (function (root) {
   'use strict';
 
@@ -228,9 +228,16 @@
         parts: {stage, container, priceOnlyContainer, priceOnlyLegend, body: section, toolbarHost},
         hooks: {
           status: options.status,
-          // A chart type saved with this chart's layout.
+          // The chart type, volume, price scale and data window saved with this chart's layout.
           layoutLoaded: saved => {
             if (typeof saved?.chartType === 'string') chart.setChartType(root.StockWatchChartInstance.chartType(saved.chartType));
+            if (typeof saved?.volume === 'boolean' && saved.volume !== chart.volumeEnabled) chart.setVolumeEnabled(saved.volume, false);
+            if (saved?.scale && typeof saved.scale === 'object') chart.setSavedScale(saved.scale);
+            if (saved?.dataWindow === true) chart.indicatorManager?.toggleDataWindow(true);
+            if (activeIndex === index) options.activeChanged?.(chart);
+          },
+          scaleChanged: () => {
+            if (activeIndex === index) options.activeChanged?.(chart);
           }
         }
       });
@@ -351,6 +358,57 @@
       } finally {
         store.loadingOlder = false;
       }
+    }
+
+    // ---- the toolbar's date ranges and go-to-date on the active extra chart
+
+    // Loads older pages until `seconds` is on the chart, its history ends, or a page adds nothing.
+    async function historyFrom(entry, seconds) {
+      for (let attempt = 0; attempt < 200 && extras.get(entry.index) === entry; attempt++) {
+        const bars = entry.store.bars();
+        if (!bars.length || bars[0].timestamp <= seconds || !entry.store.hasMore) return;
+        if (entry.store.loadingOlder) {
+          await new Promise(resolve => root.setTimeout(resolve, 100));
+          continue;
+        }
+        const before = bars.length;
+        await loadOlder(entry);
+        if (entry.store.bars().length === before) return;
+      }
+    }
+
+    // The series the view moves along: the candles, or the bricks or columns of a price-only type.
+    function timeline(entry) {
+      const chart = entry.chart;
+      const priceOnly = chart.priceOnlyActive();
+      return {
+        timeScale: (priceOnly ? chart.priceOnly.chart : chart.chart).timeScale(),
+        times: priceOnly ? chart.priceOnly.items.map(item => item.timestamp) : entry.store.bars().map(bar => bar.timestamp)
+      };
+    }
+
+    async function showDateRange(preset) {
+      const entry = extras.get(activeIndex);
+      const bars = entry?.store.bars() || [];
+      if (!bars.length) return;
+      const start = root.StockWatchChartTypes.rangeStart(preset, bars[bars.length - 1].timestamp);
+      await historyFrom(entry, start ?? Number.NEGATIVE_INFINITY);
+      const view = timeline(entry);
+      const first = start === null ? 0 : Math.max(0, root.StockWatchChartTypes.nearestIndex(view.times, start));
+      view.timeScale.setVisibleLogicalRange({from: first, to: view.times.length - 1 + 3});
+    }
+
+    /** Centres the active extra chart on a day; true when the day is before its history. */
+    async function goToDate(seconds) {
+      const entry = extras.get(activeIndex);
+      if (!entry?.store.bars().length) return false;
+      await historyFrom(entry, seconds);
+      const view = timeline(entry);
+      const index = root.StockWatchChartTypes.nearestIndex(view.times, seconds);
+      const range = view.timeScale.getVisibleLogicalRange();
+      const span = range ? Math.max(20, range.to - range.from) : INITIAL_VISIBLE_CANDLES;
+      view.timeScale.setVisibleLogicalRange({from: index - span / 2, to: index + span / 2});
+      return seconds < entry.store.bars()[0].timestamp;
     }
 
     // Extra charts are as tall as chart 1, which the page sizes and the user can resize.
@@ -639,6 +697,8 @@
       activate,
       setKind,
       pageIntervalChanged,
+      showDateRange,
+      goToDate,
       /**
        * Candle replay runs on chart 1 until replay knows several charts (R4, N4): the other charts are flushed and
        * put away, chart 1 takes the active chart's interval, and none of it is saved. Leaving replay brings the layout
