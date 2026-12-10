@@ -26,6 +26,7 @@
     const body = panel.querySelector('.chart-workbench-body');
     const mainStage = panel.querySelector('#priceChartStage');
     const menu = root.document.getElementById('chartLayoutMenu');
+    const mainRail = panel.querySelector('#drawingToolbarHost');
     const extraHost = element('div', 'chart-layout-extra');
     extraHost.hidden = true;
     mainStage.after(extraHost);
@@ -53,6 +54,19 @@
       activeIndex = index;
       root.StockWatchDrawing?.setActive(managerOf(index) || null);
       paintActive();
+      placeRail();
+    }
+
+    // The drawing rail belongs to the active chart: another chart's rail takes chart 1's place beside the charts.
+    function placeRail() {
+      const multi = Layout.isMulti(layout) && !replaying;
+      extras.forEach(entry => {
+        const active = multi && entry.index === activeIndex;
+        if (active && entry.rail.previousElementSibling !== mainRail) mainRail.after(entry.rail);
+        if (!active && entry.rail.parentElement !== entry.section) entry.section.append(entry.rail);
+        entry.rail.hidden = !active;
+      });
+      if (mainRail) mainRail.hidden = multi && activeIndex !== 0;
     }
 
     function paintActive() {
@@ -144,7 +158,7 @@
       chart.mount();
       chart.createDrawingManager({});
       chart.createIndicatorManager();
-      const entry = {index, section, stage, message, store, chart, controller: null};
+      const entry = {index, section, stage, message, rail: toolbarHost, store, chart, controller: null};
       section.addEventListener('pointerdown', () => activate(index), true);
       section.addEventListener('focusin', () => activate(index));
       extras.set(index, entry);
@@ -164,6 +178,7 @@
       drawings?.destroy?.();
       entry.chart.chart?.remove();
       entry.section.remove();
+      entry.rail.remove();
       extras.delete(entry.index);
     }
 
@@ -238,6 +253,7 @@
       mainStage.hidden = multi && !rendered().includes(0);
       paintMenu();
       paintActive();
+      placeRail();
     }
 
     function paintMenu() {
@@ -288,8 +304,10 @@
       if (!fromPage && layout.slots[0].interval !== before[0]) options.changePageInterval?.(layout.slots[0].interval);
       layout.slots.forEach((slot, at) => {
         if (at > 0 && slot.interval !== before[at] && extras.has(at)) {
+          const wasActive = activeIndex === at;
           dispose(extras.get(at));
           build(at);
+          if (wasActive) activate(at);
         }
       });
       paintActive();
