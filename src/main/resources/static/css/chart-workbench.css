@@ -923,6 +923,77 @@
     flex: 0 0 auto;
 }
 
+/* Several charts (charts.multi.enabled): chart 1 keeps its stage; the others sit beside it or below it. */
+.chart-workbench-body[data-chart-grid="2h"],
+.chart-workbench-body[data-chart-grid="2v"] {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr) minmax(0, 1fr);
+    align-items: start;
+}
+
+.chart-workbench-body[data-chart-grid="2v"] {
+    grid-template-columns: auto minmax(0, 1fr);
+}
+
+.chart-workbench-body[data-chart-grid="2h"] > .chart-drawing-rail-host,
+.chart-workbench-body[data-chart-grid="2v"] > .chart-drawing-rail-host {
+    grid-row: 1 / span 2;
+}
+
+.chart-workbench-body[data-chart-grid="2v"] > .chart-layout-extra {
+    grid-column: 2;
+}
+
+.chart-layout-extra {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 6px;
+    min-width: 0;
+}
+
+.chart-layout-slot {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 4px;
+    min-width: 0;
+}
+
+.chart-layout-slot-head {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-height: 32px;
+}
+
+.chart-layout-slot-symbol {
+    font-weight: 600;
+}
+
+.chart-layout-slot-intervals {
+    display: flex;
+    gap: 2px;
+}
+
+.chart-layout-slot-remove {
+    margin-left: auto;
+}
+
+.chart-layout-slot-stage {
+    position: relative;
+    min-width: 0;
+}
+
+.chart-layout-slot-message {
+    margin: 0;
+    color: var(--muted-text);
+}
+
+.price-chart-stage.is-active-chart,
+.chart-layout-slot.is-active-chart > .chart-layout-slot-stage {
+    outline: 2px solid var(--primary-color);
+    outline-offset: -2px;
+}
+
 .chart-drawing-rail-host:empty {
     display: none;
 }

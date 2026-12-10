@@ -134,6 +134,8 @@
   let replayPlaying = false;
   let replayOverlayTimer = null;
   let stockReplay = null;
+  // Several charts on the page (charts.multi.enabled); null while that is off.
+  let stockMultiChart = null;
   let lastChartLoadError = null;
   let replayRestoresVolumeProfile = false;
   let pendingStockDemoTradeSide = 'BUY';
@@ -729,6 +731,7 @@
    * show a placeholder, and the anchored volume profile is switched off until replay ends.
    */
   function setReplayAside(active) {
+    stockMultiChart?.setReplaying(active);
     document.querySelector('.stock-page')?.classList.toggle('is-candle-replay', active);
     document.body.classList.toggle('is-candle-replay', active);
     document.querySelectorAll('#technicalAnalysisWorkspacePanel, #tickerAlertsWorkspacePanel').forEach(panel => {
@@ -764,6 +767,19 @@
       // Off while replaying, each with "Not available in candle replay". The signal overlays stay: they load as of
       // the replay day.
       disable: '#anchoredVolumeProfileToggle, #chartAlertsButton, [data-stock-demo-trade], [data-assistant-toggle]'
+    });
+  }
+
+  function createStockMultiChart() {
+    if (typeof StockWatchStockMultiChart === 'undefined') return null;
+    return StockWatchStockMultiChart.create({
+      symbol: ticker,
+      chartView,
+      panel: document.getElementById('priceChartPanel'),
+      interval: () => currentInterval,
+      headers: secureJsonHeaders,
+      status: showChartStatus,
+      changePageInterval: interval => changeInterval(interval)
     });
   }
 
@@ -2905,6 +2921,7 @@
   async function changeInterval(newInterval) {
     if (currentInterval === newInterval) return;
     currentInterval = newInterval;
+    stockMultiChart?.pageIntervalChanged(newInterval);
     chartView.drawingManager?.setInterval(newInterval);
     chartView.indicatorManager?.setInterval(newInterval);
 
@@ -5019,7 +5036,7 @@
   });
   document.querySelectorAll('[data-chart-icon]').forEach(button => {
     const names = { data: 'dataWindow', camera: 'camera', fullscreen: 'fullscreen', draw: 'trendLine', replay: 'replay',
-      close: 'close', play: 'play', stepBack: 'stepBack', stepForward: 'stepForward' };
+      close: 'close', layout: 'chartLayout', play: 'play', stepBack: 'stepBack', stepForward: 'stepForward' };
     if (typeof StockWatchDrawingIcons !== 'undefined') button.append(StockWatchDrawingIcons.icon(names[button.dataset.chartIcon], 16));
   });
   document.getElementById('goToDateForm').addEventListener('submit', goToDate);
@@ -5140,6 +5157,7 @@
   window.onload = async () => {
     await initCharts();
     stockReplay = createStockReplay();
+    stockMultiChart = createStockMultiChart();
     initializeResizableCharts();
     initializeStockWorkspaceTabs();
     initializeStockDemoTrading();

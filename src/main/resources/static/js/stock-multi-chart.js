@@ -1,0 +1,357 @@
+// Several charts on the stock page (docs/charting-multichart-replay-sharing-plan.md §2.3, §5): the layout menu, the
+// extra charts with their own candles and saved indicators, and which chart is active. Loaded only while
+// charts.multi.enabled is on; the rules come from chart-layout.js.
+//
+// Not done yet (PR 9b, second half): retargeting the toolbar, rail and footer to the active chart, the symbol search in
+// a chart's header, history paging in extra charts, links between charts, the over-limit messages, the phone picker and
+// the replay collapse.
+(function (root) {
+  'use strict';
+
+  const Layout = root.StockWatchChartLayout;
+  const i18n = () => root.StockWatchI18n;
+  const INITIAL_CANDLE_LIMIT = 1000;
+  const INITIAL_VISIBLE_CANDLES = 150;
+  const SAVE_DELAY_MS = 900;
+
+  function element(tag, className, attributes = {}) {
+    const node = root.document.createElement(tag);
+    if (className) node.className = className;
+    for (const [name, value] of Object.entries(attributes)) node.setAttribute(name, value);
+    return node;
+  }
+
+  function create(options) {
+    const {symbol, chartView, panel} = options;
+    const body = panel.querySelector('.chart-workbench-body');
+    const mainStage = panel.querySelector('#priceChartStage');
+    const menu = root.document.getElementById('chartLayoutMenu');
+    const extraHost = element('div', 'chart-layout-extra');
+    extraHost.hidden = true;
+    mainStage.after(extraHost);
+
+    let layout = Layout.normalizeLayout(null, options.interval());
+    let saved = {};
+    let activeIndex = 0;
+    let saveTimer = null;
+    let replaying = false;
+    const extras = new Map();
+
+    function managerOf(index) {
+      return index === 0 ? chartView.drawingManager : extras.get(index)?.chart.drawingManager;
+    }
+
+    // ---- activation (R16): the previous chart's pending drawing edit is saved before another chart takes the keys.
+
+    function activate(index) {
+      if (index === activeIndex || (index !== 0 && !extras.has(index))) return;
+      const previous = managerOf(activeIndex);
+      if (previous) {
+        root.clearTimeout(previous.persistTimer);
+        void previous.persist?.();
+      }
+      activeIndex = index;
+      root.StockWatchDrawing?.setActive(managerOf(index) || null);
+      paintActive();
+    }
+
+    function paintActive() {
+      const multi = Layout.isMulti(layout);
+      mainStage.classList.toggle('is-active-chart', multi && activeIndex === 0);
+      if (multi && activeIndex === 0) mainStage.setAttribute('aria-current', 'true');
+      else mainStage.removeAttribute('aria-current');
+      extras.forEach((entry, index) => {
+        entry.section.classList.toggle('is-active-chart', index === activeIndex);
+        if (index === activeIndex) entry.section.setAttribute('aria-current', 'true');
+        else entry.section.removeAttribute('aria-current');
+      });
+    }
+
+    mainStage.addEventListener('pointerdown', () => activate(0), true);
+    mainStage.addEventListener('focusin', () => activate(0));
+    root.document.addEventListener('keydown', event => {
+      if (!event.altKey || event.ctrlKey || event.metaKey || !Layout.isMulti(layout)) return;
+      const index = ['Digit1', 'Digit2', 'Digit3'].indexOf(event.code);
+      if (index < 0 || index >= layout.slots.length) return;
+      event.preventDefault();
+      activate(index);
+      (index === 0 ? mainStage : extras.get(index)?.stage)?.focus({preventScroll: true});
+    });
+
+    // ---- one extra chart
+
+    function slotLabel(index) {
+      const slot = layout.slots[index];
+      return Layout.slotLabel(index, Layout.slotSymbol(slot, symbol), i18n().t(`multi.interval.${slot.interval}`),
+        i18n().t('multi.slotLabel'));
+    }
+
+    function header(index) {
+      const slot = layout.slots[index];
+      const head = element('div', 'chart-layout-slot-head');
+      const name = element('span', 'chart-layout-slot-symbol');
+      name.textContent = Layout.slotSymbol(slot, symbol);
+      const intervals = element('div', 'chart-layout-slot-intervals', {role: 'group', 'aria-label': i18n().t('multi.intervals')});
+      for (const interval of Layout.INTERVALS) {
+        const button = element('button', 'view-toggle chart-range-button', {type: 'button', 'aria-pressed': String(interval === slot.interval)});
+        button.classList.toggle('active', interval === slot.interval);
+        button.textContent = i18n().t(`multi.intervalShort.${interval}`);
+        button.title = i18n().t(`multi.interval.${interval}`);
+        button.addEventListener('click', () => changeInterval(index, interval));
+        intervals.append(button);
+      }
+      const remove = element('button', 'chart-icon-button chart-layout-slot-remove', {type: 'button',
+        'aria-label': i18n().t('multi.remove'), title: i18n().t('multi.remove')});
+      remove.textContent = '×';
+      remove.addEventListener('click', () => removeChart(index));
+      head.append(name, intervals, remove);
+      return head;
+    }
+
+    function build(index) {
+      const section = element('section', 'chart-layout-slot', {role: 'group', 'data-slot': String(index + 1)});
+      section.setAttribute('aria-label', slotLabel(index));
+      const stage = element('div', 'price-chart-stage chart-layout-slot-stage', {tabindex: '-1'});
+      const container = element('div', 'price-chart-container');
+      const priceOnlyContainer = element('div', 'price-only-chart-container');
+      priceOnlyContainer.hidden = true;
+      const priceOnlyLegend = element('div', 'price-only-legend', {'aria-live': 'polite'});
+      priceOnlyLegend.hidden = true;
+      // The rail of an extra chart is built but hidden until the rail follows the active chart.
+      const toolbarHost = element('div', 'chart-drawing-rail-host chart-layout-slot-rail');
+      toolbarHost.hidden = true;
+      const message = element('p', 'chart-layout-slot-message', {role: 'status'});
+      message.hidden = true;
+      stage.append(container, priceOnlyContainer, priceOnlyLegend);
+      section.append(header(index), stage, message, toolbarHost);
+      extraHost.append(section);
+      matchHeight(stage);
+
+      const scope = Layout.slotScope(index);
+      const store = new root.StockWatchCandleStore();
+      const chart = new root.StockWatchChartInstance({
+        symbol: Layout.slotSymbol(layout.slots[index], symbol),
+        interval: () => layout.slots[index].interval,
+        store,
+        scope,
+        typeDefaults: chartView.indicatorManager?.sharedDefaults || null,
+        ownsTypeDefaults: false,
+        activateOnHover: false,
+        indicatorFetchers: {layout: async () => saved[scope] || null},
+        parts: {stage, container, priceOnlyContainer, priceOnlyLegend, body: section, toolbarHost},
+        hooks: {status: options.status}
+      });
+      chart.mount();
+      chart.createDrawingManager({});
+      chart.createIndicatorManager();
+      const entry = {index, section, stage, message, store, chart, controller: null};
+      section.addEventListener('pointerdown', () => activate(index), true);
+      section.addEventListener('focusin', () => activate(index));
+      extras.set(index, entry);
+      void load(entry);
+      return entry;
+    }
+
+    function dispose(entry) {
+      entry.controller?.abort();
+      if (activeIndex === entry.index) activate(0);
+      const drawings = entry.chart.drawingManager;
+      if (drawings) {
+        root.clearTimeout(drawings.persistTimer);
+        void drawings.persist?.();
+      }
+      entry.chart.indicatorManager?.destroy?.();
+      drawings?.destroy?.();
+      entry.chart.chart?.remove();
+      entry.section.remove();
+      extras.delete(entry.index);
+    }
+
+    function showMessage(entry, text) {
+      entry.message.textContent = text;
+      entry.message.hidden = !text;
+    }
+
+    // Stored candles at once; the provider refresh runs behind them (refresh=background, R17).
+    async function load(entry) {
+      const slot = layout.slots[entry.index];
+      const slotSymbol = Layout.slotSymbol(slot, symbol);
+      entry.controller?.abort();
+      const controller = new AbortController();
+      entry.controller = controller;
+      showMessage(entry, '');
+      try {
+        const response = await fetch(`/api/stocks/${encodeURIComponent(slotSymbol)}/candles?interval=${encodeURIComponent(slot.interval)}`
+          + `&limit=${INITIAL_CANDLE_LIMIT}&refresh=background`, {credentials: 'same-origin', signal: controller.signal});
+        if (!response.ok) throw new Error(`HTTP ${response.status}`);
+        const page = await response.json();
+        if (controller.signal.aborted) return;
+        const candles = Array.isArray(page) ? page : (Array.isArray(page?.candles) ? page.candles : []);
+        if (!candles.length) {
+          showMessage(entry, page?.failureMessage || i18n().t('multi.noPrices'));
+          return;
+        }
+        entry.store.replace(candles);
+        entry.chart.setPriceSeriesData();
+        entry.chart.indicatorManager?.refreshVolume?.();
+        entry.chart.indicatorManager?.dataChanged?.();
+        const count = entry.store.bars().length;
+        entry.chart.chart.timeScale().setVisibleLogicalRange({from: Math.max(0, count - INITIAL_VISIBLE_CANDLES), to: count + 3});
+      } catch (error) {
+        if (error?.name === 'AbortError') return;
+        showMessage(entry, i18n().t('multi.pricesFailed'));
+      }
+    }
+
+    // Extra charts are as tall as chart 1, which the page sizes and the user can resize.
+    const heights = new Set();
+    function matchHeight(stage) {
+      heights.add(stage);
+      stage.style.height = `${mainStage.getBoundingClientRect().height || mainStage.offsetHeight}px`;
+    }
+    if (typeof root.ResizeObserver === 'function') {
+      new root.ResizeObserver(() => {
+        heights.forEach(stage => {
+          if (!stage.isConnected) heights.delete(stage);
+          else stage.style.height = `${mainStage.getBoundingClientRect().height}px`;
+        });
+      }).observe(mainStage);
+    }
+
+    // ---- the layout
+
+    function rendered() {
+      return Layout.renderedSlots(layout, root.innerWidth || 1280, activeIndex);
+    }
+
+    function render() {
+      const multi = Layout.isMulti(layout) && !replaying;
+      body.dataset.chartGrid = multi ? layout.kind : '1';
+      extraHost.hidden = !multi;
+      const wanted = multi ? new Set(rendered().filter(index => index > 0)) : new Set();
+      extras.forEach(entry => {
+        if (!wanted.has(entry.index)) dispose(entry);
+      });
+      wanted.forEach(index => {
+        if (!extras.has(index)) build(index);
+      });
+      mainStage.hidden = multi && !rendered().includes(0);
+      paintMenu();
+      paintActive();
+    }
+
+    function paintMenu() {
+      if (!menu) return;
+      const allowed = Layout.kindsFor(root.innerWidth || 1280);
+      menu.querySelectorAll('[data-chart-layout]').forEach(button => {
+        const kind = button.dataset.chartLayout;
+        button.hidden = !allowed.includes(kind);
+        button.setAttribute('aria-pressed', String(kind === layout.kind));
+        button.classList.toggle('is-selected', kind === layout.kind);
+      });
+    }
+
+    function scheduleSave() {
+      root.clearTimeout(saveTimer);
+      if (!Layout.shouldSaveLayout(replaying)) return;
+      saveTimer = root.setTimeout(save, SAVE_DELAY_MS);
+    }
+
+    async function save() {
+      root.clearTimeout(saveTimer);
+      if (!Layout.shouldSaveLayout(replaying)) return false;
+      try {
+        const response = await fetch(`/api/chart-state/layouts/${Layout.LAYOUT_SCOPE}`, {
+          method: 'PUT', credentials: 'same-origin', headers: options.headers(), body: JSON.stringify(layout)
+        });
+        return response.ok;
+      } catch (error) {
+        return false;
+      }
+    }
+
+    function setKind(kind) {
+      const next = Layout.setKind(layout, kind);
+      if (next === layout) return;
+      layout = next;
+      if (!layout.slots[activeIndex]) activate(0);
+      render();
+      scheduleSave();
+    }
+
+    function changeInterval(index, interval, fromPage = false) {
+      const next = Layout.changeInterval(layout, index, interval);
+      if (next === layout) return;
+      const before = layout.slots.map(slot => slot.interval);
+      layout = next;
+      // Chart 1's interval is the page's own switch; with the interval link on, the page moves too.
+      if (!fromPage && layout.slots[0].interval !== before[0]) options.changePageInterval?.(layout.slots[0].interval);
+      layout.slots.forEach((slot, at) => {
+        if (at > 0 && slot.interval !== before[at] && extras.has(at)) {
+          dispose(extras.get(at));
+          build(at);
+        }
+      });
+      paintActive();
+      scheduleSave();
+    }
+
+    function removeChart(index) {
+      layout = Layout.removeSlot(layout, index);
+      // Charts after the removed one move up a place; rebuild them with their new scopes.
+      [...extras.values()].forEach(dispose);
+      activeIndex = 0;
+      render();
+      scheduleSave();
+    }
+
+    menu?.addEventListener('click', event => {
+      const button = event.target.closest('[data-chart-layout]');
+      if (!button) return;
+      setKind(button.dataset.chartLayout);
+      menu.removeAttribute('open');
+    });
+    root.addEventListener('resize', () => {
+      if (Layout.isMulti(layout)) render();
+    });
+    root.addEventListener('stockwatch:themechange', event => extras.forEach(entry => entry.chart.applyTheme(event.detail?.theme)));
+
+    // One read for chart 1's neighbours and the layout itself (GET /api/chart-state/layouts?scopes=…).
+    async function start() {
+      try {
+        const response = await fetch(`/api/chart-state/layouts?scopes=${Layout.scopesToRead().join(',')}`, {credentials: 'same-origin'});
+        if (response.ok) {
+          const result = await response.json();
+          saved = {};
+          (result.layouts || []).forEach(entry => { saved[entry.scope] = entry.payload; });
+        }
+      } catch (error) {
+        saved = {};
+      }
+      layout = Layout.normalizeLayout(saved[Layout.LAYOUT_SCOPE], options.interval());
+      render();
+    }
+
+    function pageIntervalChanged(interval) {
+      if (layout.slots[0].interval === interval) return;
+      changeInterval(0, interval, true);
+    }
+
+    void start();
+    return {
+      layout: () => layout,
+      activeIndex: () => activeIndex,
+      activate,
+      setKind,
+      pageIntervalChanged,
+      setReplaying(on) {
+        replaying = Boolean(on);
+        render();
+      }
+    };
+  }
+
+  const StockMultiChart = {create};
+  if (typeof module !== 'undefined' && module.exports) module.exports = StockMultiChart;
+  else root.StockWatchStockMultiChart = StockMultiChart;
+})(typeof window === 'undefined' ? globalThis : window);

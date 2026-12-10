@@ -283,6 +283,14 @@
         <button th:if="${chartFeatures?.replay()}" id="candleReplayButton" type="button" class="chart-icon-button" aria-pressed="false"
                 aria-controls="candleReplayBar" title="Candle replay" th:title="#{js.replay.start}" aria-label="Candle replay" th:aria-label="#{js.replay.start}"
                 data-chart-icon="replay"></button>
+        <details th:if="${chartFeatures?.multiChart()}" id="chartLayoutMenu" class="chart-control-menu chart-layout-menu">
+          <summary class="chart-icon-button" title="Chart layout" th:title="#{stock.layout.menu}" aria-label="Chart layout" th:aria-label="#{stock.layout.menu}" data-chart-icon="layout"></summary>
+          <div class="chart-control-menu-panel" role="group" aria-label="Chart layout" th:aria-label="#{stock.layout.menu}">
+            <button type="button" class="view-toggle chart-control-menu-item is-selected" data-chart-layout="1" aria-pressed="true" th:text="#{stock.layout.single}">1 chart</button>
+            <button type="button" class="view-toggle chart-control-menu-item" data-chart-layout="2h" aria-pressed="false" th:text="#{stock.layout.sideBySide}">2 side by side</button>
+            <button type="button" class="view-toggle chart-control-menu-item" data-chart-layout="2v" aria-pressed="false" th:text="#{stock.layout.stacked}">2 stacked</button>
+          </div>
+        </details>
         <button id="dataWindowToggle" type="button" class="chart-icon-button" aria-pressed="false" title="Data window" th:title="#{stock.dataWindow}" aria-label="Data window" th:aria-label="#{stock.dataWindow}" data-chart-icon="data"></button>
         <details id="chartImageMenu" class="chart-control-menu chart-image-menu">
           <summary id="chartImageButton" class="chart-icon-button" title="Save chart image" th:title="#{stock.screenshot}" aria-label="Save chart image" th:aria-label="#{stock.screenshot}" data-chart-icon="camera"></summary>
@@ -1188,6 +1196,10 @@
 <script th:src="@{/js/stock-replay.js}"></script>
 </th:block>
 <script th:if="${chartFeatures?.sharing()}" th:src="@{/js/chart-share-dialog.js}"></script>
+<th:block th:if="${chartFeatures?.multiChart()}">
+<script th:src="@{/js/chart-layout.js}"></script>
+<script th:src="@{/js/stock-multi-chart.js}"></script>
+</th:block>
 <script th:src="@{/js/stock-workspace.js}"></script>
 </body>
 </html>
