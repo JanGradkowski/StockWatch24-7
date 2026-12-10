@@ -123,6 +123,28 @@ public class ChartStateService {
         return rows.isEmpty() ? null : rows.getFirst();
     }
 
+    /** At most this many scopes in one read: slot 1, the layout itself and the other slots (plan §4.2). */
+    public static final int MAX_LAYOUT_SCOPES_PER_READ = 8;
+
+    /**
+     * The stored layouts among {@code scopes}, in the order asked for; scopes with nothing saved are left out. A
+     * multi-chart page reads its slots in one request instead of one per slot.
+     */
+    public List<StoredLayout> layouts(long userId, List<String> scopes) {
+        List<String> distinct = scopes == null ? List.of() : scopes.stream().map(String::strip).distinct().toList();
+        if (distinct.isEmpty() || distinct.size() > MAX_LAYOUT_SCOPES_PER_READ) {
+            throw new IllegalArgumentException("Ask for 1 to 8 layout scopes.");
+        }
+        distinct.forEach(ChartStateService::requireScope);
+        java.util.Map<String, StoredLayout> found = new java.util.HashMap<>();
+        db.query("select scope, version, payload from user_chart_layouts where user_id=? and scope = any(?)",
+                (java.sql.ResultSet row) -> {
+                    found.put(row.getString(1), new StoredLayout(row.getString(1), row.getInt(2), parse(row.getString(3))));
+                },
+                userId, distinct.toArray(String[]::new));
+        return distinct.stream().map(found::get).filter(java.util.Objects::nonNull).toList();
+    }
+
     @Transactional
     public StoredLayout saveLayout(long userId, String scope, String payload) {
         requireScope(scope);

@@ -68,6 +68,23 @@ public class ChartStateController {
         return Map.of("imported", state.importDrawings(userId(principal), symbol, documents));
     }
 
+    private org.example.stockwatch247.config.ChartFeatures chartFeatures;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void configureFeatures(org.example.stockwatch247.config.ChartFeatures chartFeatures) {
+        this.chartFeatures = chartFeatures;
+    }
+
+    /**
+     * Several layouts in one read, {@code ?scopes=stock,stock.multi,stock.slot2} (at most 8): the layouts saved, in
+     * the order asked for. Part of multi-chart (plan §4.2), so it answers 404 while {@code charts.multi.enabled} is off.
+     */
+    @GetMapping("/layouts")
+    public Map<String, List<ChartStateService.StoredLayout>> layouts(@RequestParam List<String> scopes, Principal principal) {
+        if (chartFeatures == null || !chartFeatures.multiChart()) throw new ResponseStatusException(HttpStatus.NOT_FOUND);
+        return Map.of("layouts", state.layouts(userId(principal), scopes));
+    }
+
     @GetMapping("/layouts/{scope}")
     public ResponseEntity<ChartStateService.StoredLayout> layout(@PathVariable String scope, Principal principal) {
         ChartStateService.StoredLayout layout = state.layout(userId(principal), scope);
