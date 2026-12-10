@@ -950,6 +950,12 @@
     min-width: 0;
 }
 
+.ind-legend-note {
+    font-size: 12px;
+    color: var(--muted-text);
+    padding: 2px 0;
+}
+
 .chart-layout-picker {
     display: flex;
     gap: 4px;

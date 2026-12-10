@@ -565,3 +565,27 @@ test('charts on one page share the catalog request and the per-type defaults; ea
     assert.equal(lastPut('stock.slot2').typeDefaults, undefined, "the other chart's layout never carries them");
     assert.equal(lastPut('stock.slot2').indicators.length, 1);
 });
+
+test('with several charts a chart draws only its first indicators up to its limit, says why, and refuses adds past the layout limit', async () => {
+    const {window, manager, chart} = await setup();
+    const priceLines = () => chart.series.filter(item => item.definition === 'Custom' && item.pane === chart.panes()[0]).length;
+    const ids = [manager.add('EMA'), manager.add('EMA'), manager.add('EMA')].map(config => config.id);
+    await settle();
+    assert.equal(priceLines(), 3);
+
+    manager.setRenderLimit(1, '+2 hidden while this chart isn\'t active');
+    assert.equal(priceLines(), 1);
+    assert.equal(window.document.querySelector('.ind-legend-note')?.textContent, '+2 hidden while this chart isn\'t active');
+    assert.deepEqual([...window.document.querySelectorAll('.ind-legend-row.hidden-indicator')].map(row => row.dataset.indicator), ids.slice(1));
+    // Nothing is removed: the layout still holds all three, and lifting the limit draws them again.
+    assert.equal(manager.indicators.length, 3);
+    manager.setRenderLimit(Infinity, '');
+    assert.equal(priceLines(), 3);
+    assert.equal(window.document.querySelector('.ind-legend-note'), null);
+
+    const asked = [];
+    manager.canAdd = adding => { asked.push(adding); return false; };
+    assert.equal(manager.add('RSI'), null);
+    assert.deepEqual(asked, [1]);
+    assert.equal(manager.indicators.length, 3);
+});

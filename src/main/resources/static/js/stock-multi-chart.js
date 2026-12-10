@@ -2,8 +2,8 @@
 // extra charts with their own candles and saved indicators, and which chart is active. Loaded only while
 // charts.multi.enabled is on; the rules come from chart-layout.js.
 //
-// Not done yet (PR 9b, second half): retargeting the rest of the toolbar (Indicators already follows) and the footer, the symbol search in a
-// chart's header, links between charts, the over-limit messages, the phone picker and the full replay collapse.
+// Not done yet: the rest of the toolbar (Indicators and chart type already follow the active chart), the symbol search
+// in a chart's header, links between charts (PR 10) and the full replay collapse.
 (function (root) {
   'use strict';
 
@@ -45,6 +45,54 @@
     let replaying = false;
     const extras = new Map();
 
+    // ---- indicator limits (N5, R7): 40 per layout of several charts, 12 drawn on a chart that isn't active
+
+    function chartsInOrder() {
+      return [{index: 0, manager: chartView.indicatorManager},
+        ...[...extras.values()].sort((a, b) => a.index - b.index).map(entry => ({index: entry.index, manager: entry.chart.indicatorManager}))];
+    }
+
+    function limited() {
+      return Layout.isMulti(layout) && !replaying && extras.size > 0;
+    }
+
+    function applyLimits() {
+      limitsQueued = false;
+      const list = chartsInOrder();
+      const multi = limited();
+      const counts = list.map(item => item.manager?.drawnIndicators?.().length || 0);
+      const position = Math.max(0, list.findIndex(item => item.index === activeIndex));
+      const limits = Layout.renderLimits(counts, position, multi);
+      list.forEach((item, at) => {
+        const limit = limits[at];
+        const notes = [];
+        if (multi && limit.inactiveHidden) notes.push(i18n().t('multi.hiddenInactive', limit.inactiveHidden));
+        if (multi && limit.overCapHidden) notes.push(i18n().t('multi.overLimit', limit.overCapHidden));
+        item.manager?.setRenderLimit?.(multi ? limit.render : Infinity, notes.join(' · '));
+      });
+    }
+
+    let limitsQueued = false;
+    function scheduleLimits() {
+      if (limitsQueued) return;
+      limitsQueued = true;
+      root.queueMicrotask(applyLimits);
+    }
+
+    // Adding indicators (one, or a saved set) is refused when the charts shown together would pass 40.
+    function canAdd(adding) {
+      if (!limited()) return true;
+      const counts = chartsInOrder().map(item => item.manager?.indicators?.length || 0);
+      return Layout.canAddIndicators(counts, adding, true);
+    }
+
+    function watchIndicators(manager) {
+      if (!manager) return;
+      manager.canAdd = canAdd;
+      manager.onIndicatorsChanged = scheduleLimits;
+    }
+    watchIndicators(chartView.indicatorManager);
+
     function managerOf(index) {
       return index === 0 ? chartView.drawingManager : extras.get(index)?.chart.drawingManager;
     }
@@ -62,6 +110,7 @@
       root.StockWatchDrawing?.setActive(managerOf(index) || null);
       paintActive();
       placeRail();
+      scheduleLimits();
       options.activeChanged?.(index === 0 ? chartView : extras.get(index).chart);
     }
 
@@ -183,6 +232,7 @@
       chart.mount();
       chart.createDrawingManager({});
       chart.createIndicatorManager();
+      watchIndicators(chart.indicatorManager);
       chart.chart.timeScale().subscribeVisibleLogicalRangeChange(range => {
         if (range && range.from < HISTORY_PREFETCH_BARS) void loadOlder(entry);
       });
@@ -355,6 +405,7 @@
       });
       mainStage.hidden = !shown.includes(0);
       sizeStages();
+      scheduleLimits();
       paintMenu();
       paintActive();
       placeRail();
