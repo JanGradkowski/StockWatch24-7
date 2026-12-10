@@ -2,9 +2,8 @@
 // extra charts with their own candles and saved indicators, and which chart is active. Loaded only while
 // charts.multi.enabled is on; the rules come from chart-layout.js.
 //
-// Not done yet (PR 9b, second half): retargeting the toolbar, rail and footer to the active chart, the symbol search in
-// a chart's header, history paging in extra charts, links between charts, the over-limit messages, the phone picker and
-// the replay collapse.
+// Not done yet (PR 9b, second half): retargeting the toolbar and footer to the active chart, the symbol search in a
+// chart's header, links between charts, the over-limit messages, the phone picker and the full replay collapse.
 (function (root) {
   'use strict';
 
@@ -12,6 +11,9 @@
   const i18n = () => root.StockWatchI18n;
   const INITIAL_CANDLE_LIMIT = 1000;
   const INITIAL_VISIBLE_CANDLES = 150;
+  const HISTORY_PAGE_LIMIT = 500;
+  // Older candles load when fewer than this many bars are left to the left of the view.
+  const HISTORY_PREFETCH_BARS = 30;
   const SAVE_DELAY_MS = 900;
 
   function element(tag, className, attributes = {}) {
@@ -158,6 +160,9 @@
       chart.mount();
       chart.createDrawingManager({});
       chart.createIndicatorManager();
+      chart.chart.timeScale().subscribeVisibleLogicalRangeChange(range => {
+        if (range && range.from < HISTORY_PREFETCH_BARS) void loadOlder(entry);
+      });
       const entry = {index, section, stage, message, rail: toolbarHost, store, chart, controller: null};
       section.addEventListener('pointerdown', () => activate(index), true);
       section.addEventListener('focusin', () => activate(index));
@@ -207,6 +212,8 @@
           return;
         }
         entry.store.replace(candles);
+        entry.store.cursor = page?.nextCursor ?? Math.min(...candles.map(candle => candle.timestamp));
+        entry.store.hasMore = Boolean(page?.hasMore) || candles.length >= INITIAL_CANDLE_LIMIT;
         entry.chart.setPriceSeriesData();
         entry.chart.indicatorManager?.refreshVolume?.();
         entry.chart.indicatorManager?.dataChanged?.();
@@ -215,6 +222,47 @@
       } catch (error) {
         if (error?.name === 'AbortError') return;
         showMessage(entry, i18n().t('multi.pricesFailed'));
+      }
+    }
+
+    // Scrolling back loads older candles, as on chart 1; the view stays on the same bars.
+    async function loadOlder(entry) {
+      const store = entry.store;
+      if (store.loadingOlder || !store.cursor || !store.hasMore) return;
+      store.loadingOlder = true;
+      const slot = layout.slots[entry.index];
+      const cursor = store.cursor;
+      try {
+        const response = await fetch(`/api/stocks/${encodeURIComponent(Layout.slotSymbol(slot, symbol))}/candles`
+          + `?interval=${encodeURIComponent(slot.interval)}&before=${encodeURIComponent(cursor)}&limit=${HISTORY_PAGE_LIMIT}`,
+          {credentials: 'same-origin', signal: entry.controller?.signal});
+        if (!response.ok) return;
+        const page = await response.json();
+        if (!extras.has(entry.index) || store.cursor !== cursor) return;
+        const candles = Array.isArray(page?.candles) ? page.candles : [];
+        if (!candles.length) {
+          // While the provider is still filling the history, a later scroll asks again.
+          store.hasMore = Boolean(page?.hasMore) && page?.source === 'CACHE_REFRESH_IN_PROGRESS';
+          return;
+        }
+        const next = page.nextCursor ?? Math.min(...candles.map(candle => candle.timestamp));
+        if (!Number.isFinite(next) || next >= cursor) {
+          store.hasMore = false;
+          return;
+        }
+        const timeScale = entry.chart.chart.timeScale();
+        const range = timeScale.getVisibleLogicalRange();
+        const added = store.prepend(candles);
+        store.cursor = next;
+        store.hasMore = Boolean(page.hasMore) || candles.length >= HISTORY_PAGE_LIMIT;
+        entry.chart.setPriceSeriesData();
+        entry.chart.indicatorManager?.refreshVolume?.();
+        entry.chart.indicatorManager?.dataChanged?.();
+        if (range && added) timeScale.setVisibleLogicalRange({from: range.from + added, to: range.to + added});
+      } catch (error) {
+        /* a later scroll tries again */
+      } finally {
+        store.loadingOlder = false;
       }
     }
 
