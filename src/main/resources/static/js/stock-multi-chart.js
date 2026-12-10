@@ -43,6 +43,8 @@
     body.before(picker);
     let saveTimer = null;
     let replaying = false;
+    // Chart 1's own interval while replay borrows the active chart's.
+    let replayRestore = null;
     const extras = new Map();
 
     // ---- indicator limits (N5, R7): 40 per layout of several charts, 12 drawn on a chart that isn't active
@@ -138,7 +140,7 @@
     }
 
     function paintActive() {
-      const multi = Layout.isMulti(layout);
+      const multi = Layout.isMulti(layout) && !replaying;
       mainStage.classList.toggle('is-active-chart', multi && activeIndex === 0);
       if (multi && activeIndex === 0) mainStage.setAttribute('aria-current', 'true');
       else mainStage.removeAttribute('aria-current');
@@ -252,7 +254,16 @@
         root.clearTimeout(drawings.persistTimer);
         void drawings.persist?.();
       }
-      entry.chart.indicatorManager?.destroy?.();
+      // Its indicators: a pending save goes out now, and the layout is kept for when this chart comes back.
+      const indicators = entry.chart.indicatorManager;
+      if (indicators) {
+        if (indicators.saveTimer) {
+          root.clearTimeout(indicators.saveTimer);
+          void indicators.saveLayout?.();
+        }
+        if (typeof indicators.snapshot === 'function') saved[Layout.slotScope(entry.index)] = JSON.parse(JSON.stringify(indicators.snapshot()));
+      }
+      indicators?.destroy?.();
       drawings?.destroy?.();
       entry.chart.chart?.remove();
       entry.section.remove();
@@ -406,6 +417,8 @@
       mainStage.hidden = !shown.includes(0);
       sizeStages();
       scheduleLimits();
+      // The layout stays as saved while replaying, so its menu is put away until replay ends.
+      if (menu) menu.hidden = replaying;
       paintMenu();
       paintActive();
       placeRail();
@@ -506,7 +519,8 @@
     }
 
     function pageIntervalChanged(interval) {
-      if (layout.slots[0].interval === interval) return;
+      // In replay chart 1 borrows an interval; the layout keeps its own.
+      if (replaying || layout.slots[0].interval === interval) return;
       changeInterval(0, interval, true);
     }
 
@@ -519,9 +533,35 @@
       activate,
       setKind,
       pageIntervalChanged,
+      /**
+       * Candle replay runs on chart 1 until replay knows several charts (R4, N4): the other charts are flushed and
+       * put away, chart 1 takes the active chart's interval, and none of it is saved. Leaving replay brings the layout
+       * back as it was, chart 1's interval included.
+       */
       setReplaying(on) {
-        replaying = Boolean(on);
+        const next = Boolean(on);
+        if (next === replaying) return;
+        if (next) {
+          const multi = Layout.isMulti(layout);
+          const collapse = Layout.replayCollapse(layout, activeIndex, symbol);
+          root.clearTimeout(saveTimer);
+          replaying = true;
+          replayRestore = collapse.restoreInterval;
+          render();
+          if (!multi) return;
+          if (collapse.otherSymbol) {
+            options.status?.(i18n().t('multi.replayOtherSymbol', collapse.otherSymbol));
+          } else {
+            options.status?.(i18n().t('multi.replayCollapsed'));
+            if (collapse.interval !== options.interval()) options.changePageInterval?.(collapse.interval);
+          }
+          return;
+        }
+        replaying = false;
+        const restore = replayRestore;
+        replayRestore = null;
         render();
+        if (restore && Layout.isMulti(layout) && options.interval() !== restore) options.changePageInterval?.(restore);
       }
     };
   }
