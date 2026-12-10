@@ -770,6 +770,11 @@
     });
   }
 
+  // The chart the toolbar acts on: chart 1, or with several charts the active one.
+  function activeChart() {
+    return stockMultiChart?.activeChart() || chartView;
+  }
+
   function createStockMultiChart() {
     if (typeof StockWatchStockMultiChart === 'undefined') return null;
     return StockWatchStockMultiChart.create({
@@ -5040,7 +5045,7 @@
     if (typeof StockWatchDrawingIcons !== 'undefined') button.append(StockWatchDrawingIcons.icon(names[button.dataset.chartIcon], 16));
   });
   document.getElementById('goToDateForm').addEventListener('submit', goToDate);
-  document.getElementById('openIndicatorBrowser').addEventListener('click', () => chartView.indicatorManager?.openBrowser());
+  document.getElementById('openIndicatorBrowser').addEventListener('click', () => activeChart().indicatorManager?.openBrowser());
   document.getElementById('dataWindowToggle').addEventListener('click', toggleDataWindow);
   document.getElementById('chartImageDownload').addEventListener('click', downloadChartImage);
   document.getElementById('chartImageCopy').addEventListener('click', copyChartImage);
@@ -5078,7 +5083,7 @@
     if (event.target.closest?.('input, textarea, select, [contenteditable="true"], dialog')) return;
     if (document.getElementById('generalWorkspacePanel').hidden) return;
     event.preventDefault();
-    chartView.indicatorManager?.openBrowser();
+    activeChart().indicatorManager?.openBrowser();
   });
   document.querySelectorAll('[data-chart-interval]').forEach(button => {
     button.addEventListener('click', () => changeInterval(button.dataset.chartInterval));

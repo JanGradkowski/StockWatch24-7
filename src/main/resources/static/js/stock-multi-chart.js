@@ -2,7 +2,7 @@
 // extra charts with their own candles and saved indicators, and which chart is active. Loaded only while
 // charts.multi.enabled is on; the rules come from chart-layout.js.
 //
-// Not done yet (PR 9b, second half): retargeting the toolbar and footer to the active chart, the symbol search in a
+// Not done yet (PR 9b, second half): retargeting the rest of the toolbar (Indicators already follows) and the footer, the symbol search in a
 // chart's header, links between charts, the over-limit messages, the phone picker and the full replay collapse.
 (function (root) {
   'use strict';
@@ -268,18 +268,26 @@
 
     // Extra charts are as tall as chart 1, which the page sizes and the user can resize.
     const heights = new Set();
+    // Side by side, a chart's header counts towards its height, so both charts end on the same line.
+    function slotHeight(stage) {
+      const main = mainStage.getBoundingClientRect().height || mainStage.offsetHeight;
+      if (layout.kind !== '2h') return main;
+      const head = stage.parentElement?.querySelector('.chart-layout-slot-head');
+      return Math.max(160, main - (head ? head.offsetHeight + 4 : 0));
+    }
+
+    function sizeStages() {
+      heights.forEach(stage => {
+        if (!stage.isConnected) heights.delete(stage);
+        else stage.style.height = `${slotHeight(stage)}px`;
+      });
+    }
+
     function matchHeight(stage) {
       heights.add(stage);
-      stage.style.height = `${mainStage.getBoundingClientRect().height || mainStage.offsetHeight}px`;
+      stage.style.height = `${slotHeight(stage)}px`;
     }
-    if (typeof root.ResizeObserver === 'function') {
-      new root.ResizeObserver(() => {
-        heights.forEach(stage => {
-          if (!stage.isConnected) heights.delete(stage);
-          else stage.style.height = `${mainStage.getBoundingClientRect().height}px`;
-        });
-      }).observe(mainStage);
-    }
+    if (typeof root.ResizeObserver === 'function') new root.ResizeObserver(sizeStages).observe(mainStage);
 
     // ---- the layout
 
@@ -299,6 +307,7 @@
         if (!extras.has(index)) build(index);
       });
       mainStage.hidden = multi && !rendered().includes(0);
+      sizeStages();
       paintMenu();
       paintActive();
       placeRail();
@@ -407,6 +416,8 @@
     return {
       layout: () => layout,
       activeIndex: () => activeIndex,
+      // The chart the toolbar acts on: chart 1's instance, or the active extra chart's.
+      activeChart: () => (activeIndex === 0 ? chartView : extras.get(activeIndex)?.chart || chartView),
       activate,
       setKind,
       pageIntervalChanged,
