@@ -57,6 +57,7 @@
       root.StockWatchDrawing?.setActive(managerOf(index) || null);
       paintActive();
       placeRail();
+      options.activeChanged?.(index === 0 ? chartView : extras.get(index).chart);
     }
 
     // The drawing rail belongs to the active chart: another chart's rail takes chart 1's place beside the charts.
@@ -155,7 +156,13 @@
         activateOnHover: false,
         indicatorFetchers: {layout: async () => saved[scope] || null},
         parts: {stage, container, priceOnlyContainer, priceOnlyLegend, body: section, toolbarHost},
-        hooks: {status: options.status}
+        hooks: {
+          status: options.status,
+          // A chart type saved with this chart's layout.
+          layoutLoaded: saved => {
+            if (typeof saved?.chartType === 'string') chart.setChartType(root.StockWatchChartInstance.chartType(saved.chartType));
+          }
+        }
       });
       chart.mount();
       chart.createDrawingManager({});

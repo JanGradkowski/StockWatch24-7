@@ -345,9 +345,8 @@
 
   // ---- main price series and chart types
 
-  /** Shows a chart type and marks it in the toolbar; persist saves it with the layout. */
-  function setChartType(type, persist = true) {
-    const next = StockWatchChartInstance.chartType(type);
+  /** Marks a chart type in the toolbar. */
+  function paintChartType(next) {
     document.querySelectorAll('[data-chart-type]').forEach(button => {
       const active = button.dataset.chartType === next;
       // Not "active": that class marks menus with an overlay switched on.
@@ -355,8 +354,17 @@
       button.setAttribute('aria-pressed', String(active));
     });
     document.getElementById('chartTypeLabel').textContent = i18n.t(`sw.chartType.${next}`);
-    if (persist) chartView.indicatorManager?.setExtra('chartType', next);
-    chartView.setChartType(next);
+  }
+
+  /**
+   * Shows a chart type on a chart (chart 1 unless the toolbar acts on another) and marks it in the toolbar when that
+   * chart is the active one; persist saves it with that chart's layout.
+   */
+  function setChartType(type, persist = true, target = chartView) {
+    const next = StockWatchChartInstance.chartType(type);
+    if (target === activeChart()) paintChartType(next);
+    if (persist) target.indicatorManager?.setExtra('chartType', next);
+    target.setChartType(next);
   }
 
   // ---- price-only view: Renko, Line break, Kagi, Point & Figure
@@ -784,7 +792,9 @@
       interval: () => currentInterval,
       headers: secureJsonHeaders,
       status: showChartStatus,
-      changePageInterval: interval => changeInterval(interval)
+      changePageInterval: interval => changeInterval(interval),
+      // The toolbar shows what the active chart uses.
+      activeChanged: chart => paintChartType(chart.chartType)
     });
   }
 
@@ -5031,7 +5041,7 @@
   });
 
   document.querySelectorAll('[data-chart-type]').forEach(button => {
-    button.addEventListener('click', () => setChartType(button.dataset.chartType));
+    button.addEventListener('click', () => setChartType(button.dataset.chartType, true, activeChart()));
   });
   document.querySelectorAll('[data-chart-range]').forEach(button => {
     button.addEventListener('click', () => showDateRange(button.dataset.chartRange));
