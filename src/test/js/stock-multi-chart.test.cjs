@@ -25,7 +25,8 @@ const plain = value => JSON.parse(JSON.stringify(value));
 function candles(count, step = DAY, start = 1_700_000_000) {
     return Array.from({length: count}, (_, index) => {
         const timestamp = start + index * step;
-        return {timestamp, time: new Date(timestamp * 1000).toISOString().slice(0, 10), open: 1, high: 2, low: 0.5, close: 1.5 + index, volume: 10};
+        return {timestamp, time: new Date(timestamp * 1000).toISOString().slice(0, 10), open: 1, high: 2 + index % 3, low: 0.5, close: 1.5 + index, volume: 10,
+            openPrice: 1, highPrice: 2 + index % 3, lowPrice: 0.5, closePrice: 1.5 + index};
     });
 }
 
@@ -76,7 +77,14 @@ function setup({layout, slotIndicators = [], mainIndicators = []}) {
         }
         if (url.includes('/candles?')) {
             const weekly = url.includes('interval=1wk');
-            return {ok: true, status: 200, json: async () => ({candles: weekly ? candles(20, 7 * DAY, 1_699_747_200) : candles(40), hasMore: false})};
+            let list = weekly ? candles(20, 7 * DAY, WEEK_START) : candles(40);
+            // As the server does in candle replay: only the bars complete by the end of the day.
+            const asOf = /asOf=(\d{4}-\d{2}-\d{2})/.exec(url)?.[1];
+            if (asOf) {
+                const end = Date.parse(`${asOf}T00:00:00Z`) / 1000 + DAY;
+                list = list.filter(bar => bar.timestamp + (weekly ? 7 * DAY : DAY) <= end);
+            }
+            return {ok: true, status: 200, json: async () => ({candles: list, hasMore: false})};
         }
         return {ok: true, status: 200, json: async () => ({})};
     };
@@ -142,6 +150,9 @@ function setup({layout, slotIndicators = [], mainIndicators = []}) {
     return {window, requests, built, chartView, multi, calls, document: window.document};
 }
 
+// Mondays at 00:00 UTC, as weekly bars are.
+const WEEK_START = 1_699_833_600;
+
 const TWO_UP = {kind: '2h', links: {symbol: true, interval: false, crosshair: true, time: true},
     slots: [{symbolMode: 'page', interval: '1d'}, {symbolMode: 'page', interval: '1wk'}]};
 
@@ -183,26 +194,47 @@ test('the active chart takes the toolbar and the drawing rail; a chart that is n
     assert.equal(chartView.indicatorManager.canAdd(16), false);
 });
 
-test('candle replay collapses to chart 1 on the active chart\'s interval, saves nothing, and brings the layout back', async () => {
-    const {multi, requests, calls, document} = setup({layout: TWO_UP});
+test('in candle replay chart 2 follows chart 1\'s day: complete weeks as of it, then the unfinished week from the daily bars', async () => {
+    const {window, multi, requests, calls, built, chartView, document} = setup({layout: TWO_UP});
     await settle();
     multi.activate(1);
     const saves = () => requests.filter(request => request.method === 'PUT').length;
     const before = saves();
 
     multi.setReplaying(true);
-    assert.equal(document.querySelectorAll('.chart-layout-slot').length, 0);
-    assert.equal(document.querySelector('.chart-workbench-body').dataset.chartGrid, '1');
+    assert.equal(calls.active.at(-1), chartView, 'replay runs on chart 1');
+    multi.activate(1);
+    assert.equal(multi.activeIndex(), 0, 'and stays there');
+    assert.equal(document.querySelectorAll('.chart-layout-slot').length, 1, 'the layout stays');
     assert.equal(document.getElementById('chartLayoutMenu').hidden, true);
-    assert.deepEqual(calls.pageInterval, ['1wk']);
-    assert.equal(multi.layout().slots[0].interval, '1d', 'the saved layout keeps chart 1 on daily');
+
+    const daily = candles(40);
+    const day = daily[20].time;
+    const end = Date.parse(`${day}T00:00:00Z`) / 1000 + DAY;
+    multi.replayLoad(day);
+    await settle();
+    const second = built.at(-1);
+    assert.ok(requests.some(request => request.url.includes('interval=1wk') && request.url.includes(`asOf=${day}`)));
+    const bars = () => second.store.bars();
+    assert.ok(bars().every(bar => bar.timestamp < end), 'nothing after the replay day');
+    const monday = window.StockWatchChartSync.periodStart(end - DAY, '1wk');
+    const partial = bars().at(-1);
+    assert.equal(partial.timestamp, monday, 'the unfinished week');
+    assert.equal(partial.closePrice, daily[20].close, 'closes on the replay day');
+    assert.equal(partial.highPrice, Math.max(...daily.filter(bar => bar.timestamp >= monday && bar.timestamp < end).map(bar => bar.high)));
+    assert.equal(bars().filter(bar => bar.timestamp === monday).length, 1);
+
+    // A step forward moves the unfinished week on.
+    multi.replayDayChanged(daily[21].time);
+    await new Promise(resolve => window.requestAnimationFrame(() => resolve()));
+    assert.equal(bars().at(-1).closePrice, daily[21].close);
+    assert.ok(bars().every(bar => bar.timestamp < Date.parse(`${daily[21].time}T00:00:00Z`) / 1000 + DAY));
     await settle(1100);
-    assert.equal(saves(), before);
+    assert.equal(saves(), before, 'nothing saved during replay');
 
     multi.setReplaying(false);
     await settle();
-    assert.deepEqual(calls.pageInterval, ['1wk', '1d']);
-    assert.deepEqual([...document.querySelectorAll('.chart-layout-slot')].map(slot => slot.getAttribute('aria-label')), ['Chart 2: AAPL, weekly']);
+    assert.ok(requests.filter(request => request.url.includes('interval=1wk')).at(-1).url.endsWith('refresh=background'), 'live again');
     assert.equal(document.getElementById('chartLayoutMenu').hidden, false);
 });
 
@@ -237,7 +269,7 @@ test('the crosshair and the dates follow the chart being moved, on each chart\'s
     const day = candles(40)[9];
     chartView.chart.listeners.crosshair.forEach(callback => callback({time: day.time, point: {x: 10, y: 40}}));
     await frame();
-    const weeks = candles(20, 7 * DAY, 1_699_747_200);
+    const weeks = candles(20, 7 * DAY, WEEK_START);
     const week = weeks.filter(bar => bar.timestamp <= day.timestamp).at(-1);
     assert.deepEqual(plain(second.chart.crosshair), {price: 60, time: week.time});
     assert.equal(second.valuesAt, week.time);

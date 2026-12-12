@@ -531,6 +531,11 @@
             this.visibleSequence = 0;
             this.refreshTimer = null;
             this.saveTimer = null;
+            // A change still waiting for its save goes out as the page closes (keepalive outlives the page).
+            this.onPageHide = () => {
+                if (this.saveTimer) void this.saveLayout({keepalive: true});
+            };
+            window.addEventListener('pagehide', this.onPageHide);
             this.legendHost = element('div', {className: 'ind-legends', attrs: {'aria-live': 'off'}});
             this.stage.append(this.legendHost);
             this.legends = new Map();
@@ -539,6 +544,7 @@
             // Several charts on a page: how many indicators this chart draws, why the rest wait, and whether one more
             // may be added (set by the page's layout; a single chart has no such limit).
             this.renderLimit = Infinity;
+            this.fillsOff = false;
             this.renderLimitNote = '';
             this.canAdd = options.canAdd || null;
             this.onIndicatorsChanged = null;
@@ -1310,6 +1316,17 @@
          * Several charts on a page (R7, N5): this chart draws only its first `limit` indicators and its legend says why
          * (`note`). Nothing is removed or saved differently; a higher limit draws the rest again.
          */
+        /** Band, cloud and zone fills off (a chart that isn't active, R7), redrawing only indicators that have them. */
+        setFillsOff(off) {
+            const next = Boolean(off);
+            if (next === Boolean(this.fillsOff)) return;
+            this.fillsOff = next;
+            this.indicators.forEach(config => {
+                const definition = this.definition(config.type);
+                if (definition?.fills?.length || definition?.zones) this.renderIndicator(config);
+            });
+        }
+
         setRenderLimit(limit, note = '') {
             const next = Number.isFinite(limit) ? Math.max(0, limit) : Infinity;
             if (next === this.renderLimit && note === this.renderLimitNote) return;
@@ -1355,7 +1372,7 @@
             };
 
             // Fills first, so lines draw on top of them.
-            (definition.fills || []).forEach((fill, index) => {
+            (this.fillsOff ? [] : definition.fills || []).forEach((fill, index) => {
                 const style = this.fillStyle(config, fill, index);
                 const upper = byKey.get(fill.upper);
                 const lower = byKey.get(fill.lower);
@@ -1385,7 +1402,7 @@
                 const upperZone = Number(values[zones.upperInput]);
                 const lowerZone = Number(values[zones.lowerInput]);
                 const valueSeries = byKey.get(definition.outputs[0].key);
-                if (valueSeries && finite(upperZone) && finite(lowerZone) && config.zoneBackground !== false) {
+                if (valueSeries && finite(upperZone) && finite(lowerZone) && config.zoneBackground !== false && !this.fillsOff) {
                     const band = this.chart.addCustomSeries(new BandFillView(), {
                         fillColor: themed('rgba(167,139,250,0.08)'), priceLineVisible: false, lastValueVisible: false, ...scaleOptions
                     }, paneIndex);
@@ -2190,18 +2207,24 @@
         scheduleSave() {
             if (this.readOnly) return;
             window.clearTimeout(this.saveTimer);
-            this.saveTimer = window.setTimeout(() => this.saveLayout(), 900);
+            this.saveTimer = window.setTimeout(() => {
+                this.saveTimer = null;
+                void this.saveLayout();
+            }, 900);
         }
 
         /** Saves the layout with the account; resolves to whether the server took it (a share link needs it there). */
-        async saveLayout() {
+        async saveLayout({keepalive = false} = {}) {
             if (this.readOnly) return false;
             window.clearTimeout(this.saveTimer);
+            this.saveTimer = null;
             const payload = JSON.stringify(this.snapshot());
             writeLocal(`stockwatch:chart-layout:v1:${this.scope}`, JSON.parse(payload));
             try {
+                // Browsers cap keepalive bodies at 64 KB; a bigger layout is still kept in this browser.
                 const response = await fetch(`/api/chart-state/layouts/${this.scope}`, {method: 'PUT', credentials: 'same-origin',
-                    headers: {'Content-Type': 'application/json', ...csrfHeaders()}, body: payload});
+                    headers: {'Content-Type': 'application/json', ...csrfHeaders()}, body: payload,
+                    keepalive: keepalive && payload.length < 60000});
                 return response.ok;
             } catch (error) {
                 return false; /* kept in this browser */
@@ -2317,6 +2340,7 @@
         }
 
         destroy() {
+            window.removeEventListener('pagehide', this.onPageHide);
             this.chart.unsubscribeCrosshairMove(this.onCrosshair);
             this.chart.timeScale().unsubscribeVisibleLogicalRangeChange(this.onVisibleRange);
             this.resizeObserver?.disconnect();

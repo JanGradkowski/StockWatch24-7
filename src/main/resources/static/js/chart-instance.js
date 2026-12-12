@@ -689,7 +689,8 @@
     // ---- image
 
     /** The chart as an image: a title line, the chart with its legends, and the market-data credit. */
-    imageCanvas() {
+    /** The chart as an image; {credit: false} leaves the credit out (a tile of a layout image, which adds it once). */
+    imageCanvas({credit = true} = {}) {
       if (!this.chart) return null;
       const priceOnly = this.priceOnlyActive();
       const container = priceOnly ? this.parts.priceOnlyContainer : this.parts.container;
@@ -718,7 +719,7 @@
         cssWidth: container.clientWidth,
         title: `${this.symbol} · ${i18n().t(`draw.interval.${this.interval}`)}${typeName} · ${stamp} · StockWatch 24/7`,
         legends,
-        credit: i18n().t('sw.snapshot.credit'),
+        credit: credit ? i18n().t('sw.snapshot.credit') : '',
         background: light ? '#ffffff' : '#0d1117',
         color: styles.color || (light ? '#182230' : '#e8edf3'),
         mutedColor: light ? '#5b6573' : '#9aa4b2'

@@ -13,24 +13,28 @@
     return manager.drawings.filter(drawing => manager.visible(drawing)).map(drawing => drawing.id).slice(0, MAX_DRAWINGS);
   }
 
-  /** The POST /api/chart-shares body for one chart; empty optional text is left out. */
+  const rangeOf = range => (range && Number.isFinite(range.from) && Number.isFinite(range.to) ? {from: range.from, to: range.to} : null);
+
+  /**
+   * The POST /api/chart-shares body: one chart, or a layout of two or three ({kind, links, slots:[{scope, symbol,
+   * interval, visibleRange, drawingIds}]}); empty optional text is left out.
+   */
   function requestBody(options) {
     const text = value => (typeof value === 'string' && value.trim() ? value.trim() : null);
-    const range = options.visibleRange;
+    const layout = options.layout;
+    const slots = layout
+      ? layout.slots.map(slot => ({scope: slot.scope, symbol: slot.symbol, interval: slot.interval,
+        visibleRange: rangeOf(slot.visibleRange), drawingIds: slot.drawingIds || []}))
+      : [{scope: 'stock', symbol: options.symbol, interval: options.interval, visibleRange: rangeOf(options.visibleRange),
+        drawingIds: options.drawingIds || []}];
     return {
       expiresInDays: Number(options.expiresInDays) || 30,
       title: text(options.title),
       note: text(options.note),
       byline: text(options.byline),
-      kind: '1',
-      links: {},
-      slots: [{
-        scope: 'stock',
-        symbol: options.symbol,
-        interval: options.interval,
-        visibleRange: range && Number.isFinite(range.from) && Number.isFinite(range.to) ? {from: range.from, to: range.to} : null,
-        drawingIds: options.drawingIds || []
-      }]
+      kind: layout ? layout.kind : '1',
+      links: layout ? {...layout.links} : {},
+      slots
     };
   }
 
@@ -80,12 +84,17 @@
       void checkEligibility();
     });
 
+    // The charts being shared: every chart of a layout of two or three, else the page's chart.
+    function charts() {
+      const layout = options.layout?.();
+      return layout ? layout.slots.map(slot => slot.chart).filter(Boolean) : [options.chart];
+    }
+
     function counts() {
-      const manager = options.chart.drawingManager;
-      const drawings = drawingIds(manager).length;
-      $('chartShareDrawingsLabel').textContent = i18n.t('share.dialog.drawings', drawings);
+      const drawings = charts().reduce((sum, chart) => sum + drawingIds(chart.drawingManager).length, 0);
+      $('chartShareDrawingsLabel').textContent = i18n.t('share.dialog.drawings', Math.min(drawings, MAX_DRAWINGS));
       $('chartShareDrawings').disabled = drawings === 0;
-      const indicators = options.chart.indicatorManager?.indicators?.length || 0;
+      const indicators = charts().reduce((sum, chart) => sum + (chart.indicatorManager?.indicators?.length || 0), 0);
       $('chartShareIndicators').textContent = i18n.t('share.dialog.indicators', indicators);
     }
 
@@ -117,16 +126,26 @@
       const chart = options.chart;
       const manager = chart.drawingManager;
       const include = $('chartShareDrawings').checked;
-      // The server reads the saved layout and drawings, so what is on screen must be saved first.
-      const layoutSaved = chart.indicatorManager ? await chart.indicatorManager.saveLayout() : true;
-      const drawingsSaved = !include || !manager ? {status: 'saved'} : await manager.persist();
-      // "conflict": another device changed a drawing and the server's copy won; it is still stored, so it can be shared.
-      const stored = !drawingsSaved || ['saved', 'conflict'].includes(drawingsSaved.status);
-      if (!layoutSaved || !stored) {
+      const layout = options.layout?.() || null;
+      // The server reads the saved layouts and drawings, so what is on screen must be saved first.
+      const saves = await Promise.all(charts().map(async item => {
+        const layoutSaved = item.indicatorManager ? await item.indicatorManager.saveLayout() : true;
+        const drawingsSaved = !include || !item.drawingManager ? {status: 'saved'} : await item.drawingManager.persist();
+        // "conflict": another device changed a drawing and the server's copy won; it is still stored, so it can be shared.
+        return layoutSaved && (!drawingsSaved || ['saved', 'conflict'].includes(drawingsSaved.status));
+      }));
+      if (saves.includes(false)) {
         error.textContent = i18n.t('share.dialog.saveFailed');
         create.disabled = false;
         return;
       }
+      // At most 200 drawings in all, taken chart by chart.
+      let room = MAX_DRAWINGS;
+      const picked = item => {
+        const ids = include && item ? drawingIds(item.drawingManager).slice(0, room) : [];
+        room -= ids.length;
+        return ids;
+      };
       const body = requestBody({
         expiresInDays: $('chartShareExpiry').value,
         title: $('chartShareTitle').value,
@@ -135,7 +154,11 @@
         symbol: options.symbol,
         interval: options.interval(),
         visibleRange: chart.indicatorManager?.visibleTimes?.() || null,
-        drawingIds: include ? drawingIds(manager) : []
+        drawingIds: layout ? [] : picked(chart),
+        layout: layout && {kind: layout.kind, links: layout.links, slots: layout.slots.map(slot => ({
+          scope: slot.scope, symbol: slot.symbol, interval: slot.interval,
+          visibleRange: slot.chart?.indicatorManager?.visibleTimes?.() || null, drawingIds: picked(slot.chart)
+        }))}
       });
       let response;
       try {

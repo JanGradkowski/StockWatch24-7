@@ -101,6 +101,52 @@
     return canvas;
   }
 
+  /**
+   * One image of several charts (a layout): each tile is a chart image composed without a credit, placed side by side
+   * ('row') or stacked ('column') in the order given, with one credit line under them. The same size limits apply to
+   * the whole image, and the tiles are released once drawn.
+   */
+  function composeLayout(options) {
+    const {tiles, direction = 'row', ratio = 1, credit, background, color, mutedColor} = options;
+    const doc = options.document || root.document;
+    const gap = Math.round(8 * ratio);
+    const row = direction === 'row';
+    const contentWidth = row
+      ? tiles.reduce((sum, tile) => sum + tile.width, 0) + gap * Math.max(0, tiles.length - 1)
+      : Math.max(0, ...tiles.map(tile => tile.width));
+    const contentHeight = row
+      ? Math.max(0, ...tiles.map(tile => tile.height))
+      : tiles.reduce((sum, tile) => sum + tile.height, 0) + gap * Math.max(0, tiles.length - 1);
+    const canvas = doc.createElement('canvas');
+    const context = canvas.getContext('2d');
+    context.font = CREDIT_FONT;
+    const creditLines = credit ? wrapText(context, credit, contentWidth / ratio - 20) : [];
+    const footer = creditLines.length ? FOOTER + (creditLines.length - 1) * CREDIT_LINE : 0;
+    const fullWidth = Math.max(1, contentWidth);
+    const fullHeight = contentHeight + Math.round(footer * ratio);
+    const scale = fitScale(fullWidth, fullHeight, options.limits || LIMITS);
+    canvas.width = Math.max(1, Math.floor(fullWidth * scale));
+    canvas.height = Math.max(1, Math.floor(fullHeight * scale));
+    context.scale(scale, scale);
+    context.fillStyle = background;
+    context.fillRect(0, 0, fullWidth, fullHeight);
+    let offset = 0;
+    tiles.forEach(tile => {
+      context.drawImage(tile, row ? offset : 0, row ? 0 : offset);
+      offset += (row ? tile.width : tile.height) + gap;
+      tile.width = 0;
+      tile.height = 0;
+    });
+    if (creditLines.length) {
+      context.scale(ratio, ratio);
+      context.fillStyle = mutedColor || color;
+      context.font = CREDIT_FONT;
+      const firstBaseline = fullHeight / ratio - 7 - (creditLines.length - 1) * CREDIT_LINE;
+      creditLines.forEach((line, index) => context.fillText(line, 10, firstBaseline + index * CREDIT_LINE));
+    }
+    return canvas;
+  }
+
   function download(canvas, name) {
     return new Promise(resolve => canvas.toBlob(blob => {
       if (!blob) {
@@ -133,7 +179,7 @@
     return env.navigator.clipboard.write([new env.ClipboardItem({'image/png': blob})]);
   }
 
-  const api = Object.freeze({LIMITS, fitScale, fileName, fitText, wrapText, compose, download, canCopy, copy});
+  const api = Object.freeze({LIMITS, fitScale, fileName, fitText, wrapText, compose, composeLayout, download, canCopy, copy});
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.StockWatchChartSnapshot = api;
 })(typeof window === 'undefined' ? globalThis : window);

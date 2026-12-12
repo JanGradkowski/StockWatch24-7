@@ -493,20 +493,22 @@
 
   // ---- screenshot, full screen, data window
 
-  // The image is of the active chart.
+  // The image is of every chart on screen, laid out as they are; one chart gives an image of that chart.
+  function chartImage() {
+    return stockMultiChart?.layoutImage?.() || {canvas: activeChart().imageCanvas(), name: activeChart().imageName()};
+  }
+
   function downloadChartImage() {
-    const target = activeChart();
-    const canvas = target.imageCanvas();
-    if (canvas) StockWatchChartSnapshot.download(canvas, target.imageName());
+    const {canvas, name} = chartImage();
+    if (canvas) StockWatchChartSnapshot.download(canvas, name);
   }
 
   // Runs inside the click, so Safari still counts the clipboard write as the user's own action.
   function copyChartImage() {
-    const target = activeChart();
-    const canvas = target.imageCanvas();
+    const {canvas, name} = chartImage();
     if (!canvas) return;
     const fallBack = () => {
-      StockWatchChartSnapshot.download(canvas, target.imageName());
+      StockWatchChartSnapshot.download(canvas, name);
       showChartStatus(i18n.t('sw.snapshot.copyFallback'));
     };
     if (!StockWatchChartSnapshot.canCopy()) {
@@ -660,12 +662,15 @@
     replayAsOf = day;
     const loaded = await loadChartData(currentInterval);
     if (!loaded) throw new Error(lastChartLoadError || i18n.t('sw.chartLoadFailed'));
+    // The other charts of the layout load as of the same day.
+    stockMultiChart?.replayLoad?.(day);
   }
 
   /** A step moved the replay's day: older pages and splits are asked for as of it, and the header shows its close. */
   function replayDayChanged(day) {
     forgetOverlaysAfter(day);
     replayAsOf = day;
+    stockMultiChart?.replayDayChanged?.(day);
     updatePriceHeaderFromLatestCandle();
   }
 
@@ -5098,6 +5103,7 @@
       symbol: ticker,
       interval: () => currentInterval,
       chart: chartView,
+      layout: () => stockMultiChart?.shareLayout?.() || null,
       inReplay: () => Boolean(chartView.replayDay),
       menu: document.getElementById('chartImageMenu')
     });

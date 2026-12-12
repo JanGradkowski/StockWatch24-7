@@ -129,3 +129,24 @@ test('a PNG that fails to encode rejects the clipboard promise', async () => {
   Snapshot.copy({toBlob: callback => callback(null)}, env);
   await assert.rejects(item['image/png']);
 });
+
+test('a layout image puts the charts side by side or stacked, adds the credit once, keeps the limits and releases the tiles', () => {
+  const tile = (width, height) => ({width, height});
+  fakeDocument.created = [];
+  const tiles = [tile(1600, 900), tile(1600, 900)];
+  const row = Snapshot.composeLayout({document: fakeDocument, tiles, direction: 'row', ratio: 2, credit: i18n.t('sw.snapshot.credit'),
+    background: '#0d1117', color: '#e8edf3', mutedColor: '#9aa4b2'});
+  const draws = row.context.calls.filter(call => call[0] === 'drawImage').map(call => [call[2], call[3]]);
+  assert.deepEqual(draws, [[0, 0], [1616, 0]], 'side by side with an 8 px gap');
+  assert.equal(row.width, 3216);
+  assert.ok(row.height > 900, 'the credit sits under the charts');
+  assert.ok(row.context.calls.some(call => call[0] === 'fillText'), 'one credit');
+  assert.deepEqual(tiles.map(item => [item.width, item.height]), [[0, 0], [0, 0]], 'tiles released');
+
+  const stacked = [tile(3000, 2000), tile(3000, 2000), tile(3000, 2000)];
+  const column = Snapshot.composeLayout({document: fakeDocument, tiles: stacked, direction: 'column', ratio: 2, credit: '',
+    background: '#fff', color: '#000'});
+  const columnDraws = column.context.calls.filter(call => call[0] === 'drawImage').map(call => [call[2], call[3]]);
+  assert.deepEqual(columnDraws, [[0, 0], [0, 2016], [0, 4032]]);
+  assert.ok(column.height <= 4096 && column.width * column.height <= 16000000, `${column.width}×${column.height} inside the limits`);
+});

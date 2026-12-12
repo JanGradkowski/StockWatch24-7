@@ -114,3 +114,18 @@ test('the Settings list tells active, turned-off and expired links apart', () =>
   assert.equal(Settings.state({expiresAt: '2026-12-09T11:59:59Z'}, now), 'expired');
   assert.equal(Settings.state({expiresAt: '2027-01-08T12:00:00Z', revokedAt: '2026-12-09T10:00:00Z'}, now), 'off');
 });
+
+test('a layout of two or three charts is shared with its kind, links and every chart', () => {
+  const body = Dialog.requestBody({
+    expiresInDays: '30', title: '', symbol: 'AAPL', interval: '1d',
+    layout: {kind: 'dwm', links: {symbol: true, interval: false, crosshair: true, time: true}, slots: [
+      {scope: 'stock', symbol: 'AAPL', interval: '1d', visibleRange: {from: 10, to: 20}, drawingIds: ['a']},
+      {scope: 'stock.slot2', symbol: 'AAPL', interval: '1wk', visibleRange: null, drawingIds: []},
+      {scope: 'stock.slot3', symbol: 'AAPL', interval: '1mo', visibleRange: {from: null, to: 5}}
+    ]}
+  });
+  assert.equal(body.kind, 'dwm');
+  assert.deepEqual(body.links, {symbol: true, interval: false, crosshair: true, time: true});
+  assert.deepEqual(body.slots.map(slot => [slot.scope, slot.interval, slot.visibleRange, slot.drawingIds]), [
+    ['stock', '1d', {from: 10, to: 20}, ['a']], ['stock.slot2', '1wk', null, []], ['stock.slot3', '1mo', null, []]]);
+});

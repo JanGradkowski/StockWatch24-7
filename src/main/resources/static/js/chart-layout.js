@@ -214,21 +214,7 @@
     return width >= DWM_COLUMNS_MIN_WIDTH ? 'columns' : 'rows';
   }
 
-  // Replay runs on chart 1 until PR 11 (R4, N4). It takes the active chart's interval; if the active chart shows
-  // another symbol, the replay bar offers that stock's page instead. The other charts are flushed and disposed, and
-  // the collapse is never saved (see shouldSaveLayout).
-  function replayCollapse(layout, activeIndex, pageSymbol) {
-    const active = layout.slots[activeIndex] || layout.slots[0];
-    const activeSymbol = slotSymbol(active, pageSymbol);
-    const sameSymbol = activeSymbol === pageSymbol;
-    return {
-      interval: sameSymbol ? active.interval : layout.slots[0].interval,
-      otherSymbol: sameSymbol ? null : activeSymbol,
-      dispose: layout.slots.map((_, index) => index).filter(index => index > 0),
-      restoreInterval: layout.slots[0].interval
-    };
-  }
-
+  // Nothing of the layout is saved while candle replay runs (R4, N4): it may follow a past day.
   function shouldSaveLayout(replaying) {
     return !replaying;
   }
@@ -246,7 +232,7 @@
     VERSION, KINDS, INTERVALS, PAGE_SCOPE, LAYOUT_SCOPE, MAX_SLOTS, MAX_LAYOUT_INDICATORS, INACTIVE_SLOT_INDICATORS,
     PHONE_MAX_WIDTH, TABLET_MAX_WIDTH, DWM_COLUMNS_MIN_WIDTH, DWM_ROW_MIN_HEIGHT, DEFAULT_LINKS,
     slotScope, scopesToRead, normalizeLayout, isMulti, slotSymbol, setKind, changeSymbol, changeInterval, setLink,
-    removeSlot, renderLimits, canAddIndicators, viewport, kindsFor, renderedSlots, dwmArrangement, replayCollapse,
+    removeSlot, renderLimits, canAddIndicators, viewport, kindsFor, renderedSlots, dwmArrangement,
     shouldSaveLayout, slotLabel
   };
 
