@@ -923,6 +923,149 @@
     flex: 0 0 auto;
 }
 
+/* Several charts (charts.multi.enabled): chart 1 keeps its stage; the others sit beside it or below it. */
+.chart-workbench-body[data-chart-grid="2h"],
+.chart-workbench-body[data-chart-grid="2v"] {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr) minmax(0, 1fr);
+    align-items: start;
+}
+
+.chart-workbench-body[data-chart-grid="2v"] {
+    grid-template-columns: auto minmax(0, 1fr);
+}
+
+.chart-workbench-body[data-chart-grid="2h"] > .chart-drawing-rail-host,
+.chart-workbench-body[data-chart-grid="2v"] > .chart-drawing-rail-host {
+    grid-row: 1 / span 2;
+}
+
+.chart-workbench-body[data-chart-grid="2v"] > .chart-layout-extra {
+    grid-column: 2;
+}
+
+/* Alone on screen (a phone), another chart takes the full width like chart 1. */
+.chart-workbench-body > .chart-layout-extra {
+    flex: 1;
+    min-width: 0;
+}
+
+.ind-legend-limit-note {
+    font-size: 12px;
+    color: var(--muted-text);
+    padding: 2px 0;
+}
+
+/* The layout menu sits at the right end of the chart's actions, so it opens leftwards, over the chart. */
+:root[data-theme] .chart-layout-menu > .chart-control-menu-panel,
+.chart-layout-menu > .chart-control-menu-panel {
+    left: auto;
+    right: 0;
+}
+
+.chart-layout-chart-one-note {
+    margin: 0 0 0.25rem;
+    padding: 0.35rem 0.6rem;
+    font-size: 12px;
+    color: var(--muted-text);
+}
+
+.chart-layout-chart-one-note[hidden] {
+    display: none;
+}
+
+.chart-layout-links {
+    display: grid;
+    gap: 0.25rem;
+    margin-top: 0.25rem;
+    padding-top: 0.35rem;
+    border-top: 1px solid var(--glass-border);
+}
+
+.chart-layout-links[hidden] {
+    display: none;
+}
+
+.chart-layout-picker {
+    display: flex;
+    gap: 4px;
+    margin: 0 0 6px;
+}
+
+.chart-layout-picker .view-toggle {
+    min-height: 44px;
+    flex: 1 1 0;
+}
+
+.chart-layout-extra {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 6px;
+    min-width: 0;
+}
+
+.chart-layout-slot {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 4px;
+    min-width: 0;
+}
+
+.chart-layout-slot-head {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-height: 32px;
+}
+
+.chart-layout-slot-symbol {
+    font: inherit;
+    font-weight: 600;
+    color: inherit;
+    background: transparent;
+    border: 1px solid transparent;
+    border-radius: 6px;
+    padding: 4px 8px;
+    min-height: 32px;
+    cursor: pointer;
+}
+
+.chart-layout-slot-symbol::after {
+    content: "\25BE";
+    margin-left: 4px;
+    color: var(--muted-text);
+}
+
+.chart-layout-slot-symbol:hover,
+.chart-layout-slot-symbol:focus-visible {
+    border-color: var(--border-color, rgba(127, 127, 127, 0.4));
+}
+
+.chart-layout-slot-intervals {
+    display: flex;
+    gap: 2px;
+}
+
+.chart-layout-slot-remove {
+    margin-left: auto;
+}
+
+.chart-layout-slot-stage {
+    position: relative;
+    min-width: 0;
+}
+
+.chart-layout-slot-message {
+    margin: 0;
+    color: var(--muted-text);
+}
+
+.price-chart-stage.is-active-chart,
+.chart-layout-slot.is-active-chart > .chart-layout-slot-stage {
+    outline: 2px solid var(--primary-color);
+    outline-offset: -2px;
+}
+
 .chart-drawing-rail-host:empty {
     display: none;
 }
@@ -1666,7 +1809,8 @@ span.ind-legend-name {
         display: inline-flex;
     }
 
-    #drawingToolbarHost:not(.is-open) {
+    #drawingToolbarHost:not(.is-open),
+    .chart-layout-slot-rail:not(.is-open) {
         display: none;
     }
 }

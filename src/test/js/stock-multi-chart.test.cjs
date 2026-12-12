@@ -1,0 +1,193 @@
+// The stock page's multi-chart wiring (stock-multi-chart.js) with stand-in charts: what it reads and saves, which chart
+// is active, the indicator limits, replay and chart 2's stock.
+const {test} = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const {JSDOM} = require('jsdom');
+const {StockWatchI18n} = require('./i18n-stub.cjs');
+
+const DAY = 86400;
+const HTML = `<!doctype html><html><body>
+<details id="chartLayoutMenu"><summary></summary><div>
+  <button data-chart-layout="1"></button><button data-chart-layout="2h"></button><button data-chart-layout="2v"></button>
+  <div data-chart-links hidden><button data-chart-link="symbol" aria-pressed="true"></button>
+    <button data-chart-link="interval" aria-pressed="false"></button></div>
+</div></details>
+<dialog id="chartSlotSymbolDialog"><form id="chartSlotSymbolForm"><p id="chartSlotSymbolHelp"></p>
+  <input id="chartSlotSymbolInput"><div id="chartSlotSymbolResults"></div><p id="chartSlotSymbolError"></p></form></dialog>
+<div id="priceChartPanel"><div class="chart-workbench-body"><div id="drawingToolbarHost"></div><div id="priceChartStage"></div></div></div>
+</body></html>`;
+
+const settle = (ms = 30) => new Promise(resolve => setTimeout(resolve, ms));
+const plain = value => JSON.parse(JSON.stringify(value));
+
+function candles(count) {
+    return Array.from({length: count}, (_, index) => ({timestamp: 1_700_000_000 + index * DAY, open: 1, high: 2, low: 0.5, close: 1.5, volume: 10}));
+}
+
+function fakeManager(indicators = []) {
+    return {
+        indicators, limit: Infinity, note: '',
+        drawnIndicators() { return this.indicators; },
+        setRenderLimit(limit, note) { this.limit = limit; this.note = note; },
+        snapshot() { return {indicators: this.indicators}; },
+        refreshVolume() {}, dataChanged() {}, destroy() { this.destroyed = true; }
+    };
+}
+
+function setup({layout, slotIndicators = [], mainIndicators = []}) {
+    const dom = new JSDOM(HTML, {pretendToBeVisual: true, runScripts: 'outside-only', url: 'http://localhost/stock/AAPL'});
+    const window = dom.window;
+    Object.defineProperty(window, 'innerWidth', {value: 1440, configurable: true});
+    const dialog = window.document.getElementById('chartSlotSymbolDialog');
+    dialog.showModal = () => dialog.setAttribute('open', '');
+    dialog.close = () => dialog.removeAttribute('open');
+    const requests = [];
+    window.fetch = async (url, options = {}) => {
+        const method = options.method || 'GET';
+        requests.push({url, method, body: options.body ? JSON.parse(options.body) : null});
+        if (url.startsWith('/api/chart-state/layouts?scopes=')) {
+            return {ok: true, status: 200, json: async () => ({layouts: [{scope: 'stock.multi', payload: layout},
+                {scope: 'stock.slot2', payload: {indicators: slotIndicators}}]})};
+        }
+        if (url.includes('/candles?')) return {ok: true, status: 200, json: async () => ({candles: candles(40), hasMore: false})};
+        return {ok: true, status: 200, json: async () => ({})};
+    };
+    const built = [];
+    window.StockWatchI18n = StockWatchI18n;
+    window.StockWatchCandleStore = class {
+        constructor() { this.items = []; }
+        replace(items) { this.items = [...items]; }
+        prepend(items) { this.items = [...items, ...this.items]; return items.length; }
+        bars() { return this.items; }
+    };
+    window.StockWatchChartInstance = class {
+        static chartType(type) { return type; }
+        constructor(options) {
+            this.options = options;
+            this.symbol = options.symbol;
+            this.chartType = 'candles';
+            built.push(this);
+        }
+        get interval() { return this.options.interval(); }
+        mount() {
+            const timeScale = {subscribeVisibleLogicalRangeChange() {}, setVisibleLogicalRange(range) { this.range = range; }, getVisibleLogicalRange() { return null; }};
+            this.chart = {timeScale: () => timeScale, remove: () => { this.removed = true; }};
+        }
+        createDrawingManager() { this.drawingManager = {persist() {}, destroy() {}}; }
+        createIndicatorManager() {
+            const manager = fakeManager();
+            this.indicatorManager = manager;
+            // As the real manager does: its layout arrives later, then it says its indicators changed.
+            void this.options.indicatorFetchers.layout().then(saved => {
+                manager.indicators = saved?.indicators || [];
+                manager.onIndicatorsChanged?.();
+                this.options.hooks.layoutLoaded?.(saved || {});
+            });
+        }
+        setPriceSeriesData() {}
+        setChartType(type) { this.chartType = type; }
+        applyTheme() {}
+        priceOnlyActive() { return false; }
+    };
+    window.eval(fs.readFileSync('src/main/resources/static/js/chart-layout.js', 'utf8'));
+    window.eval(fs.readFileSync('src/main/resources/static/js/stock-multi-chart.js', 'utf8'));
+    const chartView = {indicatorManager: fakeManager(mainIndicators), drawingManager: {persist() {}}, chartType: 'candles', symbol: 'AAPL'};
+    let pageInterval = '1d';
+    const calls = {pageInterval: [], active: []};
+    const multi = window.StockWatchStockMultiChart.create({
+        symbol: 'AAPL', chartView, panel: window.document.getElementById('priceChartPanel'),
+        interval: () => pageInterval,
+        headers: () => ({'Content-Type': 'application/json'}),
+        status() {},
+        changePageInterval: interval => { calls.pageInterval.push(interval); pageInterval = interval; multi.pageIntervalChanged(interval); },
+        activeChanged: chart => calls.active.push(chart)
+    });
+    return {window, requests, built, chartView, multi, calls, document: window.document};
+}
+
+const TWO_UP = {kind: '2h', links: {symbol: true, interval: false, crosshair: true, time: true},
+    slots: [{symbolMode: 'page', interval: '1d'}, {symbolMode: 'page', interval: '1wk'}]};
+
+test('one request reads the layout and chart 2\'s indicators; chart 2 loads its candles with a background refresh', async () => {
+    const {requests, document, built} = setup({layout: TWO_UP});
+    await settle();
+    assert.equal(requests[0].url, '/api/chart-state/layouts?scopes=stock,stock.multi,stock.slot2,stock.slot3');
+    const candleRequest = requests.find(request => request.url.includes('/candles?'));
+    assert.match(candleRequest.url, /^\/api\/stocks\/AAPL\/candles\?interval=1wk&limit=\d+&refresh=background$/);
+    assert.equal(document.querySelector('.chart-workbench-body').dataset.chartGrid, '2h');
+    assert.deepEqual([...document.querySelectorAll('.chart-layout-slot')].map(slot => slot.getAttribute('aria-label')), ['Chart 2: AAPL, weekly']);
+    assert.equal(built.length, 1);
+    assert.equal(built[0].options.scope, 'stock.slot2');
+    // The link toggles show while two charts are on screen.
+    assert.equal(document.querySelector('[data-chart-links]').hidden, false);
+});
+
+test('the active chart takes the toolbar and the drawing rail; a chart that is not active draws at most 12 indicators', async () => {
+    const twenty = Array.from({length: 20}, (_, index) => ({id: `ema-${index}`, type: 'EMA'}));
+    const five = Array.from({length: 5}, (_, index) => ({id: `rsi-${index}`, type: 'RSI'}));
+    const {multi, chartView, built, calls, document} = setup({layout: TWO_UP, mainIndicators: twenty, slotIndicators: five});
+    await settle();
+    const second = built[0];
+    assert.equal(chartView.indicatorManager.limit, 20);
+    assert.equal(second.indicatorManager.limit, 5);
+
+    multi.activate(1);
+    await settle();
+    assert.equal(multi.activeChart(), second);
+    assert.equal(calls.active.at(-1), second);
+    assert.equal(document.querySelector('.chart-layout-slot').getAttribute('aria-current'), 'true');
+    assert.equal(document.getElementById('drawingToolbarHost').hidden, true);
+    assert.equal(chartView.indicatorManager.limit, 12);
+    assert.equal(chartView.indicatorManager.note, '+8 hidden while this chart isn\'t active');
+    assert.equal(second.indicatorManager.limit, 5);
+
+    // Adding is refused once the charts shown together would pass 40.
+    assert.equal(chartView.indicatorManager.canAdd(15), true);
+    assert.equal(chartView.indicatorManager.canAdd(16), false);
+});
+
+test('candle replay collapses to chart 1 on the active chart\'s interval, saves nothing, and brings the layout back', async () => {
+    const {multi, requests, calls, document} = setup({layout: TWO_UP});
+    await settle();
+    multi.activate(1);
+    const saves = () => requests.filter(request => request.method === 'PUT').length;
+    const before = saves();
+
+    multi.setReplaying(true);
+    assert.equal(document.querySelectorAll('.chart-layout-slot').length, 0);
+    assert.equal(document.querySelector('.chart-workbench-body').dataset.chartGrid, '1');
+    assert.equal(document.getElementById('chartLayoutMenu').hidden, true);
+    assert.deepEqual(calls.pageInterval, ['1wk']);
+    assert.equal(multi.layout().slots[0].interval, '1d', 'the saved layout keeps chart 1 on daily');
+    await settle(1100);
+    assert.equal(saves(), before);
+
+    multi.setReplaying(false);
+    await settle();
+    assert.deepEqual(calls.pageInterval, ['1wk', '1d']);
+    assert.deepEqual([...document.querySelectorAll('.chart-layout-slot')].map(slot => slot.getAttribute('aria-label')), ['Chart 2: AAPL, weekly']);
+    assert.equal(document.getElementById('chartLayoutMenu').hidden, false);
+});
+
+test('chart 2 gets its own stock while the symbol link is off, and the page\'s again when it is turned on', async () => {
+    const unlinked = {...TWO_UP, links: {...TWO_UP.links, symbol: false}};
+    const {requests, document} = setup({layout: unlinked});
+    await settle();
+    document.querySelector('.chart-layout-slot-symbol').click();
+    assert.equal(document.getElementById('chartSlotSymbolDialog').hasAttribute('open'), true);
+    assert.equal(document.getElementById('chartSlotSymbolHelp').textContent, 'Only this chart changes. The rest of the page stays on AAPL.');
+    document.getElementById('chartSlotSymbolInput').value = 'msft';
+    document.getElementById('chartSlotSymbolForm').dispatchEvent(new document.defaultView.Event('submit', {cancelable: true}));
+    await settle();
+    assert.ok(requests.some(request => request.url.startsWith('/api/stocks/MSFT/candles?interval=1wk')));
+    assert.equal(document.querySelector('.chart-layout-slot').getAttribute('aria-label'), 'Chart 2: MSFT, weekly');
+    await settle(1000);
+    const saved = requests.filter(request => request.method === 'PUT' && request.url === '/api/chart-state/layouts/stock.multi').at(-1);
+    assert.deepEqual(plain(saved.body.slots[1]), {symbolMode: 'fixed', symbol: 'MSFT', interval: '1wk'});
+
+    document.querySelector('[data-chart-link="symbol"]').click();
+    await settle();
+    assert.equal(document.querySelector('.chart-layout-slot').getAttribute('aria-label'), 'Chart 2: AAPL, weekly');
+    assert.equal(document.querySelector('[data-chart-link="symbol"]').getAttribute('aria-pressed'), 'true');
+});
