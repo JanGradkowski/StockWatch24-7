@@ -2411,7 +2411,7 @@ pl: (udostępniony)
 en: A share request is required.
 internal
 
-en: A shared chart has one to three charts.
+en: A shared chart has one to four charts.
 internal
 
 en: Invalid visible range.

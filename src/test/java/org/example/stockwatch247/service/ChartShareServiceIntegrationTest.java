@@ -264,6 +264,27 @@ class ChartShareServiceIntegrationTest {
     }
 
     @Test
+    void gridLayoutsAreShared() {
+        long owner = user("Grids");
+        String symbol = listed();
+        // The 2x2 grid holds four charts and the 1 + 2 grid three; any other count is refused.
+        assertThatThrownBy(() -> shares.create(owner, new ChartShareService.CreateRequest(30, null, null, null, "2x2", null,
+                List.of(new ChartShareService.SlotRequest("stock", symbol, "1d", null, List.of()),
+                        new ChartShareService.SlotRequest("stock.slot2", symbol, "1wk", null, List.of()),
+                        new ChartShareService.SlotRequest("stock.slot3", symbol, "1mo", null, List.of())))))
+                .isInstanceOf(IllegalArgumentException.class);
+        assertThat(shares.create(owner, new ChartShareService.CreateRequest(30, null, null, null, "2x2", null,
+                List.of(new ChartShareService.SlotRequest("stock", symbol, "1d", null, List.of()),
+                        new ChartShareService.SlotRequest("stock.slot2", symbol, "1wk", null, List.of()),
+                        new ChartShareService.SlotRequest("stock.slot3", symbol, "1mo", null, List.of()),
+                        new ChartShareService.SlotRequest("stock.slot4", symbol, "1d", null, List.of())))).id()).isNotNull();
+        assertThat(shares.create(owner, new ChartShareService.CreateRequest(30, null, null, null, "1+2", null,
+                List.of(new ChartShareService.SlotRequest("stock", symbol, "1d", null, List.of()),
+                        new ChartShareService.SlotRequest("stock.slot2", symbol, "1wk", null, List.of()),
+                        new ChartShareService.SlotRequest("stock.slot3", symbol, "1mo", null, List.of())))).id()).isNotNull();
+    }
+
+    @Test
     void linksHaveLimits() {
         long owner = user("Limits");
         String symbol = listed();

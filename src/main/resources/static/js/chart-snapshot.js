@@ -103,20 +103,23 @@
 
   /**
    * One image of several charts (a layout): each tile is a chart image composed without a credit, placed side by side
-   * ('row') or stacked ('column') in the order given, with one credit line under them. The same size limits apply to
-   * the whole image, and the tiles are released once drawn.
+   * ('row') or stacked ('column') in the order given, or at the given places ({x, y} in image pixels, as the charts
+   * sit on screen), with one credit line under them. The same size limits apply to the whole image, and the tiles are
+   * released once drawn.
    */
   function composeLayout(options) {
     const {tiles, direction = 'row', ratio = 1, credit, background, color, mutedColor} = options;
     const doc = options.document || root.document;
     const gap = Math.round(8 * ratio);
     const row = direction === 'row';
-    const contentWidth = row
-      ? tiles.reduce((sum, tile) => sum + tile.width, 0) + gap * Math.max(0, tiles.length - 1)
-      : Math.max(0, ...tiles.map(tile => tile.width));
-    const contentHeight = row
-      ? Math.max(0, ...tiles.map(tile => tile.height))
-      : tiles.reduce((sum, tile) => sum + tile.height, 0) + gap * Math.max(0, tiles.length - 1);
+    let offset = 0;
+    const places = Array.isArray(options.places) && options.places.length === tiles.length ? options.places : tiles.map(tile => {
+      const place = row ? {x: offset, y: 0} : {x: 0, y: offset};
+      offset += (row ? tile.width : tile.height) + gap;
+      return place;
+    });
+    const contentWidth = Math.max(0, ...tiles.map((tile, index) => places[index].x + tile.width));
+    const contentHeight = Math.max(0, ...tiles.map((tile, index) => places[index].y + tile.height));
     const canvas = doc.createElement('canvas');
     const context = canvas.getContext('2d');
     context.font = CREDIT_FONT;
@@ -130,10 +133,8 @@
     context.scale(scale, scale);
     context.fillStyle = background;
     context.fillRect(0, 0, fullWidth, fullHeight);
-    let offset = 0;
-    tiles.forEach(tile => {
-      context.drawImage(tile, row ? offset : 0, row ? 0 : offset);
-      offset += (row ? tile.width : tile.height) + gap;
+    tiles.forEach((tile, index) => {
+      context.drawImage(tile, places[index].x, places[index].y);
       tile.width = 0;
       tile.height = 0;
     });

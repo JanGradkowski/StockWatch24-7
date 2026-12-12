@@ -5,12 +5,12 @@
   'use strict';
 
   const VERSION = 1;
-  // Layout kind → number of charts. The 2×2 and 1 + 2 grids wait for PR 12 (§6 measurements).
-  const KINDS = Object.freeze({'1': 1, '2h': 2, '2v': 2, dwm: 3});
+  // Layout kind → number of charts. The 1 + 2 and 2×2 grids came with PR 12, after the §6 measurements.
+  const KINDS = Object.freeze({'1': 1, '2h': 2, '2v': 2, dwm: 3, '1+2': 3, '2x2': 4});
   const INTERVALS = Object.freeze(['1d', '1wk', '1mo']);
   const DWM_INTERVALS = INTERVALS;
   const SYMBOL = /^[A-Z0-9][A-Z0-9.^=-]{0,19}$/;
-  const MAX_SLOTS = 3;
+  const MAX_SLOTS = 4;
 
   // Saved scopes: chart 1 keeps the page's own scope (its indicators and layout extras), the layout itself has one,
   // and every other chart has its own.
@@ -21,7 +21,7 @@
   const MAX_LAYOUT_INDICATORS = 40;
   const INACTIVE_SLOT_INDICATORS = 12;
 
-  // Phones render one chart at a time and tablets two (§2.3); D·W·M uses columns only when they stay readable.
+  // Phones render one chart at a time and tablets two (§2.3); D·W·M and 1 + 2 use columns only when they stay readable.
   const PHONE_MAX_WIDTH = 700;
   const TABLET_MAX_WIDTH = 1024;
   const DWM_COLUMNS_MIN_WIDTH = 1200;
@@ -108,19 +108,27 @@
     return slot && slot.symbolMode === 'fixed' && slot.symbol ? slot.symbol : pageSymbol;
   }
 
+  // A chart added to a layout shows the first of daily, weekly and monthly that the charts before it don't (daily once
+  // all three show), so it adds a view instead of repeating one.
+  function unusedInterval(slots) {
+    return INTERVALS.find(interval => !slots.some(slot => slot.interval === interval)) || INTERVALS[0];
+  }
+
   // Switching kinds keeps the charts that stay and adds new ones that follow the page. D·W·M sets the three intervals
-  // and turns the interval link off; leaving it keeps whatever intervals the charts had.
+  // and turns the interval link off; leaving it keeps whatever intervals the charts had. With the interval link on,
+  // new charts take chart 1's interval.
   function setKind(layout, kind) {
     if (!Object.prototype.hasOwnProperty.call(KINDS, kind)) return layout;
     const count = KINDS[kind];
-    const slots = Array.from({length: count}, (_, index) => {
-      const kept = layout.slots[index];
-      const slot = kept ? {...kept} : {symbolMode: 'page', symbol: null, interval: defaultInterval(kind, index, layout.slots[0].interval)};
-      if (kind === 'dwm') slot.interval = DWM_INTERVALS[index];
-      return slot;
-    });
     const links = {...layout.links};
     if (kind === 'dwm') links.interval = false;
+    const slots = [];
+    for (let index = 0; index < count; index++) {
+      const kept = layout.slots[index];
+      const slot = kept ? {...kept} : {symbolMode: 'page', symbol: null, interval: links.interval ? layout.slots[0].interval : unusedInterval(slots)};
+      if (kind === 'dwm') slot.interval = DWM_INTERVALS[index];
+      slots.push(slot);
+    }
     return {...layout, kind, slots, links, weights: normalWeights([], count)};
   }
 
@@ -158,7 +166,8 @@
   function removeSlot(layout, index) {
     if (index === 0 || !layout.slots[index]) return layout;
     const remaining = layout.slots.filter((_, at) => at !== index);
-    const kind = remaining.length === 1 ? '1' : layout.kind === 'dwm' ? '2h' : layout.kind;
+    // What is left: one chart, two side by side, or (from the 2×2 grid) 1 + 2.
+    const kind = remaining.length === 1 ? '1' : remaining.length === 2 ? '2h' : '1+2';
     return {...layout, kind, slots: remaining, weights: normalWeights([], remaining.length)};
   }
 
@@ -214,6 +223,24 @@
     return width >= DWM_COLUMNS_MIN_WIDTH ? 'columns' : 'rows';
   }
 
+  // How the charts on screen sit (the chart body's data-chart-grid). One chart on screen uses the single-chart layout,
+  // a tablet's two charts of a bigger layout sit side by side, and D·W·M and 1 + 2 turn into rows where columns would
+  // be cramped.
+  function arrangement(kind, shownCount, width) {
+    if (shownCount < 2) return '1';
+    if (shownCount < (KINDS[kind] || 1)) return '2h';
+    const columns = dwmArrangement(width) === 'columns';
+    if (kind === 'dwm') return columns ? 'dwm-columns' : 'dwm-rows';
+    if (kind === '1+2') return columns ? 'one-two-columns' : 'one-two-rows';
+    return kind;
+  }
+
+  // Chart 1's share of the chart height the page sets: stacked rows split it, so the whole layout stays in view.
+  const HEIGHT_SHARES = Object.freeze({'2v': 0.5, 'dwm-rows': 1 / 3, 'one-two-rows': 0.5, '2x2': 0.5});
+  function heightShare(grid) {
+    return HEIGHT_SHARES[grid] || 1;
+  }
+
   // "Chart 2: MSFT, weekly": the slot's role="group" label, from the translated template ({0} chart, {1} symbol,
   // {2} interval name).
   function slotLabel(index, symbol, intervalName, template) {
@@ -227,8 +254,8 @@
     VERSION, KINDS, INTERVALS, PAGE_SCOPE, LAYOUT_SCOPE, MAX_SLOTS, MAX_LAYOUT_INDICATORS, INACTIVE_SLOT_INDICATORS,
     PHONE_MAX_WIDTH, TABLET_MAX_WIDTH, DWM_COLUMNS_MIN_WIDTH, DWM_ROW_MIN_HEIGHT, DEFAULT_LINKS,
     slotScope, scopesToRead, normalizeLayout, isMulti, slotSymbol, setKind, changeSymbol, changeInterval, setLink,
-    removeSlot, renderLimits, canAddIndicators, viewport, kindsFor, renderedSlots, dwmArrangement,
-    slotLabel
+    removeSlot, renderLimits, canAddIndicators, viewport, kindsFor, renderedSlots, dwmArrangement, arrangement,
+    heightShare, slotLabel
   };
 
   if (typeof module !== 'undefined' && module.exports) module.exports = ChartLayout;

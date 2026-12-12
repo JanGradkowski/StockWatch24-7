@@ -624,6 +624,7 @@
       status: showChartStatus,
       changePageInterval: interval => changeInterval(interval),
       activeChanged: chart => paintActiveToolbar(chart),
+      intervalShown: interval => paintIntervalButtons(interval),
       layoutChanged: () => updateStageHeight()
     });
   }
@@ -2743,16 +2744,19 @@
   async function changeInterval(newInterval) {
     if (currentInterval === newInterval) return;
     currentInterval = newInterval;
+    paintIntervalButtons(newInterval);
+    // With several charts the buttons may show another chart's interval (a phone showing chart 2); it repaints them.
     stockMultiChart?.pageIntervalChanged(newInterval);
     chartView.drawingManager?.setInterval(newInterval);
     chartView.indicatorManager?.setInterval(newInterval);
 
-    document.getElementById('int-1d').classList.remove('active');
-    document.getElementById('int-1wk').classList.remove('active');
-    document.getElementById('int-1mo').classList.remove('active');
-    document.getElementById(`int-${newInterval}`).classList.add('active');
-
     await loadChartData(newInterval);
+  }
+
+  function paintIntervalButtons(interval) {
+    document.querySelectorAll('[data-chart-interval]').forEach(button => {
+      button.classList.toggle('active', button.dataset.chartInterval === interval);
+    });
   }
 
 
@@ -4883,8 +4887,12 @@
     event.preventDefault();
     activeChart().indicatorManager?.openBrowser();
   });
+  // On a phone showing another chart than chart 1, the interval buttons act on that chart.
   document.querySelectorAll('[data-chart-interval]').forEach(button => {
-    button.addEventListener('click', () => changeInterval(button.dataset.chartInterval));
+    button.addEventListener('click', () => {
+      if (stockMultiChart?.changeShownInterval(button.dataset.chartInterval)) return;
+      changeInterval(button.dataset.chartInterval);
+    });
   });
   document.getElementById('elliottOverlayToggle').addEventListener('click', toggleElliottOverlays);
   document.getElementById('elliottSubwaveToggle').addEventListener('click', toggleElliottSubwaves);

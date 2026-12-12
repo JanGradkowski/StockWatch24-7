@@ -11,6 +11,14 @@ the code (29 findings in round 1, 13 in round 2, all applied) and the user's dec
 > `ProviderPolicy.STORED_ONLY`, `SecurityInputValidator.requireChartInterval` and the cut table test
 > (`AsOfCutoffsTest` with `src/test/resources/as-of-cutoffs.json`).
 
+> **Update 2026-12-12: PR 12 built the wider grids.** D·W·M passed the frame gate with the 25% headroom on the Iris
+> Xe reference GPU (§6 results), so the layout menu also offers **1 + 2** (named "1 large and 2 small") and **2×2**
+> ("4 in a grid"). Every chart now has a head row, chart 1 included, so charts side by side start and end on the
+> same lines. On a phone, the page's interval buttons act on the chart on screen. A chart added to a layout shows an
+> interval the others don't yet (daily, weekly, then monthly). Removing a chart in the middle moves the later charts'
+> indicators up with them (before, the chart moving up opened with the removed chart's). The optional overlays on every
+> slot were not built.
+
 Path shorthands: `js/` = `src/main/resources/static/js/`, `tpl/` = `src/main/resources/templates/`,
 `java/` = `src/main/java/org/example/stockwatch247/`, `db/` = `src/main/resources/db/migration/`.
 **(assumption)** marks anything not confirmed in code or on the web.
@@ -186,7 +194,12 @@ Text-based tests move with the code: node tests extract functions from `stock-wo
   - 2 charts stacked;
   - **D·W·M**: three equal columns when the chart area is at least 1,200 px wide, otherwise three stacked rows of
     at least 260 px each.
-  - The 2×2 grid and the 1 + 2 grid wait for PR 12, after the measurements in §6.
+  - The 2×2 grid and the 1 + 2 grid wait for PR 12, after the measurements in §6. *As built (PR 12):* 1 + 2 puts
+    chart 1 on the left at two thirds of the width, with charts 2 and 3 stacked beside it and ending level with it,
+    when the chart area is at least 1,200 px wide; otherwise chart 1 sits on top and the other two side by side
+    under it. 2×2 is two rows of two. Tablets show chart 1 and the chart picked, side by side; phones show one.
+  - *As built (PR 12):* every chart has a head row with its stock and its D · W · M buttons; chart 1's sits above its
+    stage in the chart body. Chart 1 can't be removed, so its head row has no remove button.
 - **Slots:** `slots[0]` shows the page symbol, and changing it navigates to that stock's page with the layout kept.
   Other slots hold `{symbolMode:'page'|'fixed', symbol, interval}`.
 - **Retargeting:** the toolbar, rail and footer act on the active chart (today they bind globally:
@@ -544,9 +557,34 @@ The fixes, found with CPU profiles and a style-invalidation trace:
 - The crosshair link pauses while a chart is dragged; the time link still moves the other charts
   (`js/stock-multi-chart.js`).
 
-Open time: 229 ms for one chart and 1,741 ms for two (both under 2.5 s). Not measured: the Iris Xe reference machine,
-the software-raster proxy and the 4× CPU throttle runs; the gate run was stopped at the user's request once these
-results were in.
+Open time: 229 ms for one chart and 1,741 ms for two (both under 2.5 s). The software-raster proxy and the 4× CPU
+runs were first measured in PR 12 (below).
+
+*Results, PR 12 (2026-12-12).* The development laptop draws with its Intel Iris Xe by default, the reference GPU, so
+the figures above are already on it. Same setup as above. Software raster is Edge with `--disable-gpu` (SwiftShader).
+CPU work per step is timed as `scripts/check_stock_chart_ui.cjs` times it (the event handlers, the frame's animation
+callbacks, then style, layout and paint), with the pointer events sent in the page and the crosshair following the
+pointer as it does in use. Medians in ms; bold misses its gate:
+
+| Layout | Frames with GPU: pan · sweep (p50 / p90) | Frames, software raster: pan · sweep | CPU per pan step: 1× · 4× | CPU per crosshair step: 1× · 4× | Open |
+|---|---|---|---|---|---|
+| 1 chart | 16.7 / 16.8 · 16.7 / 16.8 | 16.7 / 16.7 · 16.7 / 16.7 | 3.9 · 19.1 | 3.0 · 8.5 | 178 ms |
+| 2 side by side | 16.7 / 16.8 · 16.7 / 16.7 | 16.7 / 16.7 · 16.7 / 16.7 | 5.7 · **41.2** | 3.9 · 14.0 | 803 ms |
+| D·W·M | 16.7 / 16.8 · 16.7 / 16.8 | 16.7 / 16.7 · 16.7 / 16.7 | 7.8 · **50.5** | 4.0 · 20.8 | 1,559 ms |
+| 1 + 2 (in rows at 1440 px) | 16.7 / 16.7 · 16.7 / 16.8 | 16.7 / 16.7 · 16.7 / 16.7 | 10.6 · **55.7** | 4.3 · 21.5 | 1,390 ms |
+| 2×2 | 16.7 / 16.8 · 16.7 / 16.8 | 16.7 / 16.7 · 16.7 / 16.7 | 14.2 · **69.0** | 4.9 · **26.8** | 1,774 ms |
+
+- **Headroom (the PR 12 condition):** D·W·M with 7 indicators per chart instead of 5 and the CPU 1.25× slower still
+  pans at 16.7 / 16.7 and sweeps at 16.7 / 16.8. Frames are capped by the 60 Hz display, so the real margin is larger
+  than these figures show. At the caps (30 + 12 + 12 indicators) the p90 is 16.7 (gate 50).
+- **Software raster:** every layout matches the single-chart baseline (gate: no worse than 1.5×).
+- **Canvases** 20 for chart 1 and 19 for each other chart (gate: single + 2). **Backing store** about 8 MB in every
+  layout, as the charts share one area. **Heap** 10.9 MB for one chart and 23.6 MB for 2×2 (+12.7 MB; gate +60).
+- **Missed:** the 4× CPU gate (33 ms) for every layout of two or more charts, and the 4× crosshair gate (24 ms) for
+  2×2. Each linked chart redraws on every pan step, so the work grows with the number of charts; frames hold on this
+  laptop because its CPU is fast. On a CPU four times slower, two linked charts would pan at about 24 fps and 2×2 at
+  about 14. The 2-chart and D·W·M layouts from PR 10 miss it too; it was first measured here. Not fixed in PR 12: a
+  follow-up could redraw the other charts less often while one is dragged.
 
 **Server load:**
 
@@ -906,7 +944,7 @@ Sizes: S < 300 changed lines, M 300–900, L 900–2,000, XL > 2,000 (mostly mov
 | 9 | Multi-chart A | `chart-layout.js`: the slot `<template>` with `data-part` (moved here from 2b, where one chart needed none); 2h and 2v; activation and flush; retargeting; slot headers; symbol and interval links; scopes and multi-scope GET; `refresh=background`; hard caps, over-cap loading and degraded slots (N5); phone mode; **replay collapse to slot 1, never saved** (R4, N4) | High | L |
 | 10 | Multi-chart B | `chart-sync.js` (crosshair with `showValuesAt`, time link); **D·W·M view**; date-range link; frame-interval, software-raster and CPU gates; `charts.multi.enabled` on. *As built:* slots that are not active lose band and cloud fills but keep volume: folding the volume pane made the price pane jump on every activation. The first frame measurements failed for 2 charts and D·W·M; three fixes brought them to the single-chart figures (§6 results) | Medium | M |
 | 11 | Cross-feature | Replay across the layout: one D, partial higher-interval bars from `reveal`, collapse removed; share layouts with 2–3 slots; composite image. *As built (with 10 in one PR):* share links carry the whole layout (2–3 charts), the camera makes one image of every chart, and the layout is saved when the page closes (a keepalive request). Replay across the layout was built and then removed with candle replay (top note) | Medium | M |
-| 12 | Wider grids | 2×2 and 1 + 2, only if D·W·M passes §6 with 25% headroom; optional overlays on every slot. *Not built:* D·W·M now holds 60 fps on the development laptop, where frames are capped by the display, so the 25% headroom has to be shown on the weak-GPU reference machine first | Medium | M |
+| 12 | Wider grids | 2×2 and 1 + 2, only if D·W·M passes §6 with 25% headroom; optional overlays on every slot. *As built:* D·W·M held 60 fps with the headroom on the Iris Xe reference GPU (§6, PR 12 results), so 1 + 2 and 2×2 shipped; overlays on every slot were not built. The same PR gave chart 1 a head row, made the phone's interval buttons follow the chart on screen, and had new charts add an interval not yet shown | Medium | M |
 
 **Why this order:**
 - The user chose replay first.

@@ -923,19 +923,32 @@
     flex: 0 0 auto;
 }
 
-/* Several charts (charts.multi.enabled): chart 1 keeps its stage; the others sit beside it or below it. */
+/* Several charts (charts.multi.enabled): every chart has a head row (its stock and interval) over its stage. Chart 1
+   keeps its stage in the chart body, under its head row; the others sit beside it or below it in the extra host. The
+   placements below only take effect in these grids (the single chart is a flex row). */
 .chart-workbench-body[data-chart-grid="2h"],
 .chart-workbench-body[data-chart-grid="2v"],
 .chart-workbench-body[data-chart-grid="dwm-columns"],
-.chart-workbench-body[data-chart-grid="dwm-rows"] {
+.chart-workbench-body[data-chart-grid="dwm-rows"],
+.chart-workbench-body[data-chart-grid="one-two-columns"],
+.chart-workbench-body[data-chart-grid="one-two-rows"],
+.chart-workbench-body[data-chart-grid="2x2"] {
     display: grid;
     grid-template-columns: auto minmax(0, 1fr) minmax(0, 1fr);
+    grid-template-rows: auto auto;
     align-items: start;
 }
 
+/* Charts below chart 1. */
 .chart-workbench-body[data-chart-grid="2v"],
-.chart-workbench-body[data-chart-grid="dwm-rows"] {
+.chart-workbench-body[data-chart-grid="dwm-rows"],
+.chart-workbench-body[data-chart-grid="one-two-rows"] {
     grid-template-columns: auto minmax(0, 1fr);
+    grid-template-rows: auto auto auto;
+}
+
+.chart-workbench-body[data-chart-grid="2x2"] {
+    grid-template-rows: auto auto auto;
 }
 
 /* D·W·M in three columns: chart 1, then the weekly and monthly charts side by side in the extra host. */
@@ -943,21 +956,69 @@
     grid-template-columns: auto minmax(0, 1fr) minmax(0, 2fr);
 }
 
-.chart-workbench-body[data-chart-grid="dwm-columns"] > .chart-layout-extra {
+/* 1 + 2: chart 1 large on the left, the other two stacked beside it (as tall as chart 1 together). */
+.chart-workbench-body[data-chart-grid="one-two-columns"] {
+    grid-template-columns: auto minmax(0, 2fr) minmax(0, 1fr);
+}
+
+.chart-workbench-body[data-chart-grid="dwm-columns"] > .chart-layout-extra,
+.chart-workbench-body[data-chart-grid="one-two-rows"] > .chart-layout-extra {
     grid-template-columns: repeat(2, minmax(0, 1fr));
     align-items: start;
 }
 
-.chart-workbench-body[data-chart-grid="2h"] > .chart-drawing-rail-host,
-.chart-workbench-body[data-chart-grid="2v"] > .chart-drawing-rail-host,
-.chart-workbench-body[data-chart-grid="dwm-columns"] > .chart-drawing-rail-host,
-.chart-workbench-body[data-chart-grid="dwm-rows"] > .chart-drawing-rail-host {
+.chart-workbench-body[data-chart-grid] > .chart-drawing-rail-host {
+    grid-column: 1;
+    grid-row: 1 / -1;
+}
+
+.chart-workbench-body[data-chart-grid] > .chart-layout-main-head {
+    grid-column: 2;
+    grid-row: 1;
+}
+
+.chart-workbench-body[data-chart-grid] > .price-chart-stage {
+    grid-column: 2;
+    grid-row: 2;
+}
+
+/* Beside chart 1, from its head row down. */
+.chart-workbench-body[data-chart-grid] > .chart-layout-extra {
+    grid-column: 3;
     grid-row: 1 / span 2;
 }
 
+/* Below chart 1. */
 .chart-workbench-body[data-chart-grid="2v"] > .chart-layout-extra,
-.chart-workbench-body[data-chart-grid="dwm-rows"] > .chart-layout-extra {
+.chart-workbench-body[data-chart-grid="dwm-rows"] > .chart-layout-extra,
+.chart-workbench-body[data-chart-grid="one-two-rows"] > .chart-layout-extra {
     grid-column: 2;
+    grid-row: 3;
+}
+
+/* 2×2: the extra host steps aside, so charts 2 to 4 take their own cells. */
+.chart-workbench-body[data-chart-grid="2x2"] > .chart-layout-extra {
+    display: contents;
+}
+
+.chart-workbench-body[data-chart-grid="2x2"] .chart-layout-slot[data-slot="2"] {
+    grid-column: 3;
+    grid-row: 1 / span 2;
+}
+
+.chart-workbench-body[data-chart-grid="2x2"] .chart-layout-slot[data-slot="3"] {
+    grid-column: 2;
+    grid-row: 3;
+}
+
+.chart-workbench-body[data-chart-grid="2x2"] .chart-layout-slot[data-slot="4"] {
+    grid-column: 3;
+    grid-row: 3;
+}
+
+.chart-workbench-body > .chart-layout-extra[hidden],
+.chart-layout-main-head[hidden] {
+    display: none;
 }
 
 /* Three stacked charts share the height, each at least 260 px. */
@@ -1028,7 +1089,8 @@
 .chart-layout-slot {
     display: grid;
     grid-template-columns: minmax(0, 1fr);
-    gap: 4px;
+    /* The chart body's gap, so a chart's head and stage line up with chart 1's beside it. */
+    gap: 6px;
     min-width: 0;
 }
 
@@ -1069,6 +1131,16 @@
 
 .chart-layout-slot-remove {
     margin-left: auto;
+}
+
+/* Touch screens: the head row's buttons are full-size touch targets (the refresh theme makes range buttons 28 px). */
+@media (pointer: coarse) {
+    :root[data-theme] .chart-layout-slot-head .chart-layout-slot-intervals .chart-range-button,
+    :root[data-theme] .chart-layout-slot-head .chart-layout-slot-symbol,
+    :root[data-theme] .chart-layout-slot-head .chart-layout-slot-remove {
+        min-width: 44px;
+        min-height: 44px;
+    }
 }
 
 .chart-layout-slot-stage {
