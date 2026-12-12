@@ -126,8 +126,14 @@
         }
     }
 
+    // The colour each legend node was given last. style.color reads back normalised ("rgb(…)" for "#26a69a" or a
+    // theme colour), so comparing with it set the colour, and restyled the page, on every crosshair move.
+    const shownColors = new WeakMap();
     function setColor(node, color) {
-        if (node.style.color !== (color || '')) node.style.color = color || '';
+        const value = color || '';
+        if (shownColors.get(node) === value) return;
+        shownColors.set(node, value);
+        node.style.color = value;
     }
 
     /** Values for legends: compact for large numbers, enough decimals for small ones. */
@@ -1408,7 +1414,7 @@
                 const node = element('span', {className: 'ind-legend-value', children: [
                     item.label ? element('span', {className: 'ind-legend-key', text: item.label}) : null,
                     element('span', {text: item.value})]});
-                if (item.color) node.lastChild.style.color = item.color;
+                if (item.color) setColor(node.lastChild, item.color);
                 return node;
             }));
         }
@@ -1462,9 +1468,10 @@
         updateLegendValues() {
             const param = this.crosshair;
             this.updatePriceRow(param);
+            // One look-up per update, not one per indicator.
+            const rows = new Map([...this.legendHost.querySelectorAll('[data-indicator]')].map(node => [node.dataset.indicator, node]));
             this.indicators.forEach(config => {
-                const row = [...this.legendHost.querySelectorAll('[data-indicator]')]
-                    .find(node => node.dataset.indicator === config.id)?.querySelector('.ind-legend-values');
+                const row = rows.get(config.id)?.querySelector('.ind-legend-values');
                 const visuals = this.visuals.get(config.id);
                 if (!row) return;
                 if (!visuals || !config.visible) { if (row.firstChild) row.replaceChildren(); return; }
@@ -1490,7 +1497,7 @@
                 }
                 row.replaceChildren(...items.map(item => {
                     const node = element('span', {className: 'ind-legend-value', text: item.text, attrs: {title: item.title}});
-                    node.style.color = item.color;
+                    setColor(node, item.color);
                     return node;
                 }));
             });

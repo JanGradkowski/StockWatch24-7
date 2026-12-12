@@ -137,7 +137,14 @@
       else horizontalHidden.add(instance);
     }
 
+    // What each linked chart's crosshair shows ({time, price}, or null once cleared), so a move that lands on the same
+    // bar at the same price leaves it and its legends alone: a weekly chart's bar changes on one daily move in five, a
+    // monthly chart's on one in twenty-one. A chart's entry is dropped while the pointer is on it.
+    const shownCrosshair = new WeakMap();
+
     function clearCrosshair(instance) {
+      if (shownCrosshair.get(instance) === null) return;
+      shownCrosshair.set(instance, null);
       instance.chart?.clearCrosshairPosition?.();
       instance.clearValues?.();
       showHorizontal(instance, true);
@@ -164,8 +171,13 @@
       pendingCrosshair = {sourceIndex, param};
       if (crosshairFrame === null) crosshairFrame = root.requestAnimationFrame(applyCrosshair);
     }
-    root.addEventListener('pointerup', () => { pointerHeld = false; }, true);
-    root.addEventListener('pointercancel', () => { pointerHeld = false; }, true);
+    // The charts a drag left behind (see pacedTargets) catch up as soon as it ends.
+    const dragEnded = () => {
+      pointerHeld = false;
+      if (behind.size) scheduleRangeSync();
+    };
+    root.addEventListener('pointerup', dragEnded, true);
+    root.addEventListener('pointercancel', dragEnded, true);
 
     // LWC raises no crosshair event for a position set in code (R9), so legends are moved with showValuesAt.
     function applyCrosshair() {
@@ -179,7 +191,10 @@
         const source = list.find(item => item.index === pending.sourceIndex)?.instance;
         const param = pending.param;
         const t = source && param?.point && param.time !== undefined ? Sync.toSeconds(param.time) : NaN;
-        if (source) showHorizontal(source, true);
+        if (source) {
+          shownCrosshair.delete(source);
+          showHorizontal(source, true);
+        }
         list.forEach(({index, instance}) => {
           if (index === pending.sourceIndex || !instance.chart || !instance.priceSeries) return;
           if (!Number.isFinite(t) || instance.priceOnlyActive?.()) {
@@ -193,10 +208,14 @@
             return;
           }
           const sameSymbol = instance.symbol === source.symbol;
-          const price = sameSymbol ? source.priceSeries?.coordinateToPrice(param.point.y) : null;
+          const raw = sameSymbol ? source.priceSeries?.coordinateToPrice(param.point.y) : null;
+          const price = Number.isFinite(raw) ? raw : bar.close;
+          const shown = shownCrosshair.get(instance);
           showHorizontal(instance, sameSymbol);
-          instance.chart.setCrosshairPosition(Number.isFinite(price) ? price : bar.close, bar.time, instance.priceSeries);
-          instance.showValuesAt(bar.time);
+          if (shown?.time === bar.time && shown.price === price) return;
+          shownCrosshair.set(instance, {time: bar.time, price});
+          instance.chart.setCrosshairPosition(price, bar.time, instance.priceSeries);
+          if (shown?.time !== bar.time) instance.showValuesAt(bar.time);
         });
       } finally {
         applyingCrosshair = false;
@@ -207,26 +226,78 @@
     let driver = 0;
     let rangeFrame = null;
     let rangeHeld = 0;
+    // Charts not yet moved to the driver's latest range.
+    const behind = new Set();
     function onRange(sourceIndex) {
       if (sourceIndex !== driver || rangeHeld > 0 || !linked('time')) return;
-      if (rangeFrame === null) rangeFrame = root.requestAnimationFrame(applyRange);
+      lineUpCharts();
     }
 
-    function applyRange() {
+    // Every linked chart moves to the driver's range on the next frame: after the driver moves, or a chart loads.
+    function lineUpCharts() {
+      chartList().forEach(({index}) => { if (index !== driver) behind.add(index); });
+      scheduleRangeSync();
+    }
+
+    function applyRange(time) {
       rangeFrame = null;
       if (rangeHeld > 0 || !linked('time')) return;
       const list = chartList();
       const source = list.find(item => item.index === driver)?.instance;
       if (!source?.chart || source.priceOnlyActive?.()) return;
+      const targets = list.filter(({index, instance}) => index !== driver && behind.has(index) && instance.chart && !instance.priceOnlyActive?.());
       const sourceView = {times: timesOf(source), interval: source.interval, range: source.chart.timeScale().getVisibleLogicalRange()};
-      list.forEach(({index, instance}) => {
-        if (index === driver || !instance.chart || instance.priceOnlyActive?.()) return;
+      pacedTargets(targets, time).forEach(({index, instance}) => {
+        behind.delete(index);
         const timeScale = instance.chart.timeScale();
         const next = Sync.linkedRange({source: sourceView,
           target: {times: timesOf(instance), interval: instance.interval, range: timeScale.getVisibleLogicalRange()},
           sameSeries: instance.symbol === source.symbol && instance.interval === source.interval});
         if (next) timeScale.setVisibleLogicalRange(next);
       });
+      // Charts left behind follow on the next frames, whether or not the driver moves again.
+      if ([...behind].some(index => targets.some(target => target.index === index))) scheduleRangeSync();
+      else behind.clear();
+    }
+
+    // Pacing (plan §6). Every linked chart redraws in full when its range changes, so with the time link on a drag
+    // costs about one chart's redraw per chart on screen, every frame. (Lightweight Charts 5.2.1 even redraws it twice,
+    // on two frames in a row: it applies a range while painting, and that asks for another paint.) While the browser
+    // keeps up, every linked chart follows on every frame. Once a drag's frames run long (a slow CPU), the chart under
+    // the pointer keeps its frame rate: the linked charts follow one at a time, two frames apart, and all catch up when
+    // the pointer is released.
+    const LONG_FRAME_MS = 25;
+    const LONG_FRAMES_TO_PACE = 3;
+    const FRAMES_BETWEEN = 2;
+    let lastRangeTime = null;
+    let longFrames = 0;
+    let pacing = false;
+    let framesToWait = 0;
+    let lastFollowed = -1;
+    function pacedTargets(targets, time) {
+      const gap = Number.isFinite(time) && lastRangeTime !== null ? time - lastRangeTime : 0;
+      lastRangeTime = Number.isFinite(time) ? time : null;
+      if (!pointerHeld) return targets;
+      // A pause in the pointer's movement is not a long frame.
+      if (gap > LONG_FRAME_MS && gap < 120) longFrames++;
+      if (longFrames >= LONG_FRAMES_TO_PACE) pacing = true;
+      if (!pacing || !targets.length) return targets;
+      if (framesToWait > 0) {
+        framesToWait--;
+        return [];
+      }
+      framesToWait = FRAMES_BETWEEN;
+      const next = targets.find(target => target.index > lastFollowed) || targets[0];
+      lastFollowed = next.index;
+      return [next];
+    }
+
+    function startDrag() {
+      pointerHeld = true;
+      longFrames = 0;
+      pacing = false;
+      framesToWait = 0;
+      lastRangeTime = null;
     }
 
     function scheduleRangeSync() {
@@ -245,7 +316,7 @@
       const drive = () => { driver = index; };
       stage.addEventListener('pointerdown', event => {
         drive();
-        if (event.button === 0) pointerHeld = true;
+        if (event.button === 0) startDrag();
       }, true);
       stage.addEventListener('wheel', drive, {capture: true, passive: true});
       stage.addEventListener('touchstart', drive, {capture: true, passive: true});
@@ -509,7 +580,7 @@
         const count = entry.store.bars().length;
         entry.chart.chart.timeScale().setVisibleLogicalRange({from: Math.max(0, count - INITIAL_VISIBLE_CANDLES), to: count + 3});
         // With the time link on, a chart that has just loaded lines up with the one being moved.
-        scheduleRangeSync();
+        lineUpCharts();
       } catch (error) {
         if (error?.name === 'AbortError') return;
         showMessage(entry, i18n().t('multi.pricesFailed'));

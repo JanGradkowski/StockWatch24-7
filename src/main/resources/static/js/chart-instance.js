@@ -61,6 +61,12 @@
     };
   }
 
+  // Phones need the axis width for the chart, so the price axis leaves the currency off there. Kept up to date here:
+  // the axis formats every label on every repaint.
+  const narrowQuery = root.matchMedia?.('(max-width: 600px)') || null;
+  let narrowScreen = Boolean(narrowQuery?.matches);
+  narrowQuery?.addEventListener?.('change', event => { narrowScreen = event.matches; });
+
   function formatPlainPrice(price) {
     const value = Number(price);
     return i18n().number(value, Math.abs(value) < 1 ? 4 : 2);
@@ -191,12 +197,10 @@
 
     /** The price axis shows the currency; volume and indicator panes keep their own number formats. */
     priceSeriesFormat() {
-      // Phones need the axis width for the chart, so the currency is left off there.
-      const narrow = root.matchMedia?.('(max-width: 600px)');
       return {
         type: 'custom',
         minMove: 0.01,
-        formatter: price => (narrow?.matches ? i18n().number(price, 2) : `${i18n().number(price, 2)} ${this.currency}`)
+        formatter: price => (narrowScreen ? i18n().number(price, 2) : `${i18n().number(price, 2)} ${this.currency}`)
       };
     }
 

@@ -317,3 +317,116 @@ test('removing a chart in the middle moves the later charts\' indicators up with
     assert.deepEqual(plain(rebuilt.indicatorManager.indicators), rsi);
     assert.equal(document.querySelector('.chart-workbench-body').dataset.chartGrid, '2h');
 });
+
+test('a chart that loads while the time link is on lines up with chart 1', async () => {
+    const {window, built, chartView} = setup({layout: TWO_UP});
+    chartView.chart.timeScale().setVisibleLogicalRange({from: 10, to: 19});
+    await settle();
+    await new Promise(resolve => window.requestAnimationFrame(() => resolve()));
+    const weeks = candles(20, 7 * DAY, WEEK_START);
+    const rightWeek = weeks.filter(bar => bar.timestamp <= candles(40)[19].timestamp).length - 1;
+    assert.equal(built[0].chart.timeScale().getVisibleLogicalRange().to, rightWeek);
+});
+
+test('a drag whose frames run long moves the linked charts in turn; all catch up when it ends', async () => {
+    const dwm = {kind: 'dwm', links: {symbol: true, interval: false, crosshair: true, time: true},
+        slots: [{interval: '1d'}, {interval: '1wk'}, {interval: '1mo'}]};
+    const {window, built, chartView, document} = setup({layout: dwm});
+    await settle();
+    const [weekly, monthly] = built;
+    const moves = {weekly: 0, monthly: 0};
+    const count = (chart, key) => {
+        const timeScale = chart.chart.timeScale();
+        const set = timeScale.setVisibleLogicalRange.bind(timeScale);
+        timeScale.setVisibleLogicalRange = range => { moves[key]++; set(range); };
+    };
+    count(weekly, 'weekly');
+    count(monthly, 'monthly');
+    // Frames run by hand, at the given times.
+    let queued = [];
+    window.requestAnimationFrame = callback => { queued.push(callback); return queued.length; };
+    const frameAt = time => { const run = queued; queued = []; run.forEach(callback => callback(time)); };
+    const stage = document.getElementById('priceChartStage');
+    const dragFrames = (gap, frames, start) => {
+        for (let frame = 0; frame < frames; frame++) {
+            chartView.chart.timeScale().setVisibleLogicalRange({from: 10 + frame, to: 30 + frame});
+            chartView.chart.listeners.range.forEach(callback => callback());
+            frameAt(start + frame * gap);
+        }
+    };
+
+    // Fast frames: both charts follow on every frame.
+    stage.dispatchEvent(new window.MouseEvent('pointerdown', {button: 0, bubbles: true}));
+    dragFrames(16, 10, 1000);
+    assert.deepEqual(moves, {weekly: 10, monthly: 10});
+    stage.dispatchEvent(new window.MouseEvent('pointerup', {button: 0, bubbles: true}));
+    frameAt(1200);
+
+    // Long frames: after three, one linked chart moves at a time, then two frames move only chart 1.
+    moves.weekly = moves.monthly = 0;
+    stage.dispatchEvent(new window.MouseEvent('pointerdown', {button: 0, bubbles: true}));
+    dragFrames(40, 15, 2000);
+    // Frames 0-2 move both; from frame 3 (the third long gap) one chart every third frame: frames 3, 6, 9 and 12.
+    assert.deepEqual(moves, {weekly: 3 + 2, monthly: 3 + 2}, 'the charts take turns');
+    // Released: the charts left behind catch up on the next frame, to chart 1's last range.
+    stage.dispatchEvent(new window.MouseEvent('pointerup', {button: 0, bubbles: true}));
+    frameAt(3000);
+    const expected = chart => {
+        const Sync = window.StockWatchChartSync;
+        return Sync.linkedRange({source: {times: chartView.store.bars().map(bar => bar.timestamp), interval: '1d', range: chartView.chart.timeScale().getVisibleLogicalRange()},
+            target: {times: chart.store.bars().map(bar => bar.timestamp), interval: chart.interval, range: chart.chart.timeScale().getVisibleLogicalRange()}, sameSeries: false});
+    };
+    assert.deepEqual(plain(weekly.chart.timeScale().getVisibleLogicalRange()), plain(expected(weekly)));
+    assert.deepEqual(plain(monthly.chart.timeScale().getVisibleLogicalRange()), plain(expected(monthly)));
+    assert.equal(queued.length, 0, 'nothing left to do');
+});
+
+test('a linked chart whose bar under the crosshair stays the same is left alone', async () => {
+    const {window, built, chartView} = setup({layout: TWO_UP});
+    await settle();
+    const weekly = built[0];
+    const frame = () => new Promise(resolve => window.requestAnimationFrame(() => resolve()));
+    let positions = 0;
+    let legends = 0;
+    const set = weekly.chart.setCrosshairPosition.bind(weekly.chart);
+    weekly.chart.setCrosshairPosition = (...args) => { positions++; set(...args); };
+    const show = weekly.showValuesAt.bind(weekly);
+    weekly.showValuesAt = time => { legends++; show(time); };
+    const days = candles(40);
+    const weeks = candles(20, 7 * DAY, WEEK_START);
+    const weekOf = day => weeks.filter(bar => bar.timestamp <= day.timestamp).at(-1).time;
+    const hover = async (day, y) => {
+        chartView.chart.listeners.crosshair.forEach(callback => callback({time: day.time, point: {x: 10, y}}));
+        await frame();
+    };
+    // Two days of one week at the same height: the second move changes nothing on the weekly chart.
+    const first = days.find((day, index) => index > 0 && weekOf(days[index + 1]) === weekOf(day));
+    const next = days[days.indexOf(first) + 1];
+    await hover(first, 40);
+    assert.deepEqual({positions, legends}, {positions: 1, legends: 1});
+    await hover(next, 40);
+    assert.deepEqual({positions, legends}, {positions: 1, legends: 1});
+    // Another height moves the horizontal line, but the legends stay on the same week.
+    await hover(next, 55);
+    assert.deepEqual({positions, legends}, {positions: 2, legends: 1});
+    assert.deepEqual(plain(weekly.chart.crosshair), {price: 45, time: weekOf(next)});
+    // Leaving clears it once; leaving again does nothing more.
+    chartView.chart.listeners.crosshair.forEach(callback => callback({time: undefined, point: undefined}));
+    await frame();
+    assert.equal(weekly.chart.crosshair, null);
+    assert.equal(weekly.valuesAt, null);
+    let cleared = 0;
+    const clear = weekly.clearValues.bind(weekly);
+    weekly.clearValues = () => { cleared++; clear(); };
+    chartView.chart.listeners.crosshair.forEach(callback => callback({time: undefined, point: undefined}));
+    await frame();
+    assert.equal(cleared, 0);
+    // Back on the same day: shown again, since it was cleared in between.
+    await hover(next, 55);
+    assert.deepEqual({positions, legends}, {positions: 3, legends: 2});
+    // The pointer on the weekly chart itself, then back on chart 1: the weekly chart is set again.
+    weekly.chart.listeners.crosshair.forEach(callback => callback({time: weekOf(next), point: {x: 5, y: 50}}));
+    await frame();
+    await hover(next, 55);
+    assert.deepEqual({positions, legends}, {positions: 4, legends: 3});
+});

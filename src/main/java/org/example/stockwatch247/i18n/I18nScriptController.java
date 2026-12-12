@@ -75,6 +75,8 @@ public class I18nScriptController {
                   }
                   // Building an Intl formatter is far slower than using one, and charts format on every frame.
                   var formatters = {};
+                  // Price axes format every label on every repaint, so number formats are kept by digits alone.
+                  var numberFormats = {};
                   function formatter(kind, options) {
                     var key = kind + JSON.stringify(options || {});
                     if (!formatters[key]) {
@@ -101,8 +103,12 @@ public class I18nScriptController {
                     number: function (value, digits) {
                       var number = Number(value);
                       if (!Number.isFinite(number)) return '';
-                      if (tag === 'en') return number.toFixed(digits);
-                      return formatter('number', { minimumFractionDigits: digits, maximumFractionDigits: digits }).format(number);
+                      var key = digits === undefined ? 'default' : digits;
+                      if (!numberFormats[key]) {
+                        numberFormats[key] = new Intl.NumberFormat(tag, digits === undefined ? undefined
+                          : { minimumFractionDigits: digits, maximumFractionDigits: digits });
+                      }
+                      return numberFormats[key].format(number);
                     },
                     date: function (value, options) {
                       return formatter('date', options).format(value instanceof Date ? value : new Date(value));
@@ -116,6 +122,8 @@ public class I18nScriptController {
     private static String bundleVersion() {
         try {
             MessageDigest digest = MessageDigest.getInstance("SHA-256");
+            // The script's own code: change this when it changes, so browsers fetch the new script.
+            digest.update("script-2".getBytes(StandardCharsets.UTF_8));
             for (AppLanguage language : AppLanguage.values()) {
                 String name = language == AppLanguage.DEFAULT ? "messages.properties" : "messages_" + language.code() + ".properties";
                 digest.update(new ClassPathResource(name).getContentAsByteArray());
