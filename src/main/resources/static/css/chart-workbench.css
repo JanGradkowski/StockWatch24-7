@@ -925,23 +925,44 @@
 
 /* Several charts (charts.multi.enabled): chart 1 keeps its stage; the others sit beside it or below it. */
 .chart-workbench-body[data-chart-grid="2h"],
-.chart-workbench-body[data-chart-grid="2v"] {
+.chart-workbench-body[data-chart-grid="2v"],
+.chart-workbench-body[data-chart-grid="dwm-columns"],
+.chart-workbench-body[data-chart-grid="dwm-rows"] {
     display: grid;
     grid-template-columns: auto minmax(0, 1fr) minmax(0, 1fr);
     align-items: start;
 }
 
-.chart-workbench-body[data-chart-grid="2v"] {
+.chart-workbench-body[data-chart-grid="2v"],
+.chart-workbench-body[data-chart-grid="dwm-rows"] {
     grid-template-columns: auto minmax(0, 1fr);
 }
 
+/* D·W·M in three columns: chart 1, then the weekly and monthly charts side by side in the extra host. */
+.chart-workbench-body[data-chart-grid="dwm-columns"] {
+    grid-template-columns: auto minmax(0, 1fr) minmax(0, 2fr);
+}
+
+.chart-workbench-body[data-chart-grid="dwm-columns"] > .chart-layout-extra {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    align-items: start;
+}
+
 .chart-workbench-body[data-chart-grid="2h"] > .chart-drawing-rail-host,
-.chart-workbench-body[data-chart-grid="2v"] > .chart-drawing-rail-host {
+.chart-workbench-body[data-chart-grid="2v"] > .chart-drawing-rail-host,
+.chart-workbench-body[data-chart-grid="dwm-columns"] > .chart-drawing-rail-host,
+.chart-workbench-body[data-chart-grid="dwm-rows"] > .chart-drawing-rail-host {
     grid-row: 1 / span 2;
 }
 
-.chart-workbench-body[data-chart-grid="2v"] > .chart-layout-extra {
+.chart-workbench-body[data-chart-grid="2v"] > .chart-layout-extra,
+.chart-workbench-body[data-chart-grid="dwm-rows"] > .chart-layout-extra {
     grid-column: 2;
+}
+
+/* Three stacked charts share the height, each at least 260 px. */
+.chart-workbench-body[data-chart-grid="dwm-rows"] .price-chart-stage {
+    min-height: 260px;
 }
 
 /* Alone on screen (a phone), another chart takes the full width like chart 1. */

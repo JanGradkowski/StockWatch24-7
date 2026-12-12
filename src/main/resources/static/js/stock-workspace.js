@@ -420,9 +420,9 @@
   }
 
   async function showDateRange(preset) {
-    // Another chart is active: it loads its own history and moves its own view.
-    if (activeChart() !== chartView) {
-      await stockMultiChart.showDateRange(preset);
+    // Another chart is active, or the charts share dates: the layout moves them, each loading its own history.
+    if (stockMultiChart?.handlesDates()) {
+      await stockMultiChart.showDateRange(preset, ensureHistoryFrom);
       return;
     }
     if (!candleStore.bars().length) return;
@@ -476,8 +476,8 @@
     event.preventDefault();
     const value = document.getElementById('goToDateInput').value;
     const seconds = Date.parse(`${value}T00:00:00Z`) / 1000;
-    if (Number.isFinite(seconds) && activeChart() !== chartView) {
-      if (await stockMultiChart.goToDate(seconds)) showChartStatus(i18n.t('sw.dateBeforeHistory'));
+    if (Number.isFinite(seconds) && stockMultiChart?.handlesDates()) {
+      if (await stockMultiChart.goToDate(seconds, ensureHistoryFrom)) showChartStatus(i18n.t('sw.dateBeforeHistory'));
       return;
     }
     if (!Number.isFinite(seconds) || !candleStore.bars().length) return;

@@ -95,6 +95,138 @@
     }
     watchIndicators(chartView.indicatorManager);
 
+    // ---- crosshair and time links (chart-sync.js); off while replay collapses the layout
+
+    const Sync = root.StockWatchChartSync;
+    const timesCache = new WeakMap();
+
+    // Bar times of a chart in seconds, kept until its candles change.
+    function timesOf(instance) {
+      const bars = instance.store?.bars?.() || [];
+      const cached = timesCache.get(instance);
+      if (cached && cached.length === bars.length && cached.first === bars[0]?.timestamp && cached.last === bars[bars.length - 1]?.timestamp) {
+        return cached.times;
+      }
+      const times = bars.map(bar => bar.timestamp);
+      timesCache.set(instance, {length: bars.length, first: bars[0]?.timestamp, last: bars[bars.length - 1]?.timestamp, times});
+      return times;
+    }
+
+    function chartList() {
+      return [{index: 0, instance: chartView},
+        ...[...extras.values()].sort((a, b) => a.index - b.index).map(entry => ({index: entry.index, instance: entry.chart}))];
+    }
+
+    function linked(key) {
+      return Boolean(Sync) && Layout.isMulti(layout) && !replaying && extras.size > 0 && Boolean(layout.links[key]);
+    }
+
+    // A chart of another stock hides its horizontal crosshair line: the price would be the other stock's.
+    const horizontalHidden = new Set();
+    function showHorizontal(instance, visible) {
+      if (visible !== horizontalHidden.has(instance)) return;
+      instance.chart?.applyOptions({crosshair: {horzLine: {visible, labelVisible: visible}}});
+      if (visible) horizontalHidden.delete(instance);
+      else horizontalHidden.add(instance);
+    }
+
+    function clearCrosshair(instance) {
+      instance.chart?.clearCrosshairPosition?.();
+      instance.clearValues?.();
+      showHorizontal(instance, true);
+    }
+
+    let pendingCrosshair = null;
+    let crosshairFrame = null;
+    let applyingCrosshair = false;
+    function onCrosshair(sourceIndex, param) {
+      if (applyingCrosshair || !linked('crosshair')) return;
+      pendingCrosshair = {sourceIndex, param};
+      if (crosshairFrame === null) crosshairFrame = root.requestAnimationFrame(applyCrosshair);
+    }
+
+    // LWC raises no crosshair event for a position set in code (R9), so legends are moved with showValuesAt.
+    function applyCrosshair() {
+      crosshairFrame = null;
+      const pending = pendingCrosshair;
+      pendingCrosshair = null;
+      if (!pending || !linked('crosshair')) return;
+      applyingCrosshair = true;
+      try {
+        const list = chartList();
+        const source = list.find(item => item.index === pending.sourceIndex)?.instance;
+        const param = pending.param;
+        const t = source && param?.point && param.time !== undefined ? Sync.toSeconds(param.time) : NaN;
+        if (source) showHorizontal(source, true);
+        list.forEach(({index, instance}) => {
+          if (index === pending.sourceIndex || !instance.chart || !instance.priceSeries) return;
+          if (!Number.isFinite(t) || instance.priceOnlyActive?.()) {
+            clearCrosshair(instance);
+            return;
+          }
+          const at = Sync.mapIndex(timesOf(instance), t, Sync.relation(source.interval, instance.interval));
+          const bar = at >= 0 ? instance.store.bars()[at] : null;
+          if (!bar) {
+            clearCrosshair(instance);
+            return;
+          }
+          const sameSymbol = instance.symbol === source.symbol;
+          const price = sameSymbol ? source.priceSeries?.coordinateToPrice(param.point.y) : null;
+          showHorizontal(instance, sameSymbol);
+          instance.chart.setCrosshairPosition(Number.isFinite(price) ? price : bar.close, bar.time, instance.priceSeries);
+          instance.showValuesAt(bar.time);
+        });
+      } finally {
+        applyingCrosshair = false;
+      }
+    }
+
+    // The chart the user is moving drives the time link; the charts it moves are not heard back.
+    let driver = 0;
+    let rangeFrame = null;
+    let rangeHeld = 0;
+    function onRange(sourceIndex) {
+      if (sourceIndex !== driver || rangeHeld > 0 || !linked('time')) return;
+      if (rangeFrame === null) rangeFrame = root.requestAnimationFrame(applyRange);
+    }
+
+    function applyRange() {
+      rangeFrame = null;
+      if (rangeHeld > 0 || !linked('time')) return;
+      const list = chartList();
+      const source = list.find(item => item.index === driver)?.instance;
+      if (!source?.chart || source.priceOnlyActive?.()) return;
+      const sourceView = {times: timesOf(source), interval: source.interval, range: source.chart.timeScale().getVisibleLogicalRange()};
+      list.forEach(({index, instance}) => {
+        if (index === driver || !instance.chart || instance.priceOnlyActive?.()) return;
+        const timeScale = instance.chart.timeScale();
+        const next = Sync.linkedRange({source: sourceView,
+          target: {times: timesOf(instance), interval: instance.interval, range: timeScale.getVisibleLogicalRange()},
+          sameSeries: instance.symbol === source.symbol && instance.interval === source.interval});
+        if (next) timeScale.setVisibleLogicalRange(next);
+      });
+    }
+
+    function scheduleRangeSync() {
+      if (linked('time') && rangeFrame === null) rangeFrame = root.requestAnimationFrame(applyRange);
+    }
+
+    // While the date-range link sets every chart itself, the time link stays out of the way for two frames.
+    function holdRangeLink() {
+      rangeHeld++;
+      root.requestAnimationFrame(() => root.requestAnimationFrame(() => { rangeHeld = Math.max(0, rangeHeld - 1); }));
+    }
+
+    function watchMoves(index, instance, stage) {
+      instance.chart?.subscribeCrosshairMove(param => onCrosshair(index, param));
+      instance.chart?.timeScale().subscribeVisibleLogicalRangeChange(() => onRange(index));
+      const drive = () => { driver = index; };
+      stage.addEventListener('pointerdown', drive, true);
+      stage.addEventListener('wheel', drive, {capture: true, passive: true});
+      stage.addEventListener('touchstart', drive, {capture: true, passive: true});
+    }
+    watchMoves(0, chartView, mainStage);
+
     function managerOf(index) {
       return index === 0 ? chartView.drawingManager : extras.get(index)?.chart.drawingManager;
     }
@@ -109,6 +241,7 @@
         void previous.persist?.();
       }
       activeIndex = index;
+      driver = index;
       root.StockWatchDrawing?.setActive(managerOf(index) || null);
       paintActive();
       placeRail();
@@ -229,7 +362,10 @@
       message.hidden = true;
       stage.append(container, priceOnlyContainer, priceOnlyLegend);
       section.append(header(index), stage, message, toolbarHost);
-      extraHost.append(section);
+      section.dataset.slotIndex = String(index);
+      // Charts are built as their turn comes, so each goes in before the first chart with a higher number.
+      const after = [...extraHost.children].find(child => Number(child.dataset.slotIndex) > index);
+      extraHost.insertBefore(section, after || null);
       matchHeight(stage);
 
       const scope = Layout.slotScope(index);
@@ -266,6 +402,7 @@
       chart.chart.timeScale().subscribeVisibleLogicalRangeChange(range => {
         if (range && range.from < HISTORY_PREFETCH_BARS) void loadOlder(entry);
       });
+      watchMoves(index, chart, stage);
       const entry = {index, section, stage, container, priceOnlyContainer, message, rail: toolbarHost, store, chart, controller: null};
       boxes?.observe(container);
       boxes?.observe(priceOnlyContainer);
@@ -335,6 +472,8 @@
         entry.chart.indicatorManager?.dataChanged?.();
         const count = entry.store.bars().length;
         entry.chart.chart.timeScale().setVisibleLogicalRange({from: Math.max(0, count - INITIAL_VISIBLE_CANDLES), to: count + 3});
+        // With the time link on, a chart that has just loaded lines up with the one being moved.
+        scheduleRangeSync();
       } catch (error) {
         if (error?.name === 'AbortError') return;
         showMessage(entry, i18n().t('multi.pricesFailed'));
@@ -400,37 +539,62 @@
     }
 
     // The series the view moves along: the candles, or the bricks or columns of a price-only type.
-    function timeline(entry) {
-      const chart = entry.chart;
-      const priceOnly = chart.priceOnlyActive();
+    function timeline(instance) {
+      const priceOnly = instance.priceOnlyActive();
       return {
-        timeScale: (priceOnly ? chart.priceOnly.chart : chart.chart).timeScale(),
-        times: priceOnly ? chart.priceOnly.items.map(item => item.timestamp) : entry.store.bars().map(bar => bar.timestamp)
+        timeScale: (priceOnly ? instance.priceOnly.chart : instance.chart).timeScale(),
+        times: priceOnly ? instance.priceOnly.items.map(item => item.timestamp) : timesOf(instance)
       };
     }
 
-    async function showDateRange(preset) {
-      const entry = extras.get(activeIndex);
-      const bars = entry?.store.bars() || [];
-      if (!bars.length) return;
-      const start = root.StockWatchChartTypes.rangeStart(preset, bars[bars.length - 1].timestamp);
-      await historyFrom(entry, start ?? Number.NEGATIVE_INFINITY);
-      const view = timeline(entry);
-      const first = start === null ? 0 : Math.max(0, root.StockWatchChartTypes.nearestIndex(view.times, start));
-      view.timeScale.setVisibleLogicalRange({from: first, to: view.times.length - 1 + 3});
+    // The date-range link: with the time link on, a range or a date applies to every chart in its own bars;
+    // otherwise to the active chart only.
+    function dateTargets() {
+      const list = chartList();
+      return linked('time') ? list : list.filter(item => item.index === activeIndex);
     }
 
-    /** Centres the active extra chart on a day; true when the day is before its history. */
-    async function goToDate(seconds) {
-      const entry = extras.get(activeIndex);
-      if (!entry?.store.bars().length) return false;
-      await historyFrom(entry, seconds);
-      const view = timeline(entry);
-      const index = root.StockWatchChartTypes.nearestIndex(view.times, seconds);
-      const range = view.timeScale.getVisibleLogicalRange();
-      const span = range ? Math.max(20, range.to - range.from) : INITIAL_VISIBLE_CANDLES;
-      view.timeScale.setVisibleLogicalRange({from: index - span / 2, to: index + span / 2});
-      return seconds < entry.store.bars()[0].timestamp;
+    function handlesDates() {
+      return activeIndex > 0 || linked('time');
+    }
+
+    async function historyFor(index, seconds, ensureMainHistory) {
+      if (index === 0) await ensureMainHistory?.(seconds);
+      else if (extras.has(index)) await historyFrom(extras.get(index), seconds);
+    }
+
+    async function showDateRange(preset, ensureMainHistory) {
+      const active = chartList().find(item => item.index === activeIndex)?.instance;
+      const bars = active?.store?.bars() || [];
+      if (!bars.length) return;
+      const start = root.StockWatchChartTypes.rangeStart(preset, bars[bars.length - 1].timestamp);
+      const targets = dateTargets();
+      holdRangeLink();
+      await Promise.all(targets.map(item => historyFor(item.index, start ?? Number.NEGATIVE_INFINITY, ensureMainHistory)));
+      holdRangeLink();
+      targets.forEach(({instance}) => {
+        if (!instance.chart) return;
+        const view = timeline(instance);
+        const range = Sync.rangeForDates(view.times, start);
+        if (range) view.timeScale.setVisibleLogicalRange(range);
+      });
+    }
+
+    /** Centres the charts on a day; true when the day is before a chart's history. */
+    async function goToDate(seconds, ensureMainHistory) {
+      const targets = dateTargets().filter(item => item.instance.chart && item.instance.store?.bars().length);
+      if (!targets.length) return false;
+      holdRangeLink();
+      await Promise.all(targets.map(item => historyFor(item.index, seconds, ensureMainHistory)));
+      holdRangeLink();
+      let beforeHistory = false;
+      targets.forEach(({instance}) => {
+        const view = timeline(instance);
+        const range = Sync.rangeAround(view.times, seconds, view.timeScale.getVisibleLogicalRange(), INITIAL_VISIBLE_CANDLES);
+        if (range) view.timeScale.setVisibleLogicalRange(range);
+        if (seconds < (instance.store.bars()[0]?.timestamp ?? Number.NEGATIVE_INFINITY)) beforeHistory = true;
+      });
+      return beforeHistory;
     }
 
     // Extra charts are as tall as chart 1, which the page sizes and the user can resize.
@@ -438,7 +602,7 @@
     // Side by side, a chart's header counts towards its height, so both charts end on the same line.
     function slotHeight(stage) {
       const main = mainStage.getBoundingClientRect().height || mainStage.offsetHeight;
-      if (layout.kind !== '2h') return main;
+      if (!sideBySide()) return main;
       const head = stage.parentElement?.querySelector('.chart-layout-slot-head');
       return Math.max(160, main - (head ? head.offsetHeight + 4 : 0));
     }
@@ -462,12 +626,25 @@
       return Layout.viewport(root.innerWidth || 1280) === 'phone';
     }
 
+    // Phones show one chart and tablets two (chart 1 and the one picked); the picker chooses.
     function rendered() {
-      return Layout.renderedSlots(layout, root.innerWidth || 1280, phone() ? phoneFocus : activeIndex);
+      return Layout.renderedSlots(layout, root.innerWidth || 1280, phoneFocus);
+    }
+
+    // How the charts sit: '2h', '2v', or D·W·M in three columns when the chart area is wide enough, else three rows.
+    function arrangement(shown) {
+      if (shown.length < 2) return '1';
+      if (layout.kind !== 'dwm') return layout.kind;
+      if (shown.length < 3) return '2h';
+      return Layout.dwmArrangement(body.clientWidth || root.innerWidth || 1280) === 'columns' ? 'dwm-columns' : 'dwm-rows';
+    }
+
+    function sideBySide() {
+      return ['2h', 'dwm-columns'].includes(body.dataset.chartGrid);
     }
 
     function paintPicker(multi) {
-      picker.hidden = !(multi && phone());
+      picker.hidden = !(multi && rendered().length < layout.slots.length);
       if (picker.hidden) return;
       picker.replaceChildren(...layout.slots.map((_, index) => {
         const button = element('button', 'view-toggle', {type: 'button', 'aria-pressed': String(index === phoneFocus)});
@@ -487,7 +664,7 @@
       if (phoneFocus >= layout.slots.length) phoneFocus = 0;
       const shown = multi ? rendered() : [0];
       // One chart on screen (a phone) uses the single-chart grid, so it gets the full width.
-      body.dataset.chartGrid = shown.length > 1 ? layout.kind : '1';
+      body.dataset.chartGrid = arrangement(shown);
       extraHost.hidden = !shown.some(index => index > 0);
       paintPicker(multi);
       const wanted = new Set(shown.filter(index => index > 0));
@@ -514,8 +691,13 @@
     }
 
     let lastShare = 1;
+    // Stacked charts split the chart height: two take half each, D·W·M in rows a third (each at least 260 px, CSS).
     function heightShare() {
-      return Layout.isMulti(layout) && !replaying && layout.kind === '2v' && rendered().length > 1 ? 0.5 : 1;
+      if (!Layout.isMulti(layout) || replaying) return 1;
+      const grid = body.dataset.chartGrid;
+      if (grid === '2v') return 0.5;
+      if (grid === 'dwm-rows') return 1 / 3;
+      return 1;
     }
 
     function paintMenu() {
@@ -533,6 +715,8 @@
         const on = Boolean(layout.links[button.dataset.chartLink]);
         button.setAttribute('aria-pressed', String(on));
         button.classList.toggle('is-selected', on);
+        // D·W·M keeps its three intervals, so the interval link stays off there.
+        button.disabled = button.dataset.chartLink === 'interval' && layout.kind === 'dwm';
       });
     }
 
@@ -558,7 +742,13 @@
     function setKind(kind) {
       const next = Layout.setKind(layout, kind);
       if (next === layout) return;
+      const before = layout;
       layout = next;
+      // D·W·M puts chart 1 on daily, and the other charts' intervals may have changed.
+      if (layout.slots[0].interval !== options.interval()) options.changePageInterval?.(layout.slots[0].interval);
+      layout.slots.forEach((slot, at) => {
+        if (at > 0 && extras.has(at) && before.slots[at] && slot.interval !== before.slots[at].interval) dispose(extras.get(at));
+      });
       if (!layout.slots[activeIndex]) activate(0);
       render();
       scheduleSave();
@@ -712,6 +902,8 @@
         saved = {};
       }
       layout = Layout.normalizeLayout(saved[Layout.LAYOUT_SCOPE], options.interval());
+      // A saved D·W·M view opens with chart 1 on its own interval.
+      if (layout.kind === 'dwm' && layout.slots[0].interval !== options.interval()) options.changePageInterval?.(layout.slots[0].interval);
       render();
     }
 
@@ -732,6 +924,7 @@
       pageIntervalChanged,
       showDateRange,
       goToDate,
+      handlesDates,
       heightShare,
       /**
        * Candle replay runs on chart 1 until replay knows several charts (R4, N4): the other charts are flushed and

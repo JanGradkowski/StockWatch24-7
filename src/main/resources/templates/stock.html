@@ -291,10 +291,13 @@
             <button type="button" class="view-toggle chart-control-menu-item is-selected" data-chart-layout="1" aria-pressed="true" th:text="#{stock.layout.single}">1 chart</button>
             <button type="button" class="view-toggle chart-control-menu-item" data-chart-layout="2h" aria-pressed="false" th:text="#{stock.layout.sideBySide}">2 side by side</button>
             <button type="button" class="view-toggle chart-control-menu-item" data-chart-layout="2v" aria-pressed="false" th:text="#{stock.layout.stacked}">2 stacked</button>
+            <button type="button" class="view-toggle chart-control-menu-item" data-chart-layout="dwm" aria-pressed="false" th:text="#{stock.layout.dwm}">Daily, weekly and monthly</button>
             <div class="chart-layout-links" data-chart-links hidden>
               <span class="chart-control-menu-section-label" th:text="#{stock.layout.links}">Keep charts in step</span>
               <button type="button" class="view-toggle chart-control-menu-item" data-chart-link="symbol" aria-pressed="true" th:text="#{stock.layout.linkSymbol}">Same stock on every chart</button>
               <button type="button" class="view-toggle chart-control-menu-item" data-chart-link="interval" aria-pressed="false" th:text="#{stock.layout.linkInterval}">Same interval on every chart</button>
+              <button type="button" class="view-toggle chart-control-menu-item" data-chart-link="crosshair" aria-pressed="true" th:text="#{stock.layout.linkCrosshair}">Crosshair on every chart</button>
+              <button type="button" class="view-toggle chart-control-menu-item" data-chart-link="time" aria-pressed="true" th:text="#{stock.layout.linkTime}">Same dates on every chart</button>
             </div>
           </div>
         </details>
@@ -1230,6 +1233,7 @@
 <script th:if="${chartFeatures?.sharing()}" th:src="@{/js/chart-share-dialog.js}"></script>
 <th:block th:if="${chartFeatures?.multiChart()}">
 <script th:src="@{/js/chart-layout.js}"></script>
+<script th:src="@{/js/chart-sync.js}"></script>
 <script th:src="@{/js/stock-multi-chart.js}"></script>
 </th:block>
 <script th:src="@{/js/stock-workspace.js}"></script>
