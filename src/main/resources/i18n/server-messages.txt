@@ -621,24 +621,6 @@ pl: Nieobsługiwany interwał świec.
 en: Daily, weekly or monthly candles only.
 pl: Tylko świece dzienne, tygodniowe lub miesięczne.
 
-en: Invalid replay date.
-pl: Nieprawidłowa data odtwarzania świec.
-
-en: Choose a replay date between {0} and {1}.
-pl: Wybierz datę odtwarzania świec od {0} do {1}.
-
-en: A reveal request is required.
-internal
-
-en: The reveal must end after the replay day.
-internal
-
-en: An indicator request is required.
-internal
-
-en: A replay request covers one to three charts.
-internal
-
 en: Invalid Elliott hierarchy boundary.
 pl: Nieprawidłowa granica hierarchii fal Elliotta.
 
@@ -2395,15 +2377,6 @@ internal
 
 en: The push secret is not 16 bytes.
 internal
-
-# --- Candle replay signal overlays ---------------------------------------------------------------------
-
-# The status of a 202 while a replay scan runs; the page reads it and shows its own text.
-en: ANALYSING
-internal
-
-en: The analysis failed. Try again.
-pl: Analiza się nie powiodła. Spróbuj ponownie.
 
 # --- Shared charts ----------------------------------------------------------------------------------
 

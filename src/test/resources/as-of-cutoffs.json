@@ -1,5 +1,5 @@
 {
-  "description": "Candle replay cuts (docs/charting-multichart-replay-sharing-plan.md §1, §11). For a replay standing at the end of day asOf, a candle is shown when its period start is before the cut, the first period still forming at the start of asOf + 1 day: cutoff(interval, D) = firstIncompleteCandleTimestamp(interval, D+1 00:00). Cuts are candle timestamps written as dates (midnight UTC). ReplayCutoffsTest checks them against CandleCompletionService; the replay client's node test reads the same file.",
+  "description": "As-of cuts (docs/charting-multichart-replay-sharing-plan.md §1, §11). For a chart standing at the end of day asOf (a shared chart: its last day), a candle is shown when its period start is before the cut, the first period still forming at the start of asOf + 1 day: cutoff(interval, D) = firstIncompleteCandleTimestamp(interval, D+1 00:00). Cuts are candle timestamps written as dates (midnight UTC). AsOfCutoffsTest checks them against CandleCompletionService.",
   "cases": [
     {"asOf": "2024-03-13", "note": "Wednesday: the week and month are still forming", "cutoffs": {"1d": "2024-03-14", "1wk": "2024-03-11", "1mo": "2024-03-01"}},
     {"asOf": "2024-03-15", "note": "Friday: the week is complete", "cutoffs": {"1d": "2024-03-16", "1wk": "2024-03-18", "1mo": "2024-03-01"}},

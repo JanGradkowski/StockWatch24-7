@@ -54,22 +54,6 @@ test('each symbol on the page keeps its own alerts and follows its own drawings'
     assert.deepEqual(api.alerts('MSFT'), []);
 });
 
-test('while suspended no pending or later change deletes an alert; resuming syncs nothing by itself', async () => {
-    const {api, requests} = page({AAPL: [alert('AAPL', 'a1')]});
-    const manager = drawings(['a1']);
-    await api.attach({symbol: 'AAPL', interval: () => '1d', drawings: manager});
-    api.suspend();
-    manager.drawings = [];
-    manager.change();
-    await settle();
-    assert.deepEqual(deletes(requests), [], 'replay swaps the drawings out: the alert must survive');
-    manager.drawings = [{id: 'a1', type: 'horizontalLine', points: [{time: 1, price: 10}]}];
-    api.resume();
-    await settle();
-    assert.deepEqual(deletes(requests), []);
-    assert.equal(api.alerts('AAPL').length, 1);
-});
-
 test('a chart that stops following no longer moves or deletes alerts', async () => {
     const {api, requests} = page({AAPL: [alert('AAPL', 'a1')]});
     const first = drawings(['a1']);

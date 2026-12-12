@@ -27,15 +27,16 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 /**
  * The server side of multi-chart (docs/charting-multichart-replay-sharing-plan.md §4.2): the layouts read and
- * {@code refresh=background} answer 404 while {@code charts.multi.enabled} is off, which it is until multi-chart is
- * complete; with it on, {@code refresh} takes only {@code background}.
+ * {@code refresh=background} answer 404 while {@code charts.multi.enabled} is off (it is on by default; this test turns
+ * it off); with it on, {@code refresh} takes only {@code background}.
  */
-@SpringBootTest(properties = {"alerts.schedule.enabled=false", "alerts.email.enabled=false", "charts.sharing.enabled=true"})
+@SpringBootTest(properties = {"alerts.schedule.enabled=false", "alerts.email.enabled=false", "charts.sharing.enabled=true",
+        "charts.multi.enabled=false"})
 @AutoConfigureMockMvc
 @Transactional
 class MultiChartServerTest {
-    private static final ChartFeatures MULTI_ON = new ChartFeatures(true, true, true);
-    private static final ChartFeatures MULTI_OFF = new ChartFeatures(true, false, true);
+    private static final ChartFeatures MULTI_ON = new ChartFeatures(true, true);
+    private static final ChartFeatures MULTI_OFF = new ChartFeatures(false, true);
 
     @MockitoBean
     private TwelveDataService twelveData;

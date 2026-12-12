@@ -16,17 +16,17 @@ import java.util.List;
 import static org.assertj.core.api.Assertions.assertThat;
 
 /**
- * The candle replay cut table (plan §11): every case in {@code replay-fixtures/replay-cutoffs.json}, which the replay
- * client's node test reads too, must agree with {@link CandleCompletionService}.
+ * The as-of cut table (plan §11): every case in {@code as-of-cutoffs.json} must agree with
+ * {@link CandleCompletionService#asOfCutoff}, which cuts a shared chart's candles at the day its prices end.
  */
-class ReplayCutoffsTest {
+class AsOfCutoffsTest {
     private static final ObjectMapper JSON = JsonMapper.builder().build();
     private static final ZoneId COMPLETION_ZONE = ZoneId.of("Europe/Brussels");
 
     @Test
     void sharedCutTableAgreesWithCandleCompletion() throws Exception {
         JsonNode table;
-        try (InputStream in = getClass().getClassLoader().getResourceAsStream("replay-fixtures/replay-cutoffs.json")) {
+        try (InputStream in = getClass().getClassLoader().getResourceAsStream("as-of-cutoffs.json")) {
             table = JSON.readTree(in);
         }
         int cases = 0;

@@ -111,6 +111,25 @@
         return undefined;
     }
 
+    /**
+     * Sets an element's text by editing its text node. Legend values change on every crosshair move, on every linked
+     * chart too, and a node added or removed under <body> makes the browser re-check the page's :has() rules and
+     * restyle the whole page; an edited text node does not.
+     */
+    function setText(node, text) {
+        const value = String(text ?? '');
+        const only = node.firstChild;
+        if (only && only === node.lastChild && only.nodeType === 3) {
+            if (only.data !== value) only.data = value;
+        } else if (node.textContent !== value) {
+            node.textContent = value;
+        }
+    }
+
+    function setColor(node, color) {
+        if (node.style.color !== (color || '')) node.style.color = color || '';
+    }
+
     /** Values for legends: compact for large numbers, enough decimals for small ones. */
     function formatValue(value, priceFormatter) {
         if (!finite(value)) return '—';
@@ -451,38 +470,6 @@
         return catalogRequest;
     }
 
-    // Candle replay: a revealed bar's points join a view, and a step back takes the same number off again.
-    const MARKER_COUNT = '#markers';
-
-    function appendRevealed(view, item) {
-        const added = {};
-        (item.series || []).forEach(series => {
-            const target = (view.series || []).find(entry => entry.key === series.key);
-            if (!target) return;
-            const last = target.points.length ? target.points[target.points.length - 1].timestamp : -Infinity;
-            const fresh = (series.points || []).filter(point => point.timestamp > last);
-            if (!fresh.length) return;
-            target.points = [...target.points, ...fresh];
-            added[series.key] = fresh.length;
-        });
-        if ((item.markers || []).length) {
-            view.markers = [...(view.markers || []), ...item.markers];
-            added[MARKER_COUNT] = item.markers.length;
-        }
-        return added;
-    }
-
-    function removeRevealed(view, added) {
-        Object.entries(added || {}).forEach(([key, count]) => {
-            if (key === MARKER_COUNT) {
-                view.markers = (view.markers || []).slice(0, Math.max(0, (view.markers || []).length - count));
-                return;
-            }
-            const target = (view.series || []).find(entry => entry.key === key);
-            if (target) target.points = target.points.slice(0, Math.max(0, target.points.length - count));
-        });
-    }
-
     class IndicatorManager {
         /**
          * @param options.chart the price chart (panes are added to it)
@@ -531,6 +518,11 @@
             this.visibleSequence = 0;
             this.refreshTimer = null;
             this.saveTimer = null;
+            // A change still waiting for its save goes out as the page closes (keepalive outlives the page).
+            this.onPageHide = () => {
+                if (this.saveTimer) void this.saveLayout({keepalive: true});
+            };
+            window.addEventListener('pagehide', this.onPageHide);
             this.legendHost = element('div', {className: 'ind-legends', attrs: {'aria-live': 'off'}});
             this.stage.append(this.legendHost);
             this.legends = new Map();
@@ -539,18 +531,13 @@
             // Several charts on a page: how many indicators this chart draws, why the rest wait, and whether one more
             // may be added (set by the page's layout; a single chart has no such limit).
             this.renderLimit = Infinity;
+            this.fillsOff = false;
             this.renderLimitNote = '';
             this.canAdd = options.canAdd || null;
             this.onIndicatorsChanged = null;
             this.dataWindow = null;
             this.volumeSeries = null;
             this.mapper = null;
-            // Candle replay: the day the chart stands on (an ISO date, null when live), the day each view was
-            // calculated as of, and the page's revealed steps after a day (to bring a late answer up to date).
-            this.replayDay = null;
-            this.viewAsOf = new Map();
-            this.replayStepsAfter = null;
-            this.replaySetDataCount = 0;
             this.ready = this.init();
             this.onCrosshair = param => { this.crosshair = param?.time ? param : null; this.updateLegendValues(); };
             this.chart.subscribeCrosshairMove(this.onCrosshair);
@@ -704,7 +691,6 @@
             this.rememberRecent(type);
             this.changed();
             this.refresh(0);
-            this.onCalculationsChanged?.();
             return config;
         }
 
@@ -714,11 +700,9 @@
             this.indicators = this.indicators.filter(item => item.id !== id);
             this.clearVisuals(id);
             this.views.delete(id);
-            this.viewAsOf.delete(id);
             this.syncPanes();
             this.changed();
             this.refresh(0);
-            this.onCalculationsChanged?.();
         }
 
         find(id) { return this.indicators.find(item => item.id === id) || null; }
@@ -728,12 +712,7 @@
             if (!config) return;
             mutator(config);
             this.changed();
-            if (refetch) {
-                this.refresh(0);
-                this.onCalculationsChanged?.();
-            } else {
-                this.renderIndicator(config);
-            }
+            if (refetch) this.refresh(0); else this.renderIndicator(config);
         }
 
         toggle(id) {
@@ -744,10 +723,7 @@
             this.syncPanes();
             this.renderIndicator(config);
             // Hidden indicators are not recalculated, so a shown one fetches fresh values.
-            if (config.visible) {
-                this.refresh(0);
-                this.onCalculationsChanged?.();
-            }
+            if (config.visible) this.refresh(0);
         }
 
         visibleOnInterval(config) {
@@ -766,7 +742,6 @@
             this.interval = interval;
             this.indicators.forEach(config => this.clearVisuals(config.id));
             this.views.clear();
-            this.viewAsOf.clear();
             this.renderLegends();
         }
 
@@ -774,9 +749,6 @@
         dataChanged() {
             const times = (this.candles() || []).map(candle => candle.timestamp ?? window.StockWatchDrawing?.toSeconds(candle.time)).filter(finite);
             this.mapper = window.StockWatchDrawing ? new window.StockWatchDrawing.TimeMapper(times) : null;
-            // The price row shows the newest candle now, not when the indicators come back (in candle replay the old
-            // newest candle can be a later day's).
-            this.updateLegendValues();
             this.refresh(80);
         }
 
@@ -816,12 +788,23 @@
                 this.renderLegends();
                 return;
             }
-            const requested = this.withSources(configs);
+            // Indicators that read another indicator need it in the same request.
+            const needed = new Set(configs.map(config => config.id));
+            let added = true;
+            while (added) {
+                added = false;
+                this.indicators.forEach(config => {
+                    if (!needed.has(config.id)) return;
+                    Object.values(config.inputs || {}).forEach(value => {
+                        const match = String(value).match(/^ind:([^:]+):/);
+                        if (match && !needed.has(match[1]) && this.find(match[1])) { needed.add(match[1]); added = true; }
+                    });
+                });
+            }
+            const requested = this.indicators.filter(config => needed.has(config.id));
             const sequence = visibleOnly ? ++this.visibleSequence : ++this.requestSequence;
             const interval = this.interval;
             const visible = this.visibleTimes();
-            // In candle replay the server calculates as of the replay's day and sees no later bar.
-            const asOf = this.replayDay;
             this.loading = true;
             this.renderLegends();
             try {
@@ -832,27 +815,16 @@
                     body: JSON.stringify({
                         from: candles[0].timestamp, to: candles[candles.length - 1].timestamp,
                         visibleFrom: visible.from, visibleTo: visible.to,
-                        indicators: this.requestBody(requested),
-                        ...(asOf ? {asOf} : {})
+                        indicators: requested.map(config => ({id: config.id, type: config.type, parameters: this.inputValues(config)}))
                     })
                 });
                 const body = await response.json().catch(() => ({}));
                 if (sequence !== (visibleOnly ? this.visibleSequence : this.requestSequence) || interval !== this.interval) return;
-                // Replay started or ended meanwhile, or stepped back past the day these values stand on: not for this chart.
-                if ((asOf === null) !== (this.replayDay === null) || (asOf && asOf > this.replayDay)) {
-                    this.loading = false;
-                    this.renderLegends();
-                    return;
-                }
                 if (!response.ok) {
                     const message = body.error || body.message || body.detail || i18n.t('ind.status.failed');
                     requested.forEach(config => { config.error = message; });
                     this.loading = false;
                     this.renderLegends();
-                    return;
-                }
-                if (asOf) {
-                    this.applyReplayViews(body.indicators, asOf);
                     return;
                 }
                 (body.indicators || []).forEach(view => {
@@ -869,184 +841,6 @@
                 requested.forEach(config => { config.error = i18n.t('ind.status.failed'); });
             }
             this.renderLegends();
-        }
-
-        /** `configs` and the indicators they read: those need to be in the same request. */
-        withSources(configs) {
-            const needed = new Set(configs.map(config => config.id));
-            let added = true;
-            while (added) {
-                added = false;
-                this.indicators.forEach(config => {
-                    if (!needed.has(config.id)) return;
-                    Object.values(config.inputs || {}).forEach(value => {
-                        const match = String(value).match(/^ind:([^:]+):/);
-                        if (match && !needed.has(match[1]) && this.find(match[1])) { needed.add(match[1]); added = true; }
-                    });
-                });
-            }
-            return this.indicators.filter(config => needed.has(config.id));
-        }
-
-        requestBody(configs) {
-            return configs.map(config => ({id: config.id, type: config.type, parameters: this.inputValues(config)}));
-        }
-
-        // ---- candle replay (docs/charting-multichart-replay-sharing-plan.md §2.4, §8)
-
-        /** Candle replay stands on `day` (an ISO date) from now on, or ends (null). */
-        setReplayDay(day) {
-            const was = this.replayDay;
-            this.replayDay = day || null;
-            if (!this.replayDay) this.viewAsOf.clear();
-            if (Boolean(was) !== Boolean(this.replayDay)) this.renderLegends();
-        }
-
-        /** The indicators to calculate in replay: shown on this interval and known to the catalog. */
-        replayConfigs() {
-            return this.indicators.filter(config => this.visibleOnInterval(config) && this.definition(config.type));
-        }
-
-        /**
-         * Indicators whose values do not stand on `day`: not loaded yet, hidden after a step back, or not causal and
-         * calculated as of another day. The page recalculates them at most every 2 s.
-         */
-        replayStaleIds(day = this.replayDay) {
-            return this.replayConfigs().filter(config => {
-                const view = this.views.get(config.id);
-                if (!view) return true;
-                return !view.error && this.viewAsOf.get(config.id) !== day;
-            }).map(config => config.id);
-        }
-
-        /**
-         * Views calculated as of `asOf`. When the replay has moved on since the request went out, causal views take the
-         * points of the bars revealed after `asOf`, so they stand on the current day; the others stay as of `asOf` until
-         * the next recalculation.
-         */
-        applyReplayViews(views, asOf) {
-            const later = this.replayDay && asOf < this.replayDay ? (this.replayStepsAfter?.(asOf) || []) : [];
-            const rendered = [];
-            (views || []).forEach(view => {
-                const config = this.find(view.id);
-                if (!config) return;
-                config.error = view.error || null;
-                let at = asOf;
-                if (!view.error && view.causal) {
-                    for (const step of later) {
-                        const item = (step.indicators || []).find(entry => entry.id === view.id);
-                        if (!item) break;
-                        appendRevealed(view, item);
-                        at = step.day;
-                    }
-                }
-                this.views.set(view.id, view);
-                this.viewAsOf.set(view.id, at);
-                rendered.push(config);
-            });
-            this.loading = false;
-            this.syncPanes();
-            rendered.forEach(config => this.renderIndicator(config));
-            this.renderLegends();
-        }
-
-        /**
-         * One revealed bar: its causal values join their views and are drawn. Returns what was added, per indicator, so
-         * unrevealStep can take exactly that back.
-         */
-        revealStep(indicators, day) {
-            const counts = {};
-            (indicators || []).forEach(item => {
-                const config = this.find(item.id);
-                const view = this.views.get(item.id);
-                if (!config || !view || view.error || !view.causal) return;
-                // Only a view standing on the day before this step goes on with it. One calculated as of an earlier day
-                // would get a gap; it waits for its recalculation as of the new day instead.
-                const previous = this.viewAsOf.get(item.id) ?? null;
-                if (!previous || previous !== this.replayDay || previous >= day) return;
-                const added = appendRevealed(view, item);
-                this.viewAsOf.set(item.id, day);
-                counts[item.id] = {added, previous};
-                this.drawRevealed(config, added, false);
-            });
-            this.updateLegendValues();
-            return counts;
-        }
-
-        /** A step back to `day`: takes back what revealStep added, and hides values calculated after `day`. */
-        unrevealStep(counts, day) {
-            Object.entries(counts || {}).forEach(([id, record]) => {
-                const config = this.find(id);
-                const view = this.views.get(id);
-                if (!config || !view) return;
-                removeRevealed(view, record.added);
-                if (record.previous) this.viewAsOf.set(id, record.previous); else this.viewAsOf.delete(id);
-                this.drawRevealed(config, record.added, true);
-            });
-            // Values calculated as of a later day may rest on bars no longer shown (a non-causal indicator repaints).
-            this.emptyViews([...this.viewAsOf].filter(([, asOf]) => asOf > day).map(([id]) => id));
-            this.updateLegendValues();
-        }
-
-        /**
-         * The chart reloads as of `day` (a start, a jump, another interval). Values from the live chart, or calculated
-         * as of a later day, would show what the replay has not reached; they are emptied until the answer as of `day`.
-         */
-        hideReplayViewsAfter(day) {
-            this.emptyViews([...this.views].filter(([id, view]) => !view.error && !view.empty && !(this.viewAsOf.get(id) <= day))
-                .map(([id]) => id));
-        }
-
-        /** Empties views until their next calculation; each view stays, so its pane keeps its place. */
-        emptyViews(ids) {
-            ids.forEach(id => {
-                this.clearVisuals(id);
-                this.views.set(id, {id, type: this.find(id)?.type, series: [], markers: [], shapes: [], references: [], causal: false, empty: true});
-                this.viewAsOf.delete(id);
-            });
-            if (ids.length) this.renderLegends();
-        }
-
-        /**
-         * Draws a step's points, or takes them back: lines and histograms add or pop their newest points; lines on the
-         * price scale, fills, zones, markers and outputs with gaps are drawn again from the view.
-         */
-        drawRevealed(config, added, removing) {
-            const visuals = this.visuals.get(config.id);
-            const view = this.views.get(config.id);
-            const definition = this.definition(config.type);
-            if (!visuals || !view || !definition || !Object.keys(added).length) return;
-            const plain = !(definition.fills || []).length && !definition.zones && !(view.shapes || []).length
-                && !(definition.outputs || []).some(spec => spec.style === 'MARKERS' || spec.breaks);
-            if (!plain || added[MARKER_COUNT]) {
-                this.renderIndicator(config);
-                this.replaySetDataCount++;
-                return;
-            }
-            const byKey = new Map((view.series || []).map(series => [series.key, series]));
-            visuals.outputs.forEach((series, key) => {
-                const count = added[key];
-                const spec = definition.outputs.find(output => output.key === key);
-                const data = byKey.get(key);
-                if (!count || !spec || !data) return;
-                const style = this.outputStyle(config, spec);
-                if (series.reanchor || typeof series.update !== 'function' || typeof series.pop !== 'function') {
-                    series.setData(this.seriesData(config, spec, data, style, []));
-                    this.replaySetDataCount++;
-                } else if (removing) {
-                    series.pop(count);
-                } else {
-                    // Colours that compare with the previous value need it, so the last point before the new ones comes too.
-                    this.seriesData(config, spec, {points: data.points.slice(-(count + 1))}, style, []).slice(-count)
-                        .forEach(item => series.update(item));
-                }
-            });
-        }
-
-        /** The candles changed by a revealed bar: times map to bars again, and nothing is fetched. */
-        replayBarsChanged() {
-            const times = (this.candles() || []).map(candle => candle.timestamp ?? window.StockWatchDrawing?.toSeconds(candle.time)).filter(finite);
-            this.mapper = window.StockWatchDrawing ? new window.StockWatchDrawing.TimeMapper(times) : null;
         }
 
         // ---- panes
@@ -1310,6 +1104,17 @@
          * Several charts on a page (R7, N5): this chart draws only its first `limit` indicators and its legend says why
          * (`note`). Nothing is removed or saved differently; a higher limit draws the rest again.
          */
+        /** Band, cloud and zone fills off (a chart that isn't active, R7), redrawing only indicators that have them. */
+        setFillsOff(off) {
+            const next = Boolean(off);
+            if (next === Boolean(this.fillsOff)) return;
+            this.fillsOff = next;
+            this.indicators.forEach(config => {
+                const definition = this.definition(config.type);
+                if (definition?.fills?.length || definition?.zones) this.renderIndicator(config);
+            });
+        }
+
         setRenderLimit(limit, note = '') {
             const next = Number.isFinite(limit) ? Math.max(0, limit) : Infinity;
             if (next === this.renderLimit && note === this.renderLimitNote) return;
@@ -1355,7 +1160,7 @@
             };
 
             // Fills first, so lines draw on top of them.
-            (definition.fills || []).forEach((fill, index) => {
+            (this.fillsOff ? [] : definition.fills || []).forEach((fill, index) => {
                 const style = this.fillStyle(config, fill, index);
                 const upper = byKey.get(fill.upper);
                 const lower = byKey.get(fill.lower);
@@ -1385,7 +1190,7 @@
                 const upperZone = Number(values[zones.upperInput]);
                 const lowerZone = Number(values[zones.lowerInput]);
                 const valueSeries = byKey.get(definition.outputs[0].key);
-                if (valueSeries && finite(upperZone) && finite(lowerZone) && config.zoneBackground !== false) {
+                if (valueSeries && finite(upperZone) && finite(lowerZone) && config.zoneBackground !== false && !this.fillsOff) {
                     const band = this.chart.addCustomSeries(new BandFillView(), {
                         fillColor: themed('rgba(167,139,250,0.08)'), priceLineVisible: false, lastValueVisible: false, ...scaleOptions
                     }, paneIndex);
@@ -1586,8 +1391,20 @@
             const values = this.legendHost.querySelector('[data-price-values]');
             if (!this.priceInfo || !title || !values) return;
             const info = this.priceInfo(param) || {};
-            title.textContent = info.title || '';
-            values.replaceChildren(...(info.values || []).map(item => {
+            setText(title, info.title || '');
+            const items = info.values || [];
+            const nodes = values.children;
+            // The same rows as last time (the usual case): edit them in place, see setText.
+            if (nodes.length === items.length && items.every((item, index) => nodes[index].childElementCount === (item.label ? 2 : 1))) {
+                items.forEach((item, index) => {
+                    const node = nodes[index];
+                    if (item.label) setText(node.firstElementChild, item.label);
+                    setText(node.lastElementChild, item.value);
+                    setColor(node.lastElementChild, item.color);
+                });
+                return;
+            }
+            values.replaceChildren(...items.map(item => {
                 const node = element('span', {className: 'ind-legend-value', children: [
                     item.label ? element('span', {className: 'ind-legend-key', text: item.label}) : null,
                     element('span', {text: item.value})]});
@@ -1638,11 +1455,6 @@
             row.append(name, values, controls);
             if (config.error) row.append(element('span', {className: 'ind-legend-error', text: config.error}));
             else if (config.visible && this.awaitsVolume(config)) row.append(element('span', {className: 'ind-legend-note', text: i18n.t('ind.status.volumeOff')}));
-            // In candle replay values that could change with later bars are recalculated when the replay rests.
-            else if (config.visible && this.replayDay
-                    && (this.views.has(config.id) ? this.views.get(config.id).causal !== true : !this.loading)) {
-                row.append(element('span', {className: 'ind-legend-note', text: i18n.t('replay.updatesWhenPaused')}));
-            }
             else if (this.loading && !this.views.has(config.id)) row.append(element('span', {className: 'ind-legend-loading', text: i18n.t('ind.status.loading')}));
             return row;
         }
@@ -1655,22 +1467,35 @@
                     .find(node => node.dataset.indicator === config.id)?.querySelector('.ind-legend-values');
                 const visuals = this.visuals.get(config.id);
                 if (!row) return;
-                if (!visuals || !config.visible) { row.replaceChildren(); return; }
+                if (!visuals || !config.visible) { if (row.firstChild) row.replaceChildren(); return; }
                 const definition = this.definition(config.type);
-                const spans = [];
+                const items = [];
                 (definition?.outputs || []).forEach(spec => {
                     const series = visuals.outputs.get(spec.key);
                     if (!series || spec.style === 'MARKERS') return;
                     const value = this.seriesValue(series, param);
                     const priced = this.slotOf(config) === 'price' && definition.placement !== 'PANEL';
-                    spans.push(element('span', {className: 'ind-legend-value', text: formatValue(value, priced ? v => this.formatPrice(v) : null),
-                        attrs: {title: this.outputLabel(config.type, spec.key)}}));
-                    spans[spans.length - 1].style.color = themed(this.outputStyle(config, spec).color);
+                    items.push({text: formatValue(value, priced ? v => this.formatPrice(v) : null),
+                        title: this.outputLabel(config.type, spec.key), color: themed(this.outputStyle(config, spec).color)});
                 });
-                row.replaceChildren(...spans);
+                const nodes = row.children;
+                if (nodes.length === items.length) {
+                    items.forEach((item, index) => {
+                        const node = nodes[index];
+                        setText(node, item.text);
+                        if (node.title !== item.title) node.title = item.title;
+                        setColor(node, item.color);
+                    });
+                    return;
+                }
+                row.replaceChildren(...items.map(item => {
+                    const node = element('span', {className: 'ind-legend-value', text: item.text, attrs: {title: item.title}});
+                    node.style.color = item.color;
+                    return node;
+                }));
             });
             const volume = this.legendHost.querySelector('[data-volume-value]');
-            if (volume && this.volumeSeries) volume.textContent = formatValue(this.seriesValue(this.volumeSeries, param));
+            if (volume && this.volumeSeries) setText(volume, formatValue(this.seriesValue(this.volumeSeries, param)));
             this.onLegendValues?.(param);
             // Also when data or indicators change, so a data window opened from the saved layout is filled at once.
             this.updateDataWindow();
@@ -1682,7 +1507,14 @@
          */
         showValuesAt(time) {
             const day = time == null ? NaN : chartDay(time);
-            this.crosshair = Number.isFinite(day) ? {time, seriesData: {get: series => itemOnDay(series.data(), day)}} : null;
+            // The bar's place on the time scale, so each series is read at it instead of being copied (data()) per frame.
+            let index = null;
+            if (Number.isFinite(day)) {
+                try { index = this.chart.timeScale().timeToIndex?.(time, false) ?? null; } catch (error) { index = null; }
+            }
+            this.crosshair = Number.isFinite(day) ? {time, seriesData: {get: series => (index !== null && typeof series.dataByIndex === 'function'
+                ? series.dataByIndex(index) ?? undefined
+                : itemOnDay(series.data(), day))}} : null;
             this.updateLegendValues();
         }
 
@@ -1700,6 +1532,19 @@
         }
 
         positionLegends() {
+            this.placeLegends();
+            // Lightweight Charts lays out panes it has just added or resized on its next frame, and the stage keeps its
+            // size, so nothing else would move the legends: without this, a new RSI or MACD legend stays on the price pane.
+            if (this.legendFrame || typeof window.requestAnimationFrame !== 'function') return;
+            this.legendFrame = window.requestAnimationFrame(() => {
+                this.legendFrame = window.requestAnimationFrame(() => {
+                    this.legendFrame = null;
+                    if (this.legendHost.isConnected) this.placeLegends();
+                });
+            });
+        }
+
+        placeLegends() {
             const panes = this.chart.panes();
             const stageRect = this.stage.getBoundingClientRect();
             this.slots.forEach((slot, index) => {
@@ -2190,18 +2035,24 @@
         scheduleSave() {
             if (this.readOnly) return;
             window.clearTimeout(this.saveTimer);
-            this.saveTimer = window.setTimeout(() => this.saveLayout(), 900);
+            this.saveTimer = window.setTimeout(() => {
+                this.saveTimer = null;
+                void this.saveLayout();
+            }, 900);
         }
 
         /** Saves the layout with the account; resolves to whether the server took it (a share link needs it there). */
-        async saveLayout() {
+        async saveLayout({keepalive = false} = {}) {
             if (this.readOnly) return false;
             window.clearTimeout(this.saveTimer);
+            this.saveTimer = null;
             const payload = JSON.stringify(this.snapshot());
             writeLocal(`stockwatch:chart-layout:v1:${this.scope}`, JSON.parse(payload));
             try {
+                // Browsers cap keepalive bodies at 64 KB; a bigger layout is still kept in this browser.
                 const response = await fetch(`/api/chart-state/layouts/${this.scope}`, {method: 'PUT', credentials: 'same-origin',
-                    headers: {'Content-Type': 'application/json', ...csrfHeaders()}, body: payload});
+                    headers: {'Content-Type': 'application/json', ...csrfHeaders()}, body: payload,
+                    keepalive: keepalive && payload.length < 60000});
                 return response.ok;
             } catch (error) {
                 return false; /* kept in this browser */
@@ -2317,9 +2168,11 @@
         }
 
         destroy() {
+            window.removeEventListener('pagehide', this.onPageHide);
             this.chart.unsubscribeCrosshairMove(this.onCrosshair);
             this.chart.timeScale().unsubscribeVisibleLogicalRangeChange(this.onVisibleRange);
             this.resizeObserver?.disconnect();
+            if (this.legendFrame) window.cancelAnimationFrame(this.legendFrame);
             window.removeEventListener('stockwatch:themechange', this.onTheme);
             this.legendHost.remove();
             this.dataWindow?.remove();

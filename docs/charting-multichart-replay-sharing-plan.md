@@ -3,6 +3,14 @@
 Date: 2026-11-30 · Status: **final plan, not built.** It went through a draft, two independent review rounds against
 the code (29 findings in round 1, 13 in round 2, all applied) and the user's decisions. Read from `main` at 419c9ed.
 
+> **Update 2026-12-12: candle replay was removed.** Replay was built (PRs 4–6 and the replay part of PR 11) and then
+> taken out at the user's request in the PR that finished multi-chart: the client, `ReplayController`,
+> `ReplayService`, the replay overlays, the `asOf` parameters on candles, splits and chart-indicators, and the
+> `charts.replay.enabled` flag. The replay sections of this plan stay as the design record. Shared charts keep the
+> as-of pieces they use: `CandleCompletionService.asOfCutoff`, `ChartTechnicalIndicatorService.calculateAsOf`,
+> `ProviderPolicy.STORED_ONLY`, `SecurityInputValidator.requireChartInterval` and the cut table test
+> (`AsOfCutoffsTest` with `src/test/resources/as-of-cutoffs.json`).
+
 Path shorthands: `js/` = `src/main/resources/static/js/`, `tpl/` = `src/main/resources/templates/`,
 `java/` = `src/main/java/org/example/stockwatch247/`, `db/` = `src/main/resources/db/migration/`.
 **(assumption)** marks anything not confirmed in code or on the web.
@@ -517,6 +525,29 @@ thread but a 28 ms frame interval on Iris Xe (`docs/tradingview-chart-parity-imp
 | Snapshot | composite ≤ 4,096 px on its longer side and ≤ 16 M pixels; intermediate canvases released | node test |
 | 2×2 and 1 + 2 (PR 12) | only if D·W·M meets the frame gate with 25% headroom | the same harness |
 
+*Results (2026-12-12, after the fixes below).* Headed Edge with the GPU on the development laptop, on mains power,
+1440 × 1000, dark theme; every slot carries volume and 5 indicators; crosshair and time links on; frame intervals in ms,
+best of the runs:
+
+| Layout | Pan p50 / p90 | Crosshair sweep across all slots p50 / p90 | Before the fixes (pan · sweep) |
+|---|---|---|---|
+| 1 chart | 16.7 / 16.7 | 16.7 / 16.8 | 16.7 / 33.4 · not measured |
+| 2 side by side (chart 2 weekly) | 16.7 / 16.8 | 16.7 / 16.8 | 33.2 / 66.7–83.2 · 33.3 / 50 |
+| D·W·M | 16.7 / 16.8 | 16.7 / 16.8 | 49.9 / 66.5 · 33.3 / 50 |
+
+The fixes, found with CPU profiles and a style-invalidation trace:
+- Drawing hit tests read each pane's size from its last paint instead of `clientWidth`/`clientHeight`, which forced a
+  layout for every drawing pane on every pointer move, and skip panes without drawings (`js/chart-drawing-core.js`).
+- Legend values are edited in place. Rebuilding their spans on every crosshair move made the browser re-check the
+  page's `body:has(...)` rules and restyle all ~2,400 elements each frame; now it restyles about 7. The legend layer
+  also has `contain: strict` (`js/chart-indicators.js`, `css/chart-workbench.css`).
+- The crosshair link pauses while a chart is dragged; the time link still moves the other charts
+  (`js/stock-multi-chart.js`).
+
+Open time: 229 ms for one chart and 1,741 ms for two (both under 2.5 s). Not measured: the Iris Xe reference machine,
+the software-raster proxy and the 4× CPU throttle runs; the gate run was stopped at the user's request once these
+results were in.
+
 **Server load:**
 
 | Action | Requests | Provider impact |
@@ -873,9 +904,9 @@ Sizes: S < 300 changed lines, M 300–900, L 900–2,000, XL > 2,000 (mostly mov
 | 7 | Share server | V111; `ChartShareService`; `UsListings`; owner API; header-token viewer API; `STORED_ONLY`; in-memory view counts; `LogSafePaths`; cleanup; tests | Medium | M |
 | 8 | Share UI and viewer | Dialog (US-only message; stops on a failed `saveLayout()`); Settings list; `/shared-chart` shell with fragment token and the sign-in round trip (no API call while anonymous, no CSRF meta); `SecurityConfig` request cache skipping `/api/**` and 401 entry point for `/api/shared-chart/**` (N1); token cleared on sign-out in `app-navigation.js`; read-only instance; headers; CSP allowlist; Copy to my charts; browser checks; `charts.sharing.enabled` on | Medium-high | L |
 | 9 | Multi-chart A | `chart-layout.js`: the slot `<template>` with `data-part` (moved here from 2b, where one chart needed none); 2h and 2v; activation and flush; retargeting; slot headers; symbol and interval links; scopes and multi-scope GET; `refresh=background`; hard caps, over-cap loading and degraded slots (N5); phone mode; **replay collapse to slot 1, never saved** (R4, N4) | High | L |
-| 10 | Multi-chart B | `chart-sync.js` (crosshair with `showValuesAt`, time link); **D·W·M view**; date-range link; frame-interval, software-raster and CPU gates; `charts.multi.enabled` on | Medium | M |
-| 11 | Cross-feature | Replay across the layout: one D, partial higher-interval bars from `reveal`, collapse removed; share layouts with 2–3 slots; composite image | Medium | M |
-| 12 | Wider grids | 2×2 and 1 + 2, only if D·W·M passes §6 with 25% headroom; optional overlays on every slot | Medium | M |
+| 10 | Multi-chart B | `chart-sync.js` (crosshair with `showValuesAt`, time link); **D·W·M view**; date-range link; frame-interval, software-raster and CPU gates; `charts.multi.enabled` on. *As built:* slots that are not active lose band and cloud fills but keep volume: folding the volume pane made the price pane jump on every activation. The first frame measurements failed for 2 charts and D·W·M; three fixes brought them to the single-chart figures (§6 results) | Medium | M |
+| 11 | Cross-feature | Replay across the layout: one D, partial higher-interval bars from `reveal`, collapse removed; share layouts with 2–3 slots; composite image. *As built (with 10 in one PR):* share links carry the whole layout (2–3 charts), the camera makes one image of every chart, and the layout is saved when the page closes (a keepalive request). Replay across the layout was built and then removed with candle replay (top note) | Medium | M |
+| 12 | Wider grids | 2×2 and 1 + 2, only if D·W·M passes §6 with 25% headroom; optional overlays on every slot. *Not built:* D·W·M now holds 60 fps on the development laptop, where frames are capped by the display, so the 25% headroom has to be shown on the weak-GPU reference machine first | Medium | M |
 
 **Why this order:**
 - The user chose replay first.

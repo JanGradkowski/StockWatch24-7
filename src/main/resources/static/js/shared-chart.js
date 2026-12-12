@@ -288,6 +288,8 @@
       renderHeader(view);
       show('sharedChartContent');
       const slots = Array.isArray(view.slots) ? view.slots : [];
+      // Charts shared side by side (or as D·W·M) stay side by side where the screen is wide enough.
+      $('sharedChartSlots').dataset.kind = ['2h', '2v', 'dwm'].includes(view.kind) ? view.kind : '1';
       for (let index = 0; index < slots.length; index++) {
         const stillSignedIn = await mountSlot(slots[index], index, slots.length, view.asOf);
         if (!stillSignedIn) {

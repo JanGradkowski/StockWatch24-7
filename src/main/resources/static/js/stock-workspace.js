@@ -123,21 +123,8 @@
   let historicalCandlestickCardHovered = false;
   let historicalCandlestickCardHideTimer = null;
   let currentInterval = '1d';
-  // Candle replay: the day the chart stands on (an ISO date) while stock-replay.js replays it; null for the live chart.
-  let replayAsOf = null;
-  // Signal overlays in candle replay (plan §8 rows 11-15): candlestick signals and harmonic formations as of the day the
-  // replay last rested on; Elliott waves as of the day the user asked for them. Both stay while playing forward (they
-  // read nothing after their day) and go when a step back passes them.
-  let replayOverlayDay = null;
-  let replayElliottDay = null;
-  let replayRestingDay = null;
-  let replayPlaying = false;
-  let replayOverlayTimer = null;
-  let stockReplay = null;
   // Several charts on the page (charts.multi.enabled); null while that is off.
   let stockMultiChart = null;
-  let lastChartLoadError = null;
-  let replayRestoresVolumeProfile = false;
   let pendingStockDemoTradeSide = 'BUY';
   let stockDemoTradeSizeMode = 'none';
   let pendingStockDemoTradeRequestId = null;
@@ -177,47 +164,16 @@
     return {from: Number(candles[first].timestamp), to: Number(candles[last].timestamp)};
   }
 
-  function loadPatternRange(family, interval, status = null) {
+  function loadPatternRange(family, interval) {
     patternRangeLoader ||= new PatternRangeLoader(encodedTicker);
-    const asOf = !replayAsOf ? null : (['waves', 'candidates'].includes(family) ? replayElliottDay : replayOverlayDay);
-    return patternRangeLoader.load(family, interval, visiblePatternRange(), asOf ? {
-      asOf,
-      onAnalysing: () => { if (status) setOverlayStatus(status, i18n.t('replay.analysing'), asOf); }
-    } : undefined);
-  }
-
-  /** An overlay's status line; in candle replay it says which day the overlay stands on. */
-  function setOverlayStatus(status, text, day = null) {
-    status.dataset.text = text;
-    status.dataset.replayDay = day || '';
-    status.textContent = replayStatusText(text, day);
-    status.dataset.rendered = status.textContent;
-  }
-
-  function replayStatusText(text, day) {
-    // An empty line stays empty: the overlay is off or not loaded.
-    if (!day || !replayAsOf || !text) return text;
-    const date = i18n.date(Date.parse(`${day}T00:00:00Z`), {year: 'numeric', month: 'short', day: 'numeric', timeZone: 'UTC'});
-    const parts = [i18n.t('replay.asOf', date)];
-    if (replayPlaying) parts.push(i18n.t('replay.updatesWhenPaused'));
-    return `${parts.join(' · ')} · ${text}`;
-  }
-
-  function retagOverlayStatuses() {
-    ['candlestickOverlayStatus', 'elliottOverlayStatus', 'harmonicOverlayStatus'].forEach(id => {
-      const status = document.getElementById(id);
-      // Only a line this page wrote last; another writer (the hierarchy's progress, a cleared toggle) keeps its text.
-      if (!status?.dataset.replayDay || status.textContent !== status.dataset.rendered) return;
-      status.textContent = replayStatusText(status.dataset.text || '', status.dataset.replayDay);
-      status.dataset.rendered = status.textContent;
-    });
+    return patternRangeLoader.load(family, interval, visiblePatternRange());
   }
 
   function schedulePatternRangeRefresh() {
     clearTimeout(patternRangeTimer);
     patternRangeTimer = setTimeout(() => {
       const range = visiblePatternRange();
-      if (!range || candleStore.fetching || (replayAsOf && !replayOverlayDay && !replayElliottDay)) return;
+      if (!range || candleStore.fetching) return;
       const signature = `${currentInterval}:${range.from}:${range.to}`;
       if (signature === patternRangeSignature) return;
       patternRangeSignature = signature;
@@ -420,9 +376,9 @@
   }
 
   async function showDateRange(preset) {
-    // Another chart is active: it loads its own history and moves its own view.
-    if (activeChart() !== chartView) {
-      await stockMultiChart.showDateRange(preset);
+    // Another chart is active, or the charts share dates: the layout moves them, each loading its own history.
+    if (stockMultiChart?.handlesDates()) {
+      await stockMultiChart.showDateRange(preset, ensureHistoryFrom);
       return;
     }
     if (!candleStore.bars().length) return;
@@ -476,8 +432,8 @@
     event.preventDefault();
     const value = document.getElementById('goToDateInput').value;
     const seconds = Date.parse(`${value}T00:00:00Z`) / 1000;
-    if (Number.isFinite(seconds) && activeChart() !== chartView) {
-      if (await stockMultiChart.goToDate(seconds)) showChartStatus(i18n.t('sw.dateBeforeHistory'));
+    if (Number.isFinite(seconds) && stockMultiChart?.handlesDates()) {
+      if (await stockMultiChart.goToDate(seconds, ensureHistoryFrom)) showChartStatus(i18n.t('sw.dateBeforeHistory'));
       return;
     }
     if (!Number.isFinite(seconds) || !candleStore.bars().length) return;
@@ -493,20 +449,22 @@
 
   // ---- screenshot, full screen, data window
 
-  // The image is of the active chart.
+  // The image is of every chart on screen, laid out as they are; one chart gives an image of that chart.
+  function chartImage() {
+    return stockMultiChart?.layoutImage?.() || {canvas: activeChart().imageCanvas(), name: activeChart().imageName()};
+  }
+
   function downloadChartImage() {
-    const target = activeChart();
-    const canvas = target.imageCanvas();
-    if (canvas) StockWatchChartSnapshot.download(canvas, target.imageName());
+    const {canvas, name} = chartImage();
+    if (canvas) StockWatchChartSnapshot.download(canvas, name);
   }
 
   // Runs inside the click, so Safari still counts the clipboard write as the user's own action.
   function copyChartImage() {
-    const target = activeChart();
-    const canvas = target.imageCanvas();
+    const {canvas, name} = chartImage();
     if (!canvas) return;
     const fallBack = () => {
-      StockWatchChartSnapshot.download(canvas, target.imageName());
+      StockWatchChartSnapshot.download(canvas, name);
       showChartStatus(i18n.t('sw.snapshot.copyFallback'));
     };
     if (!StockWatchChartSnapshot.canCopy()) {
@@ -584,8 +542,7 @@
   async function loadSplitMarkers(interval) {
     let splits = [];
     try {
-      const asOf = replayAsOf ? `&asOf=${encodeURIComponent(replayAsOf)}` : '';
-      const response = await fetch(`/api/stocks/${encodedTicker}/splits?interval=${encodeURIComponent(interval)}${asOf}`);
+      const response = await fetch(`/api/stocks/${encodedTicker}/splits?interval=${encodeURIComponent(interval)}`);
       if (response.ok) splits = await response.json();
     } catch (ignored) {
       // Markers are optional context; the chart works without them.
@@ -649,152 +606,6 @@
     if (typeof extras.chartType === 'string') setChartType(extras.chartType, false);
     updateStageHeight();
     updateChartSizeReset();
-  }
-
-  // ---- candle replay (stock-replay.js runs it; docs/charting-multichart-replay-sharing-plan.md §2.4, §5, §8)
-
-  /** The chart as it stood at the end of `day`: candles, splits and indicators that were complete by then. */
-  async function loadChartAsOf(day) {
-    if (!replayAsOf) resetReplayOverlays();
-    forgetOverlaysAfter(day);
-    replayAsOf = day;
-    const loaded = await loadChartData(currentInterval);
-    if (!loaded) throw new Error(lastChartLoadError || i18n.t('sw.chartLoadFailed'));
-  }
-
-  /** A step moved the replay's day: older pages and splits are asked for as of it, and the header shows its close. */
-  function replayDayChanged(day) {
-    forgetOverlaysAfter(day);
-    replayAsOf = day;
-    updatePriceHeaderFromLatestCandle();
-  }
-
-  /**
-   * The replay bar moved (stock-replay.js, on every state change): overlays as of a later day than the chart now
-   * stands on go at once; candlestick signals and harmonic formations load as of the day the replay rests on, once it
-   * has rested there a moment, so stepping by hand doesn't start a scan per candle.
-   */
-  function replayOverlaysAt(day, state) {
-    if (!replayAsOf || !day) return;
-    const playing = state === 'playing';
-    const playingChanged = playing !== replayPlaying;
-    replayPlaying = playing;
-    let passed = false;
-    if (replayOverlayDay && replayOverlayDay > day) { replayOverlayDay = null; passed = true; }
-    if (replayElliottDay && replayElliottDay > day) { replayElliottDay = null; passed = true; }
-    if (passed) {
-      // Cleared now; the day stepped back to loads only once the replay has rested on it (no scan per step back).
-      replayRestingDay = null;
-      void refreshHistoricalCandlestickOverlay(currentInterval);
-      void refreshHarmonicOverlays(currentInterval);
-      void refreshHistoricalElliottOverlays(currentInterval);
-    }
-    const resting = ['paused', 'ended'].includes(state) ? day : null;
-    if (resting !== replayRestingDay) {
-      replayRestingDay = resting;
-      clearTimeout(replayOverlayTimer);
-      if (resting && resting !== replayOverlayDay && (historicalCandlestickOverlayEnabled || harmonicOverlaysEnabled)) {
-        replayOverlayTimer = setTimeout(() => {
-          if (!replayAsOf || replayRestingDay !== resting) return;
-          replayOverlayDay = resting;
-          patternRangeSignature = null;
-          void refreshHistoricalCandlestickOverlay(currentInterval);
-          void refreshHarmonicOverlays(currentInterval);
-        }, 1200);
-      }
-    }
-    if (!passed && playingChanged) retagOverlayStatuses();
-    updateReplayAnalyseWaves();
-  }
-
-  /**
-   * Overlays found as of a later day than `day` read candles the chart no longer shows: forgotten before the chart
-   * moves back (a jump redraws the overlays while it loads, before the bar's next state).
-   */
-  function forgetOverlaysAfter(day) {
-    if (replayOverlayDay && replayOverlayDay > day) replayOverlayDay = null;
-    if (replayElliottDay && replayElliottDay > day) replayElliottDay = null;
-  }
-
-  /** "Analyse waves at this candle": Elliott counts as of the day the replay rests on, only when asked (they are slow). */
-  function updateReplayAnalyseWaves() {
-    const button = document.getElementById('replayAnalyseWaves');
-    if (!button) return;
-    button.hidden = !(replayAsOf && replayRestingDay && replayRestingDay !== replayElliottDay
-            && (elliottOverlaysEnabled || elliottSubwavesEnabled));
-  }
-
-  function analyseReplayWaves() {
-    if (!replayAsOf || !replayRestingDay) return;
-    replayElliottDay = replayRestingDay;
-    updateReplayAnalyseWaves();
-    void refreshHistoricalElliottOverlays(currentInterval);
-  }
-
-  function resetReplayOverlays() {
-    clearTimeout(replayOverlayTimer);
-    replayOverlayDay = null;
-    replayElliottDay = null;
-    replayRestingDay = null;
-    replayPlaying = false;
-    patternRangeLoader?.reset();
-    patternRangeSignature = null;
-    updateReplayAnalyseWaves();
-  }
-
-  async function returnToLiveChart() {
-    replayAsOf = null;
-    resetReplayOverlays();
-    await loadChartData(currentInterval);
-    if (replayRestoresVolumeProfile) {
-      replayRestoresVolumeProfile = false;
-      await toggleAnchoredVolumeProfile();
-    }
-    updatePriceHeaderFromLatestCandle();
-  }
-
-  /**
-   * While replaying, analysis that would show later prices is set aside: the side panel and the Ticker alerts tab
-   * show a placeholder, and the anchored volume profile is switched off until replay ends.
-   */
-  function setReplayAside(active) {
-    stockMultiChart?.setReplaying(active);
-    document.querySelector('.stock-page')?.classList.toggle('is-candle-replay', active);
-    document.body.classList.toggle('is-candle-replay', active);
-    document.querySelectorAll('#technicalAnalysisWorkspacePanel, #tickerAlertsWorkspacePanel').forEach(panel => {
-      panel.querySelector(':scope > .candle-replay-placeholder')?.remove();
-      if (!active) return;
-      const note = document.createElement('p');
-      note.className = 'candle-replay-placeholder';
-      note.textContent = i18n.t('replay.analysisHidden');
-      panel.prepend(note);
-    });
-    if (active && anchoredVolumeProfileEnabled) {
-      replayRestoresVolumeProfile = true;
-      disableAnchoredVolumeProfile();
-    }
-  }
-
-  function createStockReplay() {
-    if (typeof StockWatchStockReplay === 'undefined') return null;
-    return StockWatchStockReplay.create({
-      symbol: ticker,
-      chartView,
-      store: candleStore,
-      headers: secureJsonHeaders,
-      interval: () => currentInterval,
-      alerts: typeof StockWatchChartAlerts === 'undefined' ? null : StockWatchChartAlerts,
-      load: loadChartAsOf,
-      live: returnToLiveChart,
-      dayChanged: replayDayChanged,
-      reloadSplits: () => loadSplitMarkers(currentInterval),
-      setAside: setReplayAside,
-      overlaysAt: replayOverlaysAt,
-      status: showChartStatus,
-      // Off while replaying, each with "Not available in candle replay". The signal overlays stay: they load as of
-      // the replay day.
-      disable: '#anchoredVolumeProfileToggle, #chartAlertsButton, [data-stock-demo-trade], [data-assistant-toggle]'
-    });
   }
 
   // The chart the toolbar acts on: chart 1, or with several charts the active one.
@@ -1007,7 +818,6 @@
         lastValueVisible: false,
         priceLineVisible: false
       });
-      document.getElementById('replayAnalyseWaves')?.addEventListener('click', analyseReplayWaves);
       createDrawingManager();
       createIndicatorManager();
       if (typeof StockWatchChartAlerts !== 'undefined') {
@@ -1067,10 +877,8 @@
     }
   }
 
-  /** Loads the newest candles, or in candle replay those complete at the end of replayAsOf. True once drawn. */
   async function loadChartData(interval) {
     const requestId = ++chartRequestSequence;
-    lastChartLoadError = null;
     if (chartLoadController) chartLoadController.abort();
     chartLoadController = new AbortController();
     candleStore.reset();
@@ -1098,24 +906,18 @@
       document.querySelector('.ticker-name').nextElementSibling.innerText =
               i18n.t(`sw.loadingData.${apiIntervalEnum(interval)}`);
 
-      const asOf = replayAsOf ? `&asOf=${encodeURIComponent(replayAsOf)}` : '';
-      const response = await fetch(`/api/stocks/${encodedTicker}/candles?interval=${encodeURIComponent(interval)}&limit=${INITIAL_CANDLE_LIMIT}${asOf}`, {
+      const response = await fetch(`/api/stocks/${encodedTicker}/candles?interval=${encodeURIComponent(interval)}&limit=${INITIAL_CANDLE_LIMIT}`, {
         signal: chartLoadController.signal
       });
-      if (!response.ok) {
-        // A replay day outside the stored history gets a message naming the range.
-        const body = await response.json().catch(() => ({}));
-        lastChartLoadError = response.status === 400 && typeof body.error === 'string' ? body.error : null;
-        throw new Error("HTTP error");
-      }
+      if (!response.ok) throw new Error("HTTP error");
       const page = normaliseCandlePage(await response.json());
-      if (requestId !== chartRequestSequence || currentInterval !== interval) return false;
+      if (requestId !== chartRequestSequence || currentInterval !== interval) return;
       const data = page.candles;
 
       if (!data || data.length === 0) {
         document.querySelector('.ticker-name').nextElementSibling.innerText = page.failureMessage || i18n.t('sw.noHistoricalData');
         candleStore.hasMore = false;
-        return false;
+        return;
       }
 
       candleStore.cursor = page.nextCursor ?? data[0].timestamp;
@@ -1143,13 +945,11 @@
         await requestAnchoredVolumeProfile(
                 candleStore.bars()[candleStore.bars().length - 1].timestamp);
       }
-      return true;
 
     } catch (err) {
-      if (err.name === 'AbortError') return false;
+      if (err.name === 'AbortError') return;
       console.error("Data load error:", err);
       document.querySelector('.ticker-name').nextElementSibling.innerText = i18n.t('sw.chartLoadFailed');
-      return false;
     } finally {
       if (requestId === chartRequestSequence) {
         candleStore.fetching = false;
@@ -1166,8 +966,7 @@
     let pageAdvanced = false;
 
     try {
-      const asOf = replayAsOf ? `&asOf=${encodeURIComponent(replayAsOf)}` : '';
-      const response = await fetch(`/api/stocks/${encodedTicker}/candles?interval=${encodeURIComponent(requestedInterval)}&before=${encodeURIComponent(requestedCursor)}&limit=${HISTORY_PAGE_LIMIT}${asOf}`);
+      const response = await fetch(`/api/stocks/${encodedTicker}/candles?interval=${encodeURIComponent(requestedInterval)}&before=${encodeURIComponent(requestedCursor)}&limit=${HISTORY_PAGE_LIMIT}`);
       if (!response.ok) throw new Error("HTTP error");
       const page = normaliseCandlePage(await response.json());
       if (currentInterval !== requestedInterval || candleStore.cursor !== requestedCursor) return;
@@ -1294,24 +1093,13 @@
     const requestId = ++elliottRequestSequence;
     const status = document.getElementById('elliottOverlayStatus');
     status.classList.remove('error', 'warning');
-    // In candle replay Elliott waves are counted only on request ("Analyse waves at this candle"), as of that day.
-    if (replayAsOf && !replayElliottDay) {
-      patternRangeLoader?.cancel('waves');
-      patternRangeLoader?.cancel('candidates');
-      elliottHierarchyOverlay?.request?.abort();
-      clearElliottOverlays();
-      setOverlayStatus(status, '');
-      updateReplayAnalyseWaves();
-      return;
-    }
-    const elliottDay = replayAsOf ? replayElliottDay : null;
     const nativeEnabled = elliottOverlaysEnabled && ['1d', '1wk', '1mo'].includes(interval);
     const subwavesEnabled = elliottSubwavesEnabled && ['1d', '1wk'].includes(interval);
     if (!nativeEnabled && !subwavesEnabled) {
       patternRangeLoader?.cancel('waves');
       patternRangeLoader?.cancel('candidates');
       clearElliottOverlays();
-      setOverlayStatus(status, '', elliottDay);
+      status.textContent = '';
       return;
     }
     if (!subwavesEnabled) clearElliottSubwaveOverlays();
@@ -1321,32 +1109,30 @@
       clearIndependentElliottOverlays();
     }
 
-    setOverlayStatus(status, nativeEnabled && subwavesEnabled
+    status.textContent = nativeEnabled && subwavesEnabled
             ? i18n.t('sw.elliott.analysingBoth')
-            : i18n.t(nativeEnabled ? 'sw.elliott.analysingNative' : 'sw.elliott.buildingSubwaves'), elliottDay);
+            : i18n.t(nativeEnabled ? 'sw.elliott.analysingNative' : 'sw.elliott.buildingSubwaves');
     try {
       const cardInterval = interval === '1d' ? 'DAILY' : (interval === '1wk' ? 'WEEKLY' : 'MONTHLY');
       const hierarchyPromise = subwavesEnabled
-              ? elliottHierarchyOverlay?.showInterval(interval, {replayDay: elliottDay}) || Promise.resolve(0)
+              ? elliottHierarchyOverlay?.showInterval(interval) || Promise.resolve(0)
               : Promise.resolve(0);
       const [history, cardResponse, subwaveCount, candidateHistory] = await Promise.all([
         nativeEnabled
-                ? loadPatternRange('waves', interval, status)
+                ? loadPatternRange('waves', interval)
                 : Promise.resolve({structures: []}),
-        // The signal cards follow today's counts (plan §8 row 13): none in candle replay.
-        nativeEnabled && !elliottDay
+        nativeEnabled
                 ? fetch(`/api/alerts/${encodedTicker}/elliott-cards?interval=${encodeURIComponent(cardInterval)}`)
                         .catch(() => null)
                 : Promise.resolve(null),
         hierarchyPromise,
         nativeEnabled
-                ? loadPatternRange('candidates', interval, status)
+                ? loadPatternRange('candidates', interval)
                 : Promise.resolve({candidates: []})
       ]);
       const cards = cardResponse?.ok ? await cardResponse.json() : [];
       const candidates = candidateHistory.candidates || [];
-      if (requestId !== elliottRequestSequence || currentInterval !== interval
-              || (replayAsOf ? replayElliottDay : null) !== elliottDay) return;
+      if (requestId !== elliottRequestSequence || currentInterval !== interval) return;
       clearIndependentElliottOverlays();
 
       elliottSignalCards = new Map((Array.isArray(cards) ? cards : []).map(card => [
@@ -1377,16 +1163,16 @@
       rebuildElliottHitTargets();
 
       if (uniqueStructures.length === 0) {
-        if (bestCandidate) { setOverlayStatus(status, candidateNotice.trim(), elliottDay); return; }
+        if (bestCandidate) { status.textContent = candidateNotice.trim(); return; }
         if (Number(subwaveCount) > 0) {
-          setOverlayStatus(status, `${i18n.plural(`sw.elliott.subwavesShown.${interval === '1d' ? 'DAILY' : 'WEEKLY'}`, Number(subwaveCount), subwaveCount)}${nativeEnabled ? i18n.t('sw.elliott.noIndependentSuffix') : ''}.`, elliottDay);
+          status.textContent = `${i18n.plural(`sw.elliott.subwavesShown.${interval === '1d' ? 'DAILY' : 'WEEKLY'}`, Number(subwaveCount), subwaveCount)}${nativeEnabled ? i18n.t('sw.elliott.noIndependentSuffix') : ''}.`;
           return;
         }
         if (!nativeEnabled) {
-          setOverlayStatus(status, i18n.t('sw.elliott.noSubwaves'), elliottDay);
+          status.textContent = i18n.t('sw.elliott.noSubwaves');
           return;
         }
-        setOverlayStatus(status, i18n.t('sw.elliott.noStructure'), elliottDay);
+        status.textContent = i18n.t('sw.elliott.noStructure');
         return;
       }
 
@@ -1410,12 +1196,13 @@
               ? ` ${i18n.plural(`sw.elliott.subwavesPlus.${interval === '1d' ? 'DAILY' : 'WEEKLY'}`, Number(subwaveCount), subwaveCount)}`
               : '';
       // Lead with the short summary; the status chip shows the rest when expanded.
-      setOverlayStatus(status, `${i18n.plural('sw.elliott.structuresOnChart', uniqueStructures.length, uniqueStructures.length, candleStore.bars().length)}${subwaveNotice}${qualityNotice}${warningNotice}${candidateNotice}`, elliottDay);
+      status.textContent = `${i18n.plural('sw.elliott.structuresOnChart', uniqueStructures.length, uniqueStructures.length, candleStore.bars().length)}${subwaveNotice}${qualityNotice}${warningNotice}`;
+      status.textContent += candidateNotice;
     } catch (error) {
       if (error.name === 'AbortError') return;
       if (requestId === elliottRequestSequence && currentInterval === interval) {
         status.classList.add('error');
-        setOverlayStatus(status, i18n.t('sw.elliott.unavailable'), elliottDay);
+        status.textContent = i18n.t('sw.elliott.unavailable');
       }
       console.warn('Elliott Wave overlay failed', error);
     }
@@ -1532,37 +1319,34 @@
     const requestId = ++harmonicRequestSequence;
     const status = document.getElementById('harmonicOverlayStatus');
     status.classList.remove('error', 'warning');
-    if (replayAsOf && !replayOverlayDay && replayRestingDay && harmonicOverlaysEnabled) replayOverlayDay = replayRestingDay;
-    if ((replayAsOf && !replayOverlayDay) || !harmonicOverlaysEnabled || !['1d', '1wk', '1mo'].includes(interval)) {
+    if (!harmonicOverlaysEnabled || !['1d', '1wk', '1mo'].includes(interval)) {
       patternRangeLoader?.cancel('harmonics');
       clearHarmonicOverlays();
-      setOverlayStatus(status, '');
+      status.textContent = '';
       return;
     }
-    const day = replayAsOf ? replayOverlayDay : null;
-    setOverlayStatus(status, i18n.t('sw.harmonic.scanning'), day);
+    status.textContent = i18n.t('sw.harmonic.scanning');
     try {
-      const history = await loadPatternRange('harmonics', interval, status);
-      if (requestId !== harmonicRequestSequence || currentInterval !== interval || !harmonicOverlaysEnabled
-              || (replayAsOf ? replayOverlayDay : null) !== day) return;
+      const history = await loadPatternRange('harmonics', interval);
+      if (requestId !== harmonicRequestSequence || currentInterval !== interval || !harmonicOverlaysEnabled) return;
       clearHarmonicOverlays();
       const formations = Array.isArray(history.formations) ? history.formations : [];
       harmonicFormationGroups(formations).forEach(renderHarmonicFormationGroup);
       rebuildHarmonicHitTargets();
       if (formations.length === 0) {
-        setOverlayStatus(status, i18n.t('sw.harmonic.none'), day);
+        status.textContent = i18n.t('sw.harmonic.none');
         return;
       }
       const bullish = formations.filter(formation => formation.direction === 'BULLISH').length;
       const bearish = formations.length - bullish;
       const minimumQuality = Math.min(...formations.map(formation => Number(formation.qualityScore) || 0));
       const maximumQuality = Math.max(...formations.map(formation => Number(formation.qualityScore) || 0));
-      setOverlayStatus(status, i18n.plural('sw.harmonic.shown', formations.length, formations.length, bullish, bearish, minimumQuality, maximumQuality), day);
+      status.textContent = i18n.plural('sw.harmonic.shown', formations.length, formations.length, bullish, bearish, minimumQuality, maximumQuality);
     } catch (error) {
       if (error.name === 'AbortError') return;
       if (requestId === harmonicRequestSequence && currentInterval === interval) {
         status.classList.add('error');
-        setOverlayStatus(status, i18n.t('sw.harmonic.unavailable'), day);
+        status.textContent = i18n.t('sw.harmonic.unavailable');
       }
       if (error.name !== 'AbortError') console.warn('Harmonic formations overlay failed', error);
     }
@@ -1888,7 +1672,7 @@
   }
 
   async function requestAnchoredVolumeProfile(anchorTimestamp) {
-    if (replayAsOf || !anchoredVolumeProfileEnabled
+    if (!anchoredVolumeProfileEnabled
             || !Number.isFinite(Number(anchorTimestamp))) return;
     const requestedInterval = currentInterval;
     const requestedAnchor = Number(anchorTimestamp);
@@ -2472,7 +2256,7 @@
   }
 
   function handleElliottWaveChartClick(param) {
-    if (replayAsOf || anchoredVolumeProfileEnabled || !param?.point || !elliottOverlaysEnabled) return;
+    if (anchoredVolumeProfileEnabled || !param?.point || !elliottOverlaysEnabled) return;
     const leg = nearestElliottLeg(param.point);
     if (leg) {
       showElliottWaveCard(leg.segment, param.point, true);
@@ -2893,16 +2677,6 @@
 
   function updatePriceHeaderFromLatestCandle() {
     const candles = candleStore.bars();
-    // In candle replay the header shows the close of the replay's newest candle, never today's quote.
-    if (replayAsOf) {
-      const latest = candleStore.last();
-      if (!latest) return;
-      const previous = candles.length > 1 ? candles[candles.length - 2].close : latest.open;
-      const changePercent = previous > 0 ? ((latest.close - previous) / previous) * 100 : 0;
-      const day = i18n.date(Date.parse(`${replayAsOf}T00:00:00Z`), {year: 'numeric', month: 'short', day: 'numeric', timeZone: 'UTC'});
-      renderQuoteHeader(i18n.t('sw.quote.lastClose'), latest.close, changePercent, i18n.t('replay.headerMeta', day));
-      return;
-    }
     if (liveQuote) {
       renderLiveQuote();
       return;
@@ -2947,7 +2721,7 @@
       // A stored candle is not a quote; the candle header already shows that close.
       if (update?.source === 'Twelve Data' && Number.isFinite(Number(update.price))) {
         liveQuote = update;
-        if (!replayAsOf) renderLiveQuote();
+        renderLiveQuote();
         if (update.marketOpen === false) next = LIVE_QUOTE_IDLE_MS;
       } else {
         next = LIVE_QUOTE_IDLE_MS;
@@ -2978,11 +2752,6 @@
     document.getElementById('int-1mo').classList.remove('active');
     document.getElementById(`int-${newInterval}`).classList.add('active');
 
-    // In candle replay the chart reloads as of the same day on the new interval.
-    if (stockReplay?.replaying()) {
-      await stockReplay.intervalChanged(newInterval);
-      return;
-    }
     await loadChartData(newInterval);
   }
 
@@ -3190,25 +2959,12 @@
     const requestId = ++historicalCandlestickOverlayRequestSequence;
     const status = document.getElementById('candlestickOverlayStatus');
     status.classList.remove('error', 'warning');
-    // Switched on while the replay rests on a day: load as of it now.
-    if (replayAsOf && !replayOverlayDay && replayRestingDay) replayOverlayDay = replayRestingDay;
-    if (replayAsOf && !replayOverlayDay) {
-      // In candle replay the signals load once the replay rests on a day; until then none are shown.
-      patternRangeLoader?.cancel('candles');
-      clearHistoricalCandlestickOverlayVisuals();
-      historicalCandlestickOverlayHistory = null;
-      historicalCandlestickOverlaySignals = [];
-      setOverlayStatus(status, '');
-      return;
-    }
-    const day = replayAsOf ? replayOverlayDay : null;
-    setOverlayStatus(status, i18n.t(`sw.candles.loading.${apiIntervalEnum(interval)}`), day);
+    status.textContent = i18n.t(`sw.candles.loading.${apiIntervalEnum(interval)}`);
     try {
-      const history = await loadPatternRange('candles', interval, status);
+      const history = await loadPatternRange('candles', interval);
       if (requestId !== historicalCandlestickOverlayRequestSequence
               || !historicalCandlestickOverlayEnabled
-              || currentInterval !== interval
-              || (replayAsOf ? replayOverlayDay : null) !== day) return;
+              || currentInterval !== interval) return;
       clearHistoricalCandlestickOverlayVisuals();
       historicalCandlestickOverlayHistory = history;
       historicalCandlestickOverlaySignals = Array.isArray(history.signals) ? history.signals : [];
@@ -3218,7 +2974,7 @@
       if (error.name === 'AbortError') return;
       if (requestId !== historicalCandlestickOverlayRequestSequence) return;
       status.classList.add('error');
-      setOverlayStatus(status, error.message || i18n.t('sw.candles.overlayFailed'), day);
+      status.textContent = error.message || i18n.t('sw.candles.overlayFailed');
       console.warn('Historical candlestick overlay failed', error);
     }
   }
@@ -3232,9 +2988,9 @@
     const olderNotice = loadedSignalCount < total
             ? i18n.plural('sw.candles.partlyLoaded', loadedSignalCount, loadedSignalCount)
             : i18n.t('sw.candles.allLoaded');
-    setOverlayStatus(document.getElementById('candlestickOverlayStatus'), total === 0
+    document.getElementById('candlestickOverlayStatus').textContent = total === 0
             ? i18n.t(`sw.candles.none.${apiIntervalEnum(currentInterval)}`)
-            : `${i18n.plural('sw.candles.shown', total, total)} ${olderNotice}`, replayAsOf ? replayOverlayDay : null);
+            : `${i18n.plural('sw.candles.shown', total, total)} ${olderNotice}`;
   }
 
   function clearHistoricalCandlestickOverlayVisuals() {
@@ -5083,8 +4839,7 @@
     button.addEventListener('click', () => togglePriceScale(button.dataset.chartScale));
   });
   document.querySelectorAll('[data-chart-icon]').forEach(button => {
-    const names = { data: 'dataWindow', camera: 'camera', fullscreen: 'fullscreen', draw: 'trendLine', replay: 'replay',
-      close: 'close', layout: 'chartLayout', play: 'play', stepBack: 'stepBack', stepForward: 'stepForward' };
+    const names = { data: 'dataWindow', camera: 'camera', fullscreen: 'fullscreen', draw: 'trendLine', layout: 'chartLayout' };
     if (typeof StockWatchDrawingIcons !== 'undefined') button.append(StockWatchDrawingIcons.icon(names[button.dataset.chartIcon], 16));
   });
   document.getElementById('goToDateForm').addEventListener('submit', goToDate);
@@ -5098,7 +4853,7 @@
       symbol: ticker,
       interval: () => currentInterval,
       chart: chartView,
-      inReplay: () => Boolean(chartView.replayDay),
+      layout: () => stockMultiChart?.shareLayout?.() || null,
       menu: document.getElementById('chartImageMenu')
     });
   }
@@ -5204,7 +4959,6 @@
 
   window.onload = async () => {
     await initCharts();
-    stockReplay = createStockReplay();
     stockMultiChart = createStockMultiChart();
     initializeResizableCharts();
     initializeStockWorkspaceTabs();

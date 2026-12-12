@@ -136,7 +136,7 @@ async function setup({layout = null} = {}) {
         BarSeries: 'Bar', BaselineSeries: 'Baseline', LineType: {Simple: 0, WithSteps: 1}, LineStyle: {Dashed: 2},
         customSeriesDefaultOptions: {}, createSeriesMarkers: () => ({setMarkers() {}})};
     window.fetch = async (url, options = {}) => {
-        requests.push({url, method: options.method || 'GET', body: options.body ? JSON.parse(options.body) : null});
+        requests.push({url, method: options.method || 'GET', body: options.body ? JSON.parse(options.body) : null, keepalive: options.keepalive === true});
         if (url === '/api/chart-indicators/catalog') return {ok: true, status: 200, json: async () => CATALOG};
         if (url.startsWith('/api/chart-state/layouts/') && (options.method || 'GET') === 'GET') {
             return layout ? {ok: true, status: 200, json: async () => ({payload: layout})} : {ok: true, status: 204, json: async () => ({})};
@@ -277,6 +277,23 @@ test('values at a time set in code match what the crosshair shows on that bar', 
     assert.deepEqual([legendText(ema.id), legendText(rsi.id)], hovered);
     manager.showValuesAt(null);
     assert.deepEqual([legendText(ema.id), legendText(rsi.id)], newest, 'cleared: the newest values again');
+});
+
+test('legend values are edited in place as the crosshair moves, not rebuilt', async () => {
+    const {manager, candles} = await setup();
+    manager.add('EMA');
+    manager.add('RSI');
+    await settle();
+    const nodes = () => [...manager.legendHost.querySelectorAll('.ind-legend-value')];
+    const before = nodes();
+    const text = before.map(node => node.textContent);
+    assert.ok(before.length > 1);
+    manager.showValuesAt(candles[10].time);
+    const after = nodes();
+    // The same nodes with new text: no node is added under <body>, which would restyle the page on every move.
+    assert.equal(after.length, before.length);
+    after.forEach((node, index) => assert.equal(node, before[index]));
+    assert.notDeepEqual(after.map(node => node.textContent), text);
 });
 
 test('legend labels show the settings that change the calculation', async () => {
@@ -583,9 +600,39 @@ test('with several charts a chart draws only its first indicators up to its limi
     assert.equal(priceLines(), 3);
     assert.equal(window.document.querySelector('.ind-legend-limit-note'), null);
 
+    // A chart that isn't active skips band fills; activating it draws them again.
+    const fills = () => chart.series.filter(item => item.definition === 'Custom' && item.options?.fillColor).length;
+    manager.add('BOLLINGER');
+    await settle();
+    const withFills = fills();
+    assert.ok(withFills > 0);
+    manager.setFillsOff(true);
+    assert.equal(fills(), 0);
+    manager.setFillsOff(false);
+    assert.equal(fills(), withFills);
+    manager.remove(manager.indicators.at(-1).id);
+    await settle();
+
     const asked = [];
     manager.canAdd = adding => { asked.push(adding); return false; };
     assert.equal(manager.add('RSI'), null);
     assert.deepEqual(asked, [1]);
     assert.equal(manager.indicators.length, 3);
+});
+
+test('a layout change still waiting for its save goes out with keepalive when the page closes', async () => {
+    const {window, manager, requests} = await setup();
+    manager.add('EMA');
+    await settle();
+    const puts = () => requests.filter(request => request.method === 'PUT' && request.url === '/api/chart-state/layouts/stock');
+    const before = puts().length;
+    window.dispatchEvent(new window.Event('pagehide'));
+    await settle();
+    assert.equal(puts().length, before + 1);
+    assert.equal(puts().at(-1).keepalive, true);
+    assert.equal(puts().at(-1).body.indicators.length, 1);
+    // Nothing waiting: closing the page sends nothing.
+    window.dispatchEvent(new window.Event('pagehide'));
+    await settle();
+    assert.equal(puts().length, before + 1);
 });

@@ -132,35 +132,6 @@ class RateLimitFilterTest {
     }
 
     @Test
-    void candleReplayRevealAndRecalculationHaveTheirOwnBuckets() throws Exception {
-        RequestRateLimiter limiter = mock(RequestRateLimiter.class);
-        RateLimitFilter filter = new RateLimitFilter(limiter);
-
-        assertThat(statusAfter(filter, "POST", "/api/replay/reveal", 60)).isEqualTo(200);
-        assertThat(statusAfter(filter, "POST", "/api/replay/reveal", 1)).isEqualTo(429);
-        // A spent reveal bucket leaves recalculation and the live chart's stock-data bucket alone.
-        assertThat(statusAfter(filter, "POST", "/api/replay/indicators", 45)).isEqualTo(200);
-        assertThat(statusAfter(filter, "POST", "/api/replay/indicators", 1)).isEqualTo(429);
-        assertThat(statusAfter(filter, "GET", "/api/stocks/AAPL/candles", 1)).isEqualTo(200);
-        org.mockito.Mockito.verifyNoInteractions(limiter);
-    }
-
-    @Test
-    void candleReplayOverlayPollsHaveTheirOwnBucket() throws Exception {
-        RequestRateLimiter limiter = mock(RequestRateLimiter.class);
-        RateLimitFilter filter = new RateLimitFilter(limiter);
-        String range = "/api/stocks/AAPL/elliott-waves/history/range";
-
-        assertThat(statusAsOf(filter, range, "2024-03-13", 300)).isEqualTo(200);
-        assertThat(statusAsOf(filter, "/api/stocks/AAPL/elliott-waves/hierarchy", "2024-03-13", 1)).isEqualTo(429);
-        // Polls while scans run leave the chart's own data alone, and the live ranges keep the stock-data bucket.
-        assertThat(statusAfter(filter, "/api/stocks/AAPL/candles", 1)).isEqualTo(200);
-        assertThat(statusAsOf(filter, range, null, 119)).isEqualTo(200);
-        assertThat(statusAsOf(filter, "/api/stocks/AAPL/splits", "2024-03-13", 1)).isEqualTo(429);
-        org.mockito.Mockito.verifyNoInteractions(limiter);
-    }
-
-    @Test
     void sharedChartsCountLinkCreationPerAccountAndReadsLocally() throws Exception {
         RequestRateLimiter limiter = mock(RequestRateLimiter.class);
         when(limiter.tryAcquire(org.mockito.ArgumentMatchers.anyString(), org.mockito.ArgumentMatchers.anyInt(),
@@ -186,19 +157,6 @@ class RateLimitFilterTest {
         } finally {
             SecurityContextHolder.clearContext();
         }
-    }
-
-    private static int statusAsOf(RateLimitFilter filter, String path, String asOf, int count) throws Exception {
-        int status = 0;
-        for (int index = 0; index < count; index++) {
-            MockHttpServletRequest request = new MockHttpServletRequest("GET", path);
-            if (asOf != null) request.setParameter("asOf", asOf);
-            request.setRemoteAddr("203.0.113.8");
-            MockHttpServletResponse response = new MockHttpServletResponse();
-            filter.doFilter(request, response, new MockFilterChain());
-            status = response.getStatus();
-        }
-        return status;
     }
 
     /** The status of the last of {@code count} GET requests from one address. */

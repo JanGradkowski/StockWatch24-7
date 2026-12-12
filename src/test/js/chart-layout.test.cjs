@@ -134,18 +134,6 @@ test('phones render one chart at a time, tablets two, wider screens all', () => 
   assert.deepEqual(Layout.renderedSlots(Layout.normalizeLayout(null), 390, 1), [0]);
 });
 
-test('replay collapses to chart 1 with the active chart interval, and the collapse is never saved', () => {
-  const layout = Layout.normalizeLayout({kind: 'dwm', links: {symbol: false},
-    slots: [{}, {}, {symbolMode: 'fixed', symbol: 'MSFT'}]}, '1d');
-  assert.deepEqual(Layout.replayCollapse(layout, 1, 'AAPL'),
-    {interval: '1wk', otherSymbol: null, dispose: [1, 2], restoreInterval: '1d'});
-  // The active chart shows another symbol: the replay bar offers that stock instead.
-  assert.deepEqual(Layout.replayCollapse(layout, 2, 'AAPL'),
-    {interval: '1d', otherSymbol: 'MSFT', dispose: [1, 2], restoreInterval: '1d'});
-  assert.equal(Layout.shouldSaveLayout(true), false);
-  assert.equal(Layout.shouldSaveLayout(false), true);
-});
-
 test('slot labels come from a translated template', () => {
   assert.equal(Layout.slotLabel(1, 'MSFT', 'weekly', 'Chart {0}: {1}, {2}'), 'Chart 2: MSFT, weekly');
   assert.equal(Layout.slotLabel(0, 'AAPL', 'dzienny', 'Wykres {0}: {1}, {2}'), 'Wykres 1: AAPL, dzienny');

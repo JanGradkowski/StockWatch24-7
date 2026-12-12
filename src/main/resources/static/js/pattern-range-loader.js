@@ -1,33 +1,10 @@
 (function (root) {
   'use strict';
 
-  /** Waits `ms`, or rejects with an AbortError as soon as `signal` aborts. */
-  function pause(ms, signal) {
-    return new Promise((resolve, reject) => {
-      const aborted = () => {
-        clearTimeout(timer);
-        reject(signal.reason instanceof Error ? signal.reason : new DOMException('Aborted', 'AbortError'));
-      };
-      const timer = setTimeout(() => {
-        signal?.removeEventListener('abort', aborted);
-        resolve();
-      }, ms);
-      if (signal?.aborted) aborted();
-      else signal?.addEventListener('abort', aborted, {once: true});
-    });
-  }
-
   class PatternRangeLoader {
-    /**
-     * `wait(ms, signal)` paces the polls of a candle replay scan (tests pass their own clock). A chunk as of a replay
-     * day is answered 202 while the server's scan runs; the loader asks again every 2 s until it is there
-     * (docs/charting-multichart-replay-sharing-plan.md §4.1).
-     */
-    constructor(ticker, request = (...args) => fetch(...args), {wait = pause, pollMs = 2000} = {}) {
+    constructor(ticker, request = (...args) => fetch(...args)) {
       this.ticker = ticker;
       this.request = request;
-      this.wait = wait;
-      this.pollMs = pollMs;
       this.cache = new Map();
       this.pending = new Map();
     }
@@ -55,11 +32,7 @@
       this.cache.clear();
     }
 
-    /**
-     * The family's items over `range`. With `asOf` (a candle replay day) every chunk is asked as of that day and keyed
-     * by it; `onAnalysing` is called while the server is still scanning.
-     */
-    async load(family, interval, range, {asOf = null, onAnalysing = null} = {}) {
+    async load(family, interval, range) {
       if (!range) return {};
       const definitions = {
         candles: ['candlestick-patterns/history/range', 'signals'],
@@ -69,9 +42,7 @@
       };
       const [path, field] = definitions[family];
       const chunks = this.ranges(interval, range.from, range.to);
-      const day = asOf ? `@${asOf}` : '';
-      const keyOf = chunk => `${family}:${interval}${day}:${chunk.from}:${chunk.to}`;
-      const keys = new Set(chunks.map(keyOf));
+      const keys = new Set(chunks.map(chunk => `${family}:${interval}:${chunk.from}:${chunk.to}`));
       for (const [key, entry] of this.pending) {
         if (entry.family === family && !keys.has(key)) {
           entry.controller.abort();
@@ -79,27 +50,15 @@
         }
       }
       const pages = await Promise.all(chunks.map(chunk => {
-        const key = keyOf(chunk);
+        const key = `${family}:${interval}:${chunk.from}:${chunk.to}`;
         const saved = this.cache.get(key);
-        // A result as of a replay day never changes; a live one is kept for a minute.
-        if (saved && (asOf || Date.now() - saved.at < 60000)) return saved.data;
+        if (saved && Date.now() - saved.at < 60000) return saved.data;
         const pending = this.pending.get(key);
         if (pending) return pending.promise;
         const controller = new AbortController();
         const entry = {family, controller};
-        const url = `/api/stocks/${this.ticker}/${path}?interval=${encodeURIComponent(interval)}`
-          + `&from=${chunk.from}&to=${chunk.to}` + (asOf ? `&asOf=${encodeURIComponent(asOf)}` : '');
-        const fetchSettled = async () => {
-          // A replay scan is asked about again every 2 s; a busy poll bucket (429) waits longer, a few times.
-          for (let limited = 0; ;) {
-            const response = await this.request(url, {signal: controller.signal, cache: 'no-store'});
-            if (!asOf || (response.status !== 202 && (response.status !== 429 || limited >= 5))) return response;
-            if (response.status === 429) limited += 1;
-            else onAnalysing?.();
-            await this.wait(response.status === 429 ? this.pollMs * 3 : this.pollMs, controller.signal);
-          }
-        };
-        entry.promise = fetchSettled()
+        entry.promise = this.request(`/api/stocks/${this.ticker}/${path}?interval=${encodeURIComponent(interval)}`
+          + `&from=${chunk.from}&to=${chunk.to}`, {signal: controller.signal, cache: 'no-store'})
           .then(async response => {
             if (!response.ok) throw new Error('Pattern range could not be loaded');
             const data = await response.json();
@@ -130,7 +89,6 @@
     }
   }
 
-  PatternRangeLoader.pause = pause;
   if (typeof module !== 'undefined' && module.exports) module.exports = PatternRangeLoader;
   else root.PatternRangeLoader = PatternRangeLoader;
 })(typeof window === 'undefined' ? globalThis : window);

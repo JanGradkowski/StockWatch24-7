@@ -190,7 +190,7 @@ public class ChartShareService {
         return new Created(id, "/shared-chart#" + token, expiresAt, asOf);
     }
 
-    /** Frozen at the last day a candle replay may stand on: every candle up to it is complete. */
+    /** Frozen at yesterday: every candle up to the end of it is complete. */
     LocalDate asOf() {
         return completion.today().minusDays(1);
     }

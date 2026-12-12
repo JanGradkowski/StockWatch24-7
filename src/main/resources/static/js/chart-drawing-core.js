@@ -514,39 +514,6 @@
         }
     }
 
-    /**
-     * Drawings kept only in this tab, never sent anywhere: candle replay's own layer. With a key they are mirrored to
-     * sessionStorage, so a reload of the tab finds them again.
-     */
-    class SessionDrawingStore {
-        constructor(key = null) {
-            this.key = key;
-            this.drawings = [];
-            if (key) {
-                try { this.drawings = JSON.parse(window.sessionStorage.getItem(key) || '[]'); } catch (error) { this.drawings = []; }
-            }
-        }
-
-        async load() {
-            return clone(Array.isArray(this.drawings) ? this.drawings : []);
-        }
-
-        async persist(drawings) {
-            this.drawings = clone(drawings);
-            if (this.key) {
-                try { window.sessionStorage.setItem(this.key, JSON.stringify(this.drawings)); } catch (error) { /* kept in memory */ }
-            }
-            return {status: 'saved'};
-        }
-
-        clear() {
-            this.drawings = [];
-            if (this.key) {
-                try { window.sessionStorage.removeItem(this.key); } catch (error) { /* nothing kept */ }
-            }
-        }
-    }
-
     const sharedStores = new Map();
 
     /**
@@ -562,9 +529,6 @@
             this.sent = new Map();
             this.pending = readLocal(this.pendingKey(), {}) || {};
             this.retryTimer = null;
-            // The flush under way, and the one waiting for it.
-            this.flushing = null;
-            this.flushQueued = null;
             this.loading = null;
             this.subscribers = new Set();
             window.addEventListener('online', () => this.flush());
@@ -675,23 +639,7 @@
             return this.flush();
         }
 
-        /**
-         * Sends the pending changes, one flush at a time: a call while one is under way waits for it and then sends
-         * what is still pending, so a drawing is never sent twice at once (the second PUT would carry an old version).
-         */
-        flush() {
-            if (this.flushing) {
-                this.flushQueued ||= this.flushing.then(() => {
-                    this.flushQueued = null;
-                    return this.flush();
-                });
-                return this.flushQueued;
-            }
-            this.flushing = this.sendPending().finally(() => { this.flushing = null; });
-            return this.flushing;
-        }
-
-        async sendPending() {
+        async flush() {
             const entries = Object.entries(this.pending);
             if (!entries.length) return {status: 'saved'};
             let failed = false;
@@ -820,12 +768,8 @@
             this.container = options.container;
             this.readOnly = options.readOnly === true;
             this.activateOnHover = options.activateOnHover !== false;
-            // An extra test a drawing must pass to be shown (candle replay hides drawings made after its date).
-            this.visibilityFilter = null;
             // Bumped whenever the store is swapped: a load that started before the swap must not land after it.
             this.storeEpoch = 0;
-            this.savedStore = null;
-            this.pendingReload = null;
             this.store = options.store || new LocalDrawingStore(options.storageKey || window.location.pathname);
             this.subscribeStore();
             this.interval = options.interval || null;
@@ -847,6 +791,8 @@
             this.redoStack = [];
             this.listeners = new Map();
             this.panes = new Map();
+            // Each pane's size when it was last painted, so hit tests never read the DOM (a forced layout per pointer move).
+            this.paneSizes = new Map();
             this.mapper = new TimeMapper([]);
             this.bars = [];
             this.destroyed = false;
@@ -912,6 +858,7 @@
             if (!pane) return;
             try { pane.series.detachPrimitive(pane.layer); } catch (error) { /* series already removed */ }
             this.panes.delete(key);
+            this.paneSizes.delete(key);
             this.requestRender();
         }
 
@@ -1082,30 +1029,7 @@
             if (this.hiddenAll || drawing.hidden) return false;
             if (Array.isArray(drawing.intervals) && drawing.intervals.length && this.interval
                 && !drawing.intervals.includes(this.interval)) return false;
-            if (this.visibilityFilter && !this.visibilityFilter(drawing)) return false;
             return true;
-        }
-
-        /** Shows only the drawings the filter accepts (null shows all again); hidden ones leave the selection. */
-        setVisibilityFilter(filter) {
-            this.visibilityFilter = typeof filter === 'function' ? filter : null;
-            let deselected = false;
-            this.selection.forEach(id => {
-                const drawing = this.find(id);
-                if (drawing && !this.visible(drawing)) {
-                    this.selection.delete(id);
-                    deselected = true;
-                }
-            });
-            if (deselected) this.emit('selection', this.selectedDrawings());
-            this.requestRender();
-        }
-
-        /** Turns features (alerts, demo trades) on or off while the chart is open, e.g. off during candle replay. */
-        setFeatures(features) {
-            this.features = {...this.features, ...features};
-            this.emit('features', this.features);
-            this.requestRender();
         }
 
         paneOf(drawing) {
@@ -1130,6 +1054,7 @@
 
         paint(paneKey, target, topLayer) {
             target.useMediaCoordinateSpace(({context: ctx, mediaSize}) => {
+                this.paneSizes.set(paneKey, {width: mediaSize.width, height: mediaSize.height});
                 const env = this.environment(paneKey, mediaSize.width, mediaSize.height);
                 if (!topLayer) {
                     this.drawings.forEach(drawing => {
@@ -1256,6 +1181,8 @@
         // ---- hit testing
 
         hitTest(paneKey, x, y, tolerance = HIT) {
+            // The chart asks on every pointer move; a pane without drawings answers at once.
+            if (!this.drawings.some(drawing => this.visible(drawing) && this.paneOf(drawing) === paneKey)) return null;
             const env = this.environmentFor(paneKey);
             if (!env) return null;
             for (let index = this.drawings.length - 1; index >= 0; index--) {
@@ -1279,6 +1206,8 @@
         }
 
         environmentFor(paneKey) {
+            const size = this.paneSizes.get(paneKey);
+            if (size) return this.environment(paneKey, size.width, size.height);
             const element = this.paneElement(paneKey);
             if (!element) return null;
             return this.environment(paneKey, element.clientWidth, element.clientHeight);
@@ -2056,15 +1985,7 @@
             return result;
         }
 
-        /** Loads the store's drawings; pendingReload holds the load in progress, so callers can wait for it. */
-        reload() {
-            const run = this.loadDrawings();
-            this.pendingReload = run;
-            run.finally(() => { if (this.pendingReload === run) this.pendingReload = null; });
-            return run;
-        }
-
-        async loadDrawings() {
+        async reload() {
             const epoch = this.storeEpoch;
             const store = this.store;
             let loaded;
@@ -2074,8 +1995,7 @@
             } catch (error) {
                 loaded = [];
             }
-            // The store was swapped while this loaded (candle replay started or ended): its drawings belong to the
-            // other layer and must not replace this one's.
+            // The store was swapped while this loaded: its drawings belong to the other store and must not replace this one's.
             if (epoch !== this.storeEpoch || this.destroyed) return;
             this.drawings = loaded;
             if (store instanceof LocalDrawingStore === false && store.offline) {
@@ -2091,39 +2011,6 @@
 
         subscribeStore() {
             this.unsubscribeStore = this.store.subscribe?.((drawings, origin) => { if (origin !== this) this.adopt(drawings); }) || null;
-        }
-
-        /**
-         * Candle replay draws in a layer of its own: the account's drawings are set aside as they are, and every change
-         * goes to {@code store} (a SessionDrawingStore) until restoreStore(). Callers save pending changes first
-         * (persist(), and wait for pendingReload); nothing here is sent to the account.
-         */
-        useSessionLayer(store) {
-            if (this.savedStore || this.readOnly) return Promise.resolve();
-            if (this.draft) this.cancelDraft(false);
-            window.clearTimeout(this.persistTimer);
-            this.unsubscribeStore?.();
-            this.unsubscribeStore = null;
-            this.savedStore = this.store;
-            this.store = store;
-            this.storeEpoch++;
-            return this.reload();
-        }
-
-        /** Ends the session layer: the account's drawings come back from their store. */
-        restoreStore() {
-            if (!this.savedStore) return Promise.resolve();
-            if (this.draft) this.cancelDraft(false);
-            window.clearTimeout(this.persistTimer);
-            this.store = this.savedStore;
-            this.savedStore = null;
-            this.storeEpoch++;
-            this.subscribeStore();
-            return this.reload();
-        }
-
-        get inSessionLayer() {
-            return this.savedStore !== null;
         }
 
         /** Takes the drawings another chart of the same symbol on this page saved, so both show the same set. */
@@ -2224,7 +2111,6 @@
         DrawingManager,
         LocalDrawingStore,
         ServerDrawingStore,
-        SessionDrawingStore,
         migrateLegacyDrawing,
         toSeconds,
         withAlpha,

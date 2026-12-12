@@ -58,7 +58,7 @@ public class CandleCompletionService {
     }
 
     /**
-     * The candle replay cut for "the end of trading day {@code asOf}": the first candle timestamp that was still
+     * The cut for "the end of trading day {@code asOf}" (a shared chart's last day): the first candle timestamp that was still
      * forming at the start of the next day, so every candle before it was complete by then. It depends only on the
      * date, not on the zone: {@code firstIncompleteCandleTimestamp(interval, start of asOf + 1 day)}.
      */

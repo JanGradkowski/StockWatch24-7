@@ -1,5 +1,5 @@
 // The stock page's multi-chart wiring (stock-multi-chart.js) with stand-in charts: what it reads and saves, which chart
-// is active, the indicator limits, replay and chart 2's stock.
+// is active, the indicator limits and chart 2's stock.
 const {test} = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -11,7 +11,8 @@ const HTML = `<!doctype html><html><body>
 <details id="chartLayoutMenu"><summary></summary><div>
   <button data-chart-layout="1"></button><button data-chart-layout="2h"></button><button data-chart-layout="2v"></button>
   <div data-chart-links hidden><button data-chart-link="symbol" aria-pressed="true"></button>
-    <button data-chart-link="interval" aria-pressed="false"></button></div>
+    <button data-chart-link="interval" aria-pressed="false"></button><button data-chart-link="crosshair" aria-pressed="true"></button>
+    <button data-chart-link="time" aria-pressed="true"></button></div>
 </div></details>
 <dialog id="chartSlotSymbolDialog"><form id="chartSlotSymbolForm"><p id="chartSlotSymbolHelp"></p>
   <input id="chartSlotSymbolInput"><div id="chartSlotSymbolResults"></div><p id="chartSlotSymbolError"></p></form></dialog>
@@ -21,8 +22,32 @@ const HTML = `<!doctype html><html><body>
 const settle = (ms = 30) => new Promise(resolve => setTimeout(resolve, ms));
 const plain = value => JSON.parse(JSON.stringify(value));
 
-function candles(count) {
-    return Array.from({length: count}, (_, index) => ({timestamp: 1_700_000_000 + index * DAY, open: 1, high: 2, low: 0.5, close: 1.5, volume: 10}));
+function candles(count, step = DAY, start = 1_700_000_000) {
+    return Array.from({length: count}, (_, index) => {
+        const timestamp = start + index * step;
+        return {timestamp, time: new Date(timestamp * 1000).toISOString().slice(0, 10), open: 1, high: 2 + index % 3, low: 0.5, close: 1.5 + index, volume: 10,
+            openPrice: 1, highPrice: 2 + index % 3, lowPrice: 0.5, closePrice: 1.5 + index};
+    });
+}
+
+// A stand-in LWC chart that records what the links do to it.
+function fakeLwc() {
+    const listeners = {crosshair: [], range: []};
+    const timeScale = {
+        range: null,
+        subscribeVisibleLogicalRangeChange(callback) { listeners.range.push(callback); },
+        setVisibleLogicalRange(range) { this.range = range; },
+        getVisibleLogicalRange() { return this.range; }
+    };
+    return {
+        listeners, crosshair: null, options: [],
+        timeScale: () => timeScale,
+        subscribeCrosshairMove(callback) { listeners.crosshair.push(callback); },
+        setCrosshairPosition(price, time) { this.crosshair = {price, time}; },
+        clearCrosshairPosition() { this.crosshair = null; },
+        applyOptions(options) { this.options.push(options); },
+        remove() {}
+    };
 }
 
 function fakeManager(indicators = []) {
@@ -50,7 +75,10 @@ function setup({layout, slotIndicators = [], mainIndicators = []}) {
             return {ok: true, status: 200, json: async () => ({layouts: [{scope: 'stock.multi', payload: layout},
                 {scope: 'stock.slot2', payload: {indicators: slotIndicators}}]})};
         }
-        if (url.includes('/candles?')) return {ok: true, status: 200, json: async () => ({candles: candles(40), hasMore: false})};
+        if (url.includes('/candles?')) {
+            const list = url.includes('interval=1wk') ? candles(20, 7 * DAY, WEEK_START) : candles(40);
+            return {ok: true, status: 200, json: async () => ({candles: list, hasMore: false})};
+        }
         return {ok: true, status: 200, json: async () => ({})};
     };
     const built = [];
@@ -66,14 +94,18 @@ function setup({layout, slotIndicators = [], mainIndicators = []}) {
         constructor(options) {
             this.options = options;
             this.symbol = options.symbol;
+            this.store = options.store;
+            this.priceOnlyActive = () => false;
             this.chartType = 'candles';
             built.push(this);
         }
         get interval() { return this.options.interval(); }
         mount() {
-            const timeScale = {subscribeVisibleLogicalRangeChange() {}, setVisibleLogicalRange(range) { this.range = range; }, getVisibleLogicalRange() { return null; }};
-            this.chart = {timeScale: () => timeScale, remove: () => { this.removed = true; }};
+            this.chart = fakeLwc();
+            this.priceSeries = {coordinateToPrice: y => 100 - y};
         }
+        showValuesAt(time) { this.valuesAt = time; }
+        clearValues() { this.valuesAt = null; }
         createDrawingManager() { this.drawingManager = {persist() {}, destroy() {}}; }
         createIndicatorManager() {
             const manager = fakeManager();
@@ -91,8 +123,13 @@ function setup({layout, slotIndicators = [], mainIndicators = []}) {
         priceOnlyActive() { return false; }
     };
     window.eval(fs.readFileSync('src/main/resources/static/js/chart-layout.js', 'utf8'));
+    window.eval(fs.readFileSync('src/main/resources/static/js/chart-sync.js', 'utf8'));
     window.eval(fs.readFileSync('src/main/resources/static/js/stock-multi-chart.js', 'utf8'));
-    const chartView = {indicatorManager: fakeManager(mainIndicators), drawingManager: {persist() {}}, chartType: 'candles', symbol: 'AAPL'};
+    const mainStore = new window.StockWatchCandleStore();
+    mainStore.replace(candles(40));
+    const chartView = {indicatorManager: fakeManager(mainIndicators), drawingManager: {persist() {}}, chartType: 'candles', symbol: 'AAPL',
+        interval: '1d', store: mainStore, chart: fakeLwc(), priceSeries: {coordinateToPrice: y => 100 - y},
+        priceOnlyActive: () => false, showValuesAt(time) { this.valuesAt = time; }, clearValues() { this.valuesAt = null; }};
     let pageInterval = '1d';
     const calls = {pageInterval: [], active: []};
     const multi = window.StockWatchStockMultiChart.create({
@@ -105,6 +142,9 @@ function setup({layout, slotIndicators = [], mainIndicators = []}) {
     });
     return {window, requests, built, chartView, multi, calls, document: window.document};
 }
+
+// Mondays at 00:00 UTC, as weekly bars are.
+const WEEK_START = 1_699_833_600;
 
 const TWO_UP = {kind: '2h', links: {symbol: true, interval: false, crosshair: true, time: true},
     slots: [{symbolMode: 'page', interval: '1d'}, {symbolMode: 'page', interval: '1wk'}]};
@@ -147,29 +187,6 @@ test('the active chart takes the toolbar and the drawing rail; a chart that is n
     assert.equal(chartView.indicatorManager.canAdd(16), false);
 });
 
-test('candle replay collapses to chart 1 on the active chart\'s interval, saves nothing, and brings the layout back', async () => {
-    const {multi, requests, calls, document} = setup({layout: TWO_UP});
-    await settle();
-    multi.activate(1);
-    const saves = () => requests.filter(request => request.method === 'PUT').length;
-    const before = saves();
-
-    multi.setReplaying(true);
-    assert.equal(document.querySelectorAll('.chart-layout-slot').length, 0);
-    assert.equal(document.querySelector('.chart-workbench-body').dataset.chartGrid, '1');
-    assert.equal(document.getElementById('chartLayoutMenu').hidden, true);
-    assert.deepEqual(calls.pageInterval, ['1wk']);
-    assert.equal(multi.layout().slots[0].interval, '1d', 'the saved layout keeps chart 1 on daily');
-    await settle(1100);
-    assert.equal(saves(), before);
-
-    multi.setReplaying(false);
-    await settle();
-    assert.deepEqual(calls.pageInterval, ['1wk', '1d']);
-    assert.deepEqual([...document.querySelectorAll('.chart-layout-slot')].map(slot => slot.getAttribute('aria-label')), ['Chart 2: AAPL, weekly']);
-    assert.equal(document.getElementById('chartLayoutMenu').hidden, false);
-});
-
 test('chart 2 gets its own stock while the symbol link is off, and the page\'s again when it is turned on', async () => {
     const unlinked = {...TWO_UP, links: {...TWO_UP.links, symbol: false}};
     const {requests, document} = setup({layout: unlinked});
@@ -190,4 +207,55 @@ test('chart 2 gets its own stock while the symbol link is off, and the page\'s a
     await settle();
     assert.equal(document.querySelector('.chart-layout-slot').getAttribute('aria-label'), 'Chart 2: AAPL, weekly');
     assert.equal(document.querySelector('[data-chart-link="symbol"]').getAttribute('aria-pressed'), 'true');
+});
+
+test('the crosshair and the dates follow the chart being moved, on each chart\'s own interval', async () => {
+    const {window, built, chartView, document} = setup({layout: TWO_UP});
+    await settle();
+    const second = built[0];
+    const frame = () => new Promise(resolve => window.requestAnimationFrame(() => resolve()));
+    // Hovering chart 1 on the day of its 10th candle puts chart 2's crosshair on the week that contains it.
+    const day = candles(40)[9];
+    chartView.chart.listeners.crosshair.forEach(callback => callback({time: day.time, point: {x: 10, y: 40}}));
+    await frame();
+    const weeks = candles(20, 7 * DAY, WEEK_START);
+    const week = weeks.filter(bar => bar.timestamp <= day.timestamp).at(-1);
+    assert.deepEqual(plain(second.chart.crosshair), {price: 60, time: week.time});
+    assert.equal(second.valuesAt, week.time);
+    // Leaving chart 1 clears it.
+    chartView.chart.listeners.crosshair.forEach(callback => callback({time: undefined, point: undefined}));
+    await frame();
+    assert.equal(second.chart.crosshair, null);
+    assert.equal(second.valuesAt, null);
+
+    // Scrolling chart 1 moves chart 2's right edge to the same week, keeping its own number of bars.
+    second.chart.timeScale().setVisibleLogicalRange({from: 5, to: 15});
+    chartView.chart.timeScale().setVisibleLogicalRange({from: 10, to: 19});
+    document.getElementById('priceChartStage').dispatchEvent(new window.Event('pointerdown'));
+    chartView.chart.listeners.range.forEach(callback => callback());
+    await frame();
+    const rightWeek = weeks.filter(bar => bar.timestamp <= candles(40)[19].timestamp).length - 1;
+    assert.deepEqual(plain(second.chart.timeScale().getVisibleLogicalRange()), {from: rightWeek - 10, to: rightWeek});
+
+    // While chart 1 is dragged chart 2 shows no crosshair (it would cost the drag its frames); it follows again after.
+    const stage = document.getElementById('priceChartStage');
+    chartView.chart.listeners.crosshair.forEach(callback => callback({time: day.time, point: {x: 10, y: 40}}));
+    await frame();
+    assert.equal(second.valuesAt, week.time);
+    stage.dispatchEvent(new window.MouseEvent('pointerdown', {button: 0, bubbles: true}));
+    chartView.chart.listeners.crosshair.forEach(callback => callback({time: candles(40)[12].time, point: {x: 30, y: 40}}));
+    await frame();
+    assert.equal(second.chart.crosshair, null);
+    assert.equal(second.valuesAt, null);
+    stage.dispatchEvent(new window.MouseEvent('pointerup', {button: 0, bubbles: true}));
+    chartView.chart.listeners.crosshair.forEach(callback => callback({time: day.time, point: {x: 10, y: 40}}));
+    await frame();
+    assert.deepEqual(plain(second.chart.crosshair), {price: 60, time: week.time});
+
+    // With the time link off nothing follows.
+    document.querySelector('[data-chart-link="time"]').click();
+    second.chart.timeScale().setVisibleLogicalRange({from: 0, to: 4});
+    chartView.chart.listeners.range.forEach(callback => callback());
+    await frame();
+    assert.deepEqual(plain(second.chart.timeScale().getVisibleLogicalRange()), {from: 0, to: 4});
 });
