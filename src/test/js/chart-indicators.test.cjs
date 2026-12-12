@@ -279,6 +279,23 @@ test('values at a time set in code match what the crosshair shows on that bar', 
     assert.deepEqual([legendText(ema.id), legendText(rsi.id)], newest, 'cleared: the newest values again');
 });
 
+test('legend values are edited in place as the crosshair moves, not rebuilt', async () => {
+    const {manager, candles} = await setup();
+    manager.add('EMA');
+    manager.add('RSI');
+    await settle();
+    const nodes = () => [...manager.legendHost.querySelectorAll('.ind-legend-value')];
+    const before = nodes();
+    const text = before.map(node => node.textContent);
+    assert.ok(before.length > 1);
+    manager.showValuesAt(candles[10].time);
+    const after = nodes();
+    // The same nodes with new text: no node is added under <body>, which would restyle the page on every move.
+    assert.equal(after.length, before.length);
+    after.forEach((node, index) => assert.equal(node, before[index]));
+    assert.notDeepEqual(after.map(node => node.textContent), text);
+});
+
 test('legend labels show the settings that change the calculation', async () => {
     const {manager} = await setup();
     const rsi = manager.add('RSI');

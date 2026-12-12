@@ -46,7 +46,6 @@
     root.addEventListener('pagehide', () => {
       if (saveTimer) void save({keepalive: true});
     });
-    let replaying = false;
     const extras = new Map();
 
     // ---- indicator limits (N5, R7): 40 per layout of several charts, 12 drawn on a chart that isn't active
@@ -99,7 +98,7 @@
     }
     watchIndicators(chartView.indicatorManager);
 
-    // ---- crosshair and time links (chart-sync.js); off while replay collapses the layout
+    // ---- crosshair and time links (chart-sync.js)
 
     const Sync = root.StockWatchChartSync;
     const timesCache = new WeakMap();
@@ -143,11 +142,26 @@
     let pendingCrosshair = null;
     let crosshairFrame = null;
     let applyingCrosshair = false;
+    // While a chart is dragged (panned, or a drawing moved) the other charts show no crosshair: mirroring it every
+    // frame on top of the time link's redraw cost three charts most of their frame budget (plan §6), and a drag moves
+    // the view rather than reading values. It comes back with the next move after the pointer is released.
+    let pointerHeld = false;
+    let crosshairsCleared = false;
     function onCrosshair(sourceIndex, param) {
       if (applyingCrosshair || !linked('crosshair')) return;
+      if (pointerHeld) {
+        if (!crosshairsCleared) {
+          crosshairsCleared = true;
+          chartList().forEach(({index, instance}) => { if (index !== sourceIndex && instance.chart) clearCrosshair(instance); });
+        }
+        return;
+      }
+      crosshairsCleared = false;
       pendingCrosshair = {sourceIndex, param};
       if (crosshairFrame === null) crosshairFrame = root.requestAnimationFrame(applyCrosshair);
     }
+    root.addEventListener('pointerup', () => { pointerHeld = false; }, true);
+    root.addEventListener('pointercancel', () => { pointerHeld = false; }, true);
 
     // LWC raises no crosshair event for a position set in code (R9), so legends are moved with showValuesAt.
     function applyCrosshair() {
@@ -225,7 +239,10 @@
       instance.chart?.subscribeCrosshairMove(param => onCrosshair(index, param));
       instance.chart?.timeScale().subscribeVisibleLogicalRangeChange(() => onRange(index));
       const drive = () => { driver = index; };
-      stage.addEventListener('pointerdown', drive, true);
+      stage.addEventListener('pointerdown', event => {
+        drive();
+        if (event.button === 0) pointerHeld = true;
+      }, true);
       stage.addEventListener('wheel', drive, {capture: true, passive: true});
       stage.addEventListener('touchstart', drive, {capture: true, passive: true});
     }
@@ -239,8 +256,6 @@
 
     function activate(index) {
       if (index === activeIndex || (index !== 0 && !extras.has(index))) return;
-      // Replay runs on chart 1: the toolbar, the drawing tools and the replay bar stay on it.
-      if (replaying && index !== 0) return;
       const previous = managerOf(activeIndex);
       if (previous) {
         root.clearTimeout(previous.persistTimer);
@@ -415,9 +430,7 @@
       section.addEventListener('pointerdown', () => activate(index), true);
       section.addEventListener('focusin', () => activate(index));
       extras.set(index, entry);
-      // A chart built while replaying (a phone's picker, a wider window) joins the replay at its day.
-      if (replaying && replayDayShown) void replayLoadEntry(entry, replayDayShown);
-      else void load(entry);
+      void load(entry);
       return entry;
     }
 
@@ -488,153 +501,6 @@
       }
     }
 
-    // ---- candle replay across the layout (plan §2.4, PR 11): chart 1 runs the replay and the other charts follow its
-    // day. Each loads its complete bars as of the day; a weekly or monthly chart's unfinished bar is built from the
-    // daily bars up to the day: chart 1's own when it shows the same stock daily, otherwise the chart's own buffer from
-    // /api/replay/reveal (at most 60 bars ahead of the day, as chart 1's). Their indicators are recalculated as of the
-    // day at most once every 2 s. Nothing at or after the end of the day is drawn.
-
-    const REPLAY_INDICATOR_MS = 2000;
-    const FEED_AHEAD_DAYS = 90;
-    let replayDayShown = null;
-
-    const dayEnd = day => Date.parse(`${day}T00:00:00Z`) / 1000 + 86400;
-    const isoDay = seconds => new Date(seconds * 1000).toISOString().slice(0, 10);
-    const latestDay = () => root.StockWatchStockReplay?.latestReplayDay?.() || isoDay(Date.now() / 1000 - 86400);
-
-    // Chart 1's daily candles serve a chart of the same stock; any other chart keeps its own daily buffer.
-    function usesMainFeed(entry) {
-      return entry.chart.symbol === chartView.symbol && chartView.interval === '1d';
-    }
-
-    function mainDaily() {
-      const bars = chartView.store?.bars?.() || [];
-      const volumes = chartView.store?.volume?.() || [];
-      return bars.map((bar, index) => ({timestamp: bar.timestamp, openPrice: bar.open, highPrice: bar.high, lowPrice: bar.low,
-        closePrice: bar.close, volume: volumes[index]?.value || 0}));
-    }
-
-    async function replayLoadEntry(entry, day) {
-      entry.controller?.abort();
-      const controller = new AbortController();
-      entry.controller = controller;
-      const state = {day, base: null, feed: [], feedThrough: null, feedLoading: null, refreshTimer: null, refreshedAt: 0};
-      entry.replay = state;
-      entry.chart.replayDay = day;
-      entry.chart.indicatorManager?.setReplayDay?.(day);
-      showMessage(entry, '');
-      try {
-        const slot = layout.slots[entry.index];
-        const response = await fetch(`/api/stocks/${encodeURIComponent(Layout.slotSymbol(slot, symbol))}/candles`
-          + `?interval=${encodeURIComponent(slot.interval)}&limit=${INITIAL_CANDLE_LIMIT}&asOf=${encodeURIComponent(day)}`,
-          {credentials: 'same-origin', signal: controller.signal});
-        const page = await response.json().catch(() => ({}));
-        if (controller.signal.aborted || entry.replay !== state) return;
-        if (!response.ok) {
-          showMessage(entry, typeof page?.error === 'string' ? page.error : i18n().t('multi.pricesFailed'));
-          return;
-        }
-        const candles = Array.isArray(page) ? page : (Array.isArray(page?.candles) ? page.candles : []);
-        state.base = candles.slice().sort((a, b) => a.timestamp - b.timestamp);
-        entry.store.cursor = page?.nextCursor ?? (candles.length ? Math.min(...candles.map(candle => candle.timestamp)) : null);
-        entry.store.hasMore = Boolean(page?.hasMore) || candles.length >= INITIAL_CANDLE_LIMIT;
-        if (!usesMainFeed(entry)) {
-          // The days of the unfinished week or month before the replay day, then the buffer ahead.
-          const first = slot.interval === '1d' ? day : isoDay(Sync.periodStart(dayEnd(day) - 86400, slot.interval) - 86400);
-          state.feedThrough = first;
-          await fillFeed(entry, state, day);
-        }
-        drawFollower(entry, true);
-      } catch (error) {
-        if (error?.name !== 'AbortError') showMessage(entry, i18n().t('multi.pricesFailed'));
-      }
-    }
-
-    // Tops up a chart's own daily buffer so it reaches past the replay day (one request in flight per chart).
-    function fillFeed(entry, state, day) {
-      if (state.feedLoading || !state.feedThrough || state.feedThrough >= latestDay()) return state.feedLoading;
-      const until = [isoDay(Date.parse(`${day}T00:00:00Z`) / 1000 + FEED_AHEAD_DAYS * 86400), latestDay()].sort()[0];
-      if (until <= state.feedThrough) return null;
-      state.feedLoading = (async () => {
-        try {
-          const response = await fetch('/api/replay/reveal', {method: 'POST', credentials: 'same-origin', headers: options.headers(),
-            body: JSON.stringify({asOf: state.feedThrough, until, slots: [{symbol: entry.chart.symbol, interval: '1d', indicators: []}]})});
-          if (!response.ok || entry.replay !== state) return;
-          const slot = (await response.json())?.slots?.[0];
-          if (!slot || entry.replay !== state) return;
-          const last = state.feed.length ? state.feed[state.feed.length - 1].timestamp : Number.NEGATIVE_INFINITY;
-          state.feed.push(...(slot.bars || []).filter(bar => bar.timestamp > last));
-          state.feedThrough = slot.through || until;
-        } catch (error) {
-          /* the next step asks again */
-        } finally {
-          state.feedLoading = null;
-        }
-        if (entry.replay === state) drawFollower(entry, false);
-      })();
-      return state.feedLoading;
-    }
-
-    // Draws the bars of the replay day; `fresh` after a load, otherwise only the newest bars change.
-    function drawFollower(entry, fresh) {
-      const state = entry.replay;
-      if (!state?.base || !entry.chart.chart) return;
-      const end = dayEnd(state.day);
-      const bars = Sync.followerBars({base: state.base, daily: usesMainFeed(entry) ? mainDaily() : state.feed,
-        interval: entry.chart.interval, end});
-      const range = entry.chart.chart.timeScale().getVisibleLogicalRange();
-      const before = entry.store.bars().length;
-      entry.store.replace(bars);
-      entry.chart.setPriceSeriesData();
-      entry.chart.indicatorManager?.refreshVolume?.();
-      const count = entry.store.bars().length;
-      if (fresh || !range) {
-        entry.chart.chart.timeScale().setVisibleLogicalRange({from: Math.max(0, count - INITIAL_VISIBLE_CANDLES), to: count + 3});
-        scheduleRangeSync();
-      } else if (count !== before && range.to >= before - 1) {
-        // Following the newest bar, as chart 1 does while it plays.
-        const shift = count - before;
-        entry.chart.chart.timeScale().setVisibleLogicalRange({from: range.from + shift, to: range.to + shift});
-      }
-      refreshFollowerIndicators(entry, fresh);
-      if (!usesMainFeed(entry) && state.feedThrough && state.feedThrough <= state.day) void fillFeed(entry, state, state.day);
-    }
-
-    // As-of values at most once every 2 s per chart (trailing), and at once after a load.
-    function refreshFollowerIndicators(entry, now) {
-      const state = entry.replay;
-      const manager = entry.chart.indicatorManager;
-      if (!state || !manager) return;
-      manager.setReplayDay?.(state.day);
-      root.clearTimeout(state.refreshTimer);
-      const wait = now ? 0 : Math.max(0, state.refreshedAt + REPLAY_INDICATOR_MS - Date.now());
-      state.refreshTimer = root.setTimeout(() => {
-        if (entry.replay !== state) return;
-        state.refreshedAt = Date.now();
-        manager.dataChanged?.();
-      }, wait);
-    }
-
-    /** Chart 1 loaded the replay at `day` (start or jump): the other charts load as of it. */
-    function replayLoad(day) {
-      replayDayShown = day;
-      extras.forEach(entry => { void replayLoadEntry(entry, day); });
-    }
-
-    /** Chart 1 stepped to `day`: the other charts follow, drawn once per frame. */
-    let followFrame = null;
-    function replayDayChanged(day) {
-      replayDayShown = day;
-      extras.forEach(entry => {
-        if (entry.replay) entry.replay.day = day;
-      });
-      if (followFrame !== null) return;
-      followFrame = root.requestAnimationFrame(() => {
-        followFrame = null;
-        extras.forEach(entry => drawFollower(entry, false));
-      });
-    }
-
     // Scrolling back loads older candles, as on chart 1; the view stays on the same bars.
     async function loadOlder(entry) {
       const store = entry.store;
@@ -663,11 +529,6 @@
         const timeScale = entry.chart.chart.timeScale();
         const range = timeScale.getVisibleLogicalRange();
         const added = store.prepend(candles);
-        if (entry.replay?.base) {
-          const first = entry.replay.base.length ? entry.replay.base[0].timestamp : Number.POSITIVE_INFINITY;
-          entry.replay.base = candles.filter(candle => candle.timestamp < first).sort((a, b) => a.timestamp - b.timestamp)
-            .concat(entry.replay.base);
-        }
         store.cursor = next;
         store.hasMore = Boolean(page.hasMore) || candles.length >= HISTORY_PAGE_LIMIT;
         entry.chart.setPriceSeriesData();
@@ -843,8 +704,6 @@
       }
       sizeStages();
       scheduleLimits();
-      // The layout stays as saved while replaying, so its menu is put away until replay ends.
-      if (menu) menu.hidden = replaying;
       paintMenu();
       paintActive();
       placeRail();
@@ -856,7 +715,7 @@
      * (the page then takes the active chart's own image).
      */
     function layoutImage() {
-      if (!Layout.isMulti(layout) || replaying) return null;
+      if (!Layout.isMulti(layout)) return null;
       const shown = rendered();
       if (shown.length < 2) return null;
       const instances = shown.map(index => index === 0 ? chartView : extras.get(index)?.chart).filter(instance => instance?.chart);
@@ -875,7 +734,7 @@
 
     /** What a share link of this layout holds, or null for one chart: every chart, shown or not on this screen. */
     function shareLayout() {
-      if (!Layout.isMulti(layout) || replaying) return null;
+      if (!Layout.isMulti(layout)) return null;
       return {
         kind: layout.kind,
         links: {...layout.links},
@@ -920,7 +779,6 @@
     function scheduleSave() {
       root.clearTimeout(saveTimer);
       saveTimer = null;
-      if (!Layout.shouldSaveLayout(replaying)) return;
       saveTimer = root.setTimeout(() => {
         saveTimer = null;
         void save();
@@ -930,7 +788,6 @@
     async function save({keepalive = false} = {}) {
       root.clearTimeout(saveTimer);
       saveTimer = null;
-      if (!Layout.shouldSaveLayout(replaying)) return false;
       try {
         const response = await fetch(`/api/chart-state/layouts/${Layout.LAYOUT_SCOPE}`, {
           method: 'PUT', credentials: 'same-origin', headers: options.headers(), body: JSON.stringify(layout), keepalive
@@ -1110,8 +967,7 @@
     }
 
     function pageIntervalChanged(interval) {
-      // In replay chart 1 borrows an interval; the layout keeps its own.
-      if (replaying || layout.slots[0].interval === interval) return;
+      if (layout.slots[0].interval === interval) return;
       changeInterval(0, interval, true);
     }
 
@@ -1129,36 +985,7 @@
       handlesDates,
       layoutImage,
       shareLayout,
-      heightShare,
-      replayLoad,
-      replayDayChanged,
-      /**
-       * Candle replay runs on chart 1 and the other charts follow its day (replayLoad, replayDayChanged). The layout
-       * stays as it is and nothing of it is saved meanwhile; leaving replay loads the other charts live again.
-       */
-      setReplaying(on) {
-        const next = Boolean(on);
-        if (next === replaying) return;
-        if (next) {
-          root.clearTimeout(saveTimer);
-          saveTimer = null;
-          activate(0);
-          replaying = true;
-          render();
-          if (Layout.isMulti(layout) && extras.size) options.status?.(i18n().t('multi.replayFollows'));
-          return;
-        }
-        replaying = false;
-        replayDayShown = null;
-        extras.forEach(entry => {
-          root.clearTimeout(entry.replay?.refreshTimer);
-          entry.replay = null;
-          entry.chart.replayDay = null;
-          entry.chart.indicatorManager?.setReplayDay?.(null);
-          void load(entry);
-        });
-        render();
-      }
+      heightShare
     };
   }
 

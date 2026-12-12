@@ -17,8 +17,6 @@
     // the symbol attached last, which the dialogs use.
     const contexts = new Map();
     let context = null;
-    // While paused (candle replay draws in a separate layer), no alert is updated or deleted.
-    let paused = false;
 
     function entryFor(symbol = context?.symbol) {
         return contexts.get(symbol) || null;
@@ -360,18 +358,16 @@
 
     /** Moving or deleting a drawing updates or removes its alerts. */
     function scheduleSync(entry) {
-        if (paused || !entry) return;
+        if (!entry) return;
         window.clearTimeout(entry.syncTimer);
         entry.syncTimer = window.setTimeout(() => sync(entry), 1200);
     }
 
     async function sync(entry) {
-        if (paused) return;
         const manager = entry.options.drawings;
         if (!manager || !entry.alerts.some(alert => alert.sourceKind === 'DRAWING')) return;
         const removed = new Set();
         for (const alert of entry.alerts.filter(item => item.sourceKind === 'DRAWING')) {
-            if (paused) return;
             const drawing = manager.drawings.find(item => item.id === alert.sourceId);
             if (!drawing) {
                 if (removed.has(alert.sourceId)) continue;
@@ -420,20 +416,6 @@
         });
     }
 
-    /** Candle replay: no pending or later sync may update or delete an alert until resume(). */
-    function suspend() {
-        paused = true;
-        contexts.forEach(entry => {
-            window.clearTimeout(entry.syncTimer);
-            entry.syncTimer = null;
-        });
-    }
-
-    /** Ends a suspension without syncing: the drawings are what they were before it. */
-    function resume() {
-        paused = false;
-    }
-
-    window.StockWatchChartAlerts = Object.freeze({attach, follow, unfollow, suspend, resume, openForDrawing, openForIndicator, openManager,
+    window.StockWatchChartAlerts = Object.freeze({attach, follow, unfollow, openForDrawing, openForIndicator, openManager,
         geometry, indicatorConfigurations, alerts: (symbol) => entryFor(symbol)?.alerts || []});
 })();

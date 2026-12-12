@@ -58,26 +58,3 @@ test('the date-range link shows the same dates on every chart in its own bars', 
   assert.equal(Sync.rangeForDates([], 0), null);
   assert.equal(DAY, 86400);
 });
-
-test('a chart following replay shows its complete bars, then the unfinished week built from daily bars up to the day', () => {
-  assert.equal(Sync.periodStart(at('2024-12-05') + 3600, '1wk'), at('2024-12-02'));
-  assert.equal(Sync.periodStart(at('2024-12-08'), '1wk'), at('2024-12-02'), 'Sunday belongs to the week before');
-  assert.equal(Sync.periodStart(at('2024-12-05'), '1mo'), at('2024-12-01'));
-  assert.equal(Sync.periodStart(at('2024-12-05') + 3600, '1d'), at('2024-12-05'));
-  const raw = (iso, open, high, low, close, volume = 10) => ({timestamp: at(iso), openPrice: open, highPrice: high, lowPrice: low, closePrice: close, volume});
-  const base = [raw('2024-11-18', 1, 2, 0.5, 1.5), raw('2024-11-25', 1.5, 3, 1, 2)];
-  const days = [raw('2024-11-29', 2, 2.2, 1.9, 2.1), raw('2024-12-02', 2.1, 2.5, 2, 2.4), raw('2024-12-03', 2.4, 2.9, 2.3, 2.8),
-    raw('2024-12-04', 2.8, 2.85, 1.8, 2.0), raw('2024-12-09', 2.0, 2.1, 1.9, 2.05)];
-  // On Wednesday 4 December: the two complete weeks, then Monday to Wednesday as one bar; nothing from 9 December.
-  const bars = Sync.followerBars({base, daily: days, interval: '1wk', end: at('2024-12-05')});
-  assert.equal(bars.length, 3);
-  assert.deepEqual(bars[2], {timestamp: at('2024-12-02'), openPrice: 2.1, highPrice: 2.9, lowPrice: 1.8, closePrice: 2.0, volume: 30});
-  // Stepping back to Monday: the unfinished week is Monday alone.
-  assert.deepEqual(Sync.followerBars({base, daily: days, interval: '1wk', end: at('2024-12-03')})[2].closePrice, 2.4);
-  // A daily chart of another stock takes the daily bars after its own as they are.
-  const daily = Sync.followerBars({base: [raw('2024-12-02', 5, 6, 4, 5.5)], daily: days, interval: '1d', end: at('2024-12-05')});
-  assert.deepEqual(daily.map(bar => bar.timestamp), [at('2024-12-02'), at('2024-12-03'), at('2024-12-04')]);
-  // Never a bar at or after the end, even in the complete bars.
-  assert.equal(Sync.followerBars({base, daily: [], interval: '1wk', end: at('2024-11-26')}).length, 2);
-  assert.equal(Sync.followerBars({base, daily: [], interval: '1wk', end: at('2024-11-25')}).length, 1);
-});

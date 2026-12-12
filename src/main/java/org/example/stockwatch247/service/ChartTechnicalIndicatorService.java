@@ -5,7 +5,6 @@ import com.fasterxml.jackson.annotation.JsonInclude;
 import org.example.stockwatch247.model.Candle;
 import org.example.stockwatch247.repository.CandleRepository;
 import org.example.stockwatch247.service.chartindicator.ChartIndicatorCatalog;
-import org.example.stockwatch247.service.chartindicator.ChartIndicatorCausality;
 import org.example.stockwatch247.service.chartindicator.ChartIndicatorEngine;
 import org.example.stockwatch247.service.chartindicator.ChartIndicatorEngine.Computed;
 import org.example.stockwatch247.service.chartindicator.IndicatorContext;
@@ -49,7 +48,7 @@ public class ChartTechnicalIndicatorService {
     private final CandleRepository candleRepository;
     private final ChartIndicatorEngine engine = new ChartIndicatorEngine();
     private final BoundedTtlCache<List<Object>, IndicatorBatchView> resultCache = new BoundedTtlCache<>(64, 120);
-    /** Candle replay results, kept apart so stepping through history never evicts the live chart's results. */
+    /** As-of results (shared charts), kept apart so they never evict the live chart's results. */
     private final BoundedTtlCache<List<Object>, IndicatorBatchView> asOfCache = new BoundedTtlCache<>(32, 120);
     private final BoundedTtlCache<List<Object>, List<Candle>> seriesCache = new BoundedTtlCache<>(8, 300);
     private ChartIndicatorCatalog catalog = new ChartIndicatorCatalog();
@@ -76,8 +75,7 @@ public class ChartTechnicalIndicatorService {
     }
 
     /**
-     * The indicators as they stood at the end of trading day {@code asOf}, for a candle replay (or a frozen shared
-     * chart): every value derives only from candles that were complete by then. Chart candles stop before
+     * The indicators as they stood at the end of trading day {@code asOf}, for a frozen shared chart: every value derives only from candles that were complete by then. Chart candles stop before
      * {@link CandleCompletionService#asOfCutoff}; a higher timeframe uses only its periods complete by then (the period
      * in progress still marks where its bars begin, so they show the last complete period's value, as on the live
      * chart); comparison symbols are read from storage only ({@link ProviderPolicy#STORED_ONLY}).
@@ -105,13 +103,13 @@ public class ChartTechnicalIndicatorService {
                 throw new IllegalArgumentException("Chart indicator configuration is invalid.");
             }
         }
-        // As of a replay day, nothing at or after the cut is read: to = min(to, cutoff - 1).
+        // As of a past day, nothing at or after the cut is read: to = min(to, cutoff - 1).
         Long to = request.to();
         if (asOf != null) {
             long last = CandleCompletionService.asOfCutoff(interval, asOf) - 1;
             to = to == null ? last : Math.min(to, last);
         }
-        // Copy nested request collections before using them as a cache key; the replay day is keyed separately.
+        // Copy nested request collections before using them as a cache key; the as-of day is keyed separately.
         request = new IndicatorBatchRequest(request.from(), to, request.visibleFrom(), request.visibleTo(),
                 request.indicators().stream().map(config -> new IndicatorConfiguration(config.id(),
                         config.type() == null ? "" : config.type().trim().toUpperCase(Locale.ROOT),
@@ -159,16 +157,6 @@ public class ChartTechnicalIndicatorService {
                 errors.put(item.config().id(), ServerMessages.translate("This indicator could not be calculated for the loaded bars."));
             }
         }
-        // Causal: on the prefix-stable allowlist, drawn at its own bars, and reading only causal indicators.
-        Map<String, Boolean> causal = new HashMap<>();
-        for (Resolved item : ordered) {
-            String id = item.config().id();
-            Computed result = computed.get(id);
-            causal.put(id, result != null && !errors.containsKey(id)
-                    && ChartIndicatorCausality.causal(item.definition(), result.shifts())
-                    && ChartIndicatorCatalog.dependencies(item.definition(), item.values()).stream()
-                    .allMatch(dependency -> causal.getOrDefault(dependency, false)));
-        }
         List<IndicatorConfigurationView> views = new ArrayList<>();
         Map<String, Resolved> byId = new HashMap<>();
         resolved.forEach(item -> byId.put(item.config().id(), item));
@@ -177,11 +165,11 @@ public class ChartTechnicalIndicatorService {
             Resolved item = byId.get(id);
             if (item == null) {
                 views.add(new IndicatorConfigurationView(id, config.type(), config.type(), null, config.parameters(),
-                        List.of(), List.of(), List.of(), List.of(), rejected.get(id), false));
+                        List.of(), List.of(), List.of(), List.of(), rejected.get(id)));
             } else {
                 views.add(errors.containsKey(id)
                         ? errorView(item, errors.get(id))
-                        : view(item, computed.get(id), candles, future, request, causal.getOrDefault(id, false)));
+                        : view(item, computed.get(id), candles, future, request));
             }
         }
         IndicatorBatchView result = new IndicatorBatchView(interval, List.copyOf(views));
@@ -276,7 +264,7 @@ public class ChartTechnicalIndicatorService {
     }
 
     private IndicatorConfigurationView view(Resolved item, Computed computed, List<Candle> candles, List<Long> future,
-                                            IndicatorBatchRequest request, boolean causal) {
+                                            IndicatorBatchRequest request) {
         IndicatorDefinition definition = item.definition();
         Long from = request.from();
         Long to = request.to();
@@ -331,15 +319,14 @@ public class ChartTechnicalIndicatorService {
         List<Double> references = new ArrayList<>(definition.references());
         references.addAll(computed.references());
         return new IndicatorConfigurationView(item.config().id(), definition.type(), computed.label(), definition.placement().name(),
-                item.values().asMap(), List.copyOf(series), List.copyOf(references), List.copyOf(markers), List.copyOf(shapes), null,
-                causal);
+                item.values().asMap(), List.copyOf(series), List.copyOf(references), List.copyOf(markers), List.copyOf(shapes), null);
     }
 
     private IndicatorConfigurationView errorView(Resolved item, String message) {
         IndicatorDefinition definition = item.definition();
         return new IndicatorConfigurationView(item.config().id(), definition.type(), definition.label().apply(item.values()),
                 definition.placement().name(), item.values().asMap(), List.of(), List.copyOf(definition.references()),
-                List.of(), List.of(), message, false);
+                List.of(), List.of(), message);
     }
 
     /** Indicators that read another indicator are computed after it; a cycle is rejected. */
@@ -454,13 +441,7 @@ public class ChartTechnicalIndicatorService {
         IndicatorUnavailableException(String message) { super(message); }
     }
 
-    /** {@code asOf}: an ISO date; when present, the chart is a candle replay standing on that day (plan §4.1). */
-    public record IndicatorBatchRequest(Long from, Long to, Long visibleFrom, Long visibleTo, List<IndicatorConfiguration> indicators,
-                                        String asOf) {
-        public IndicatorBatchRequest(Long from, Long to, Long visibleFrom, Long visibleTo, List<IndicatorConfiguration> indicators) {
-            this(from, to, visibleFrom, visibleTo, indicators, null);
-        }
-
+    public record IndicatorBatchRequest(Long from, Long to, Long visibleFrom, Long visibleTo, List<IndicatorConfiguration> indicators) {
         public IndicatorBatchRequest(Long from, Long to, List<IndicatorConfiguration> indicators) {
             this(from, to, null, null, indicators);
         }
@@ -470,16 +451,11 @@ public class ChartTechnicalIndicatorService {
 
     public record IndicatorBatchView(String interval, List<IndicatorConfigurationView> indicators) { }
 
-    /**
-     * {@code causal}: the values at a bar never change as later bars arrive and none is drawn away from its own bar
-     * ({@link ChartIndicatorCausality}), so a candle replay may reveal them bar by bar; any other indicator is
-     * recalculated as of the replay day instead.
-     */
     @JsonInclude(JsonInclude.Include.NON_NULL)
     public record IndicatorConfigurationView(String id, String type, String label, String placement,
                                              Map<String, Object> parameters, List<SeriesView> series,
                                              List<Double> references, List<MarkerView> markers, List<ShapeView> shapes,
-                                             String error, boolean causal) { }
+                                             String error) { }
 
     public record SeriesView(String key, String label, String style, List<PointView> points) { }
 

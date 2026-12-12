@@ -214,11 +214,6 @@
     return width >= DWM_COLUMNS_MIN_WIDTH ? 'columns' : 'rows';
   }
 
-  // Nothing of the layout is saved while candle replay runs (R4, N4): it may follow a past day.
-  function shouldSaveLayout(replaying) {
-    return !replaying;
-  }
-
   // "Chart 2: MSFT, weekly": the slot's role="group" label, from the translated template ({0} chart, {1} symbol,
   // {2} interval name).
   function slotLabel(index, symbol, intervalName, template) {
@@ -233,7 +228,7 @@
     PHONE_MAX_WIDTH, TABLET_MAX_WIDTH, DWM_COLUMNS_MIN_WIDTH, DWM_ROW_MIN_HEIGHT, DEFAULT_LINKS,
     slotScope, scopesToRead, normalizeLayout, isMulti, slotSymbol, setKind, changeSymbol, changeInterval, setLink,
     removeSlot, renderLimits, canAddIndicators, viewport, kindsFor, renderedSlots, dwmArrangement,
-    shouldSaveLayout, slotLabel
+    slotLabel
   };
 
   if (typeof module !== 'undefined' && module.exports) module.exports = ChartLayout;

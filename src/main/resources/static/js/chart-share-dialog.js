@@ -1,7 +1,7 @@
 // "Share link…" in the stock chart's camera menu (docs/charting-multichart-replay-sharing-plan.md §4.3, §5). The link
 // shows the chart as its owner saved it, read-only, to signed-in users, with prices up to yesterday's close. The server
 // builds it from the saved layout and the drawings named here, so both are saved first; if that fails the dialog stops.
-// Only US-listed stocks and ETFs can be shared for now, and nothing can be shared during candle replay.
+// Only US-listed stocks and ETFs can be shared for now.
 (function (root) {
   'use strict';
 
@@ -59,12 +59,11 @@
     };
 
     function setAvailability() {
-      const replaying = options.inReplay();
-      const blocked = replaying || eligible === false;
+      const blocked = eligible === false;
       item.disabled = blocked;
       item.setAttribute('aria-disabled', String(blocked));
       note.hidden = !blocked;
-      note.textContent = replaying ? i18n.t('replay.notAvailable') : eligible === false ? i18n.t('share.usOnly') : '';
+      note.textContent = blocked ? i18n.t('share.usOnly') : '';
     }
 
     // Asked once per page when the menu first opens: the symbol's listing can be stored only after the page loaded.

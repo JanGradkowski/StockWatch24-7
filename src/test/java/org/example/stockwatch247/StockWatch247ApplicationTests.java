@@ -868,10 +868,10 @@ class StockWatch247ApplicationTests {
                 .andExpect(content().string(containsString("data-chart-scale=\"log\"")))
                 .andExpect(content().string(containsString("id=\"compareSymbolDialog\"")))
                 .andExpect(content().string(containsString("id=\"chartAlertsButton\"")))
-                // Candle replay and shared links are on; multi-chart layouts stay off until their last pull request.
+                // Multi-chart layouts and shared links are on.
                 .andExpect(model().attributeExists("chartFeatures"))
                 .andExpect(content().string(containsString(
-                        "data-replay-enabled=\"true\" data-multi-chart-enabled=\"false\" data-sharing-enabled=\"true\"")))
+                        "data-multi-chart-enabled=\"true\" data-sharing-enabled=\"true\"")))
                 .andExpect(content().string(containsString("src=\"/js/chart-candle-store-")))
                 .andExpect(content().string(containsString("src=\"/js/chart-instance-")))
                 .andExpect(content().string(containsString("data-chart-resize-target=\"priceChartStage\"")))

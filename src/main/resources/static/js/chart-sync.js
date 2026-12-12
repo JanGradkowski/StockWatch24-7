@@ -99,53 +99,7 @@
     return {from: index - span / 2, to: index + span / 2};
   }
 
-  // ---- candle replay across the layout: a chart that follows the replay day
-
-  const DAY = 86400;
-
-  /** The start (00:00 UTC) of the day, the week (Monday) or the month a moment belongs to. */
-  function periodStart(seconds, interval) {
-    const date = new Date(seconds * 1000);
-    const midnight = Date.UTC(date.getUTCFullYear(), date.getUTCMonth(), date.getUTCDate()) / 1000;
-    if (interval === '1mo') return Date.UTC(date.getUTCFullYear(), date.getUTCMonth(), 1) / 1000;
-    if (interval === '1wk') return midnight - ((date.getUTCDay() + 6) % 7) * DAY;
-    return midnight;
-  }
-
-  /**
-   * The bars a chart following candle replay shows on a day (`end`: the first second after it): its complete bars
-   * as of the day (`base`, server candles), then, for the periods after them, bars built from the daily candles up to
-   * the day (`daily`, server candles, oldest first). The newest of those is the week's or month's unfinished bar.
-   * Nothing at or after `end` is used.
-   */
-  function followerBars({base, daily, interval, end}) {
-    const kept = (base || []).filter(bar => bar.timestamp < end);
-    const lastStart = kept.length ? periodStart(kept[kept.length - 1].timestamp, interval) : Number.NEGATIVE_INFINITY;
-    const tail = [];
-    for (const bar of daily || []) {
-      if (bar.timestamp >= end) break;
-      const start = periodStart(bar.timestamp, interval);
-      if (start <= lastStart) continue;
-      if (interval === '1d') {
-        tail.push(bar);
-        continue;
-      }
-      const open = bar.openPrice || 0;
-      const current = tail[tail.length - 1];
-      if (current && current.timestamp === start) {
-        current.highPrice = Math.max(current.highPrice, bar.highPrice || open);
-        current.lowPrice = Math.min(current.lowPrice, bar.lowPrice || open);
-        current.closePrice = bar.closePrice || open;
-        current.volume += bar.volume || 0;
-      } else {
-        tail.push({timestamp: start, openPrice: open, highPrice: bar.highPrice || open, lowPrice: bar.lowPrice || open,
-          closePrice: bar.closePrice || open, volume: bar.volume || 0});
-      }
-    }
-    return kept.concat(tail);
-  }
-
-  const ChartSync = {toSeconds, relation, mapIndex, linkedRange, rangeForDates, rangeAround, periodStart, followerBars};
+  const ChartSync = {toSeconds, relation, mapIndex, linkedRange, rangeForDates, rangeAround};
   if (typeof module !== 'undefined' && module.exports) module.exports = ChartSync;
   else root.StockWatchChartSync = ChartSync;
 })(typeof window === 'undefined' ? globalThis : window);

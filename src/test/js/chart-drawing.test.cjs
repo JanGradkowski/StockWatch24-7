@@ -328,15 +328,6 @@ test('the toolbar builds a section per tool family and opens the settings dialog
 
 const line = (id, times, from = 5, to = 9) => ({id, type: 'trendLine', points: [{time: seconds(times[from]), price: 300}, {time: seconds(times[to]), price: 320}]});
 
-/** An account store whose loads finish only when the test says so, to stage late loads. */
-function accountStore(drawings) {
-    return {drawings, persisted: [], loads: [], subscribers: new Set(),
-        load() { return new Promise(resolve => this.loads.push(() => resolve(JSON.parse(JSON.stringify(this.drawings))))); },
-        finishLoads() { this.loads.splice(0).forEach(finish => finish()); },
-        persist(next) { this.persisted.push(next); this.drawings = next; return Promise.resolve({status: 'saved'}); },
-        subscribe(listener) { this.subscribers.add(listener); return () => this.subscribers.delete(listener); }};
-}
-
 test('a read-only chart shows drawings but nothing can be drawn, changed or saved', async () => {
     const {manager, pointer, key, times} = setup({options: {readOnly: true}});
     await manager.ready;
@@ -355,50 +346,6 @@ test('a read-only chart shows drawings but nothing can be drawn, changed or save
     assert.equal(saved, 0);
 });
 
-test('the visibility filter hides drawings and drops them from the selection', async () => {
-    const {manager, times} = setup();
-    await manager.ready;
-    manager.adopt([line('early', times, 5, 9), line('late', times, 40, 45)]);
-    manager.selection.add('late');
-    const lastShown = seconds(times[20]);
-    manager.setVisibilityFilter(drawing => drawing.points.every(point => point.time <= lastShown));
-    assert.equal(manager.visible(manager.find('early')), true);
-    assert.equal(manager.visible(manager.find('late')), false);
-    assert.equal(manager.selection.has('late'), false);
-    manager.setVisibilityFilter(null);
-    assert.equal(manager.visible(manager.find('late')), true);
-});
-
-test('the session layer sets the account drawings aside; a load that started before it never lands in it', async () => {
-    const times = weekdays(60);
-    const account = accountStore([line('saved', times)]);
-    const {manager, window} = setup({options: {store: account}});
-    account.finishLoads();
-    await manager.ready;
-    assert.deepEqual(Array.from(manager.drawings, drawing => drawing.id), ['saved']);
-    assert.equal(account.subscribers.size, 1);
-    // A save conflict started a reload of the account drawings; replay begins before it finishes.
-    const late = manager.reload();
-    assert.equal(manager.pendingReload, late, 'callers can wait for the reload in progress');
-    const session = new window.StockWatchDrawing.SessionDrawingStore();
-    await manager.useSessionLayer(session);
-    assert.equal(manager.inSessionLayer, true);
-    assert.equal(account.subscribers.size, 0, 'saves from other charts no longer reach this layer');
-    account.finishLoads();
-    await late;
-    assert.equal(manager.drawings.length, 0, 'the late account load was dropped');
-    manager.adopt([line('practice', times, 20, 25)]);
-    await manager.persist();
-    assert.deepEqual(account.persisted, [], 'nothing drawn in replay reaches the account');
-    assert.deepEqual(Array.from(session.drawings, drawing => drawing.id), ['practice']);
-    const back = manager.restoreStore();
-    account.finishLoads();
-    await back;
-    assert.equal(manager.inSessionLayer, false);
-    assert.deepEqual(Array.from(manager.drawings, drawing => drawing.id), ['saved']);
-    assert.equal(account.subscribers.size, 1);
-});
-
 test('pages with several charts choose the active chart; pointing at another does not change it', async () => {
     const {manager: first, window, chart, series, container, key, times} = setup({options: {activateOnHover: false}});
     const second = new window.StockWatchDrawing.DrawingManager({chart, series, container, storageKey: 'second', interval: '1d', ui: false,
@@ -414,8 +361,4 @@ test('pages with several charts choose the active chart; pointing at another doe
     assert.deepEqual(Array.from(first.drawings, drawing => drawing.id), ['kept'], 'Delete goes to the active chart only');
     window.StockWatchDrawing.setActive({});
     assert.equal(window.StockWatchDrawing.active(), second, 'an unknown manager is ignored');
-    let features = null;
-    second.on('features', value => { features = value; });
-    second.setFeatures({alerts: false, demoTrade: false});
-    assert.deepEqual({...features}, {alerts: false, demoTrade: false});
 });

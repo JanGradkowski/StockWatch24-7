@@ -19,7 +19,7 @@ import static org.mockito.Mockito.verifyNoInteractions;
 
 /** While {@code charts.sharing.enabled} is off, every shared-chart endpoint answers 404 before reading anything. */
 class SharingOffControllerTest {
-    private final ChartFeatures off = new ChartFeatures(true, false, false);
+    private final ChartFeatures off = new ChartFeatures(false, false);
     private final ChartShareService shares = mock(ChartShareService.class);
     private final UserRepository users = mock(UserRepository.class);
     private final RequestRateLimiter limiter = mock(RequestRateLimiter.class);

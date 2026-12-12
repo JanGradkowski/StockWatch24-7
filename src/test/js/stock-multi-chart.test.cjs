@@ -1,5 +1,5 @@
 // The stock page's multi-chart wiring (stock-multi-chart.js) with stand-in charts: what it reads and saves, which chart
-// is active, the indicator limits, replay and chart 2's stock.
+// is active, the indicator limits and chart 2's stock.
 const {test} = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -76,14 +76,7 @@ function setup({layout, slotIndicators = [], mainIndicators = []}) {
                 {scope: 'stock.slot2', payload: {indicators: slotIndicators}}]})};
         }
         if (url.includes('/candles?')) {
-            const weekly = url.includes('interval=1wk');
-            let list = weekly ? candles(20, 7 * DAY, WEEK_START) : candles(40);
-            // As the server does in candle replay: only the bars complete by the end of the day.
-            const asOf = /asOf=(\d{4}-\d{2}-\d{2})/.exec(url)?.[1];
-            if (asOf) {
-                const end = Date.parse(`${asOf}T00:00:00Z`) / 1000 + DAY;
-                list = list.filter(bar => bar.timestamp + (weekly ? 7 * DAY : DAY) <= end);
-            }
+            const list = url.includes('interval=1wk') ? candles(20, 7 * DAY, WEEK_START) : candles(40);
             return {ok: true, status: 200, json: async () => ({candles: list, hasMore: false})};
         }
         return {ok: true, status: 200, json: async () => ({})};
@@ -194,50 +187,6 @@ test('the active chart takes the toolbar and the drawing rail; a chart that is n
     assert.equal(chartView.indicatorManager.canAdd(16), false);
 });
 
-test('in candle replay chart 2 follows chart 1\'s day: complete weeks as of it, then the unfinished week from the daily bars', async () => {
-    const {window, multi, requests, calls, built, chartView, document} = setup({layout: TWO_UP});
-    await settle();
-    multi.activate(1);
-    const saves = () => requests.filter(request => request.method === 'PUT').length;
-    const before = saves();
-
-    multi.setReplaying(true);
-    assert.equal(calls.active.at(-1), chartView, 'replay runs on chart 1');
-    multi.activate(1);
-    assert.equal(multi.activeIndex(), 0, 'and stays there');
-    assert.equal(document.querySelectorAll('.chart-layout-slot').length, 1, 'the layout stays');
-    assert.equal(document.getElementById('chartLayoutMenu').hidden, true);
-
-    const daily = candles(40);
-    const day = daily[20].time;
-    const end = Date.parse(`${day}T00:00:00Z`) / 1000 + DAY;
-    multi.replayLoad(day);
-    await settle();
-    const second = built.at(-1);
-    assert.ok(requests.some(request => request.url.includes('interval=1wk') && request.url.includes(`asOf=${day}`)));
-    const bars = () => second.store.bars();
-    assert.ok(bars().every(bar => bar.timestamp < end), 'nothing after the replay day');
-    const monday = window.StockWatchChartSync.periodStart(end - DAY, '1wk');
-    const partial = bars().at(-1);
-    assert.equal(partial.timestamp, monday, 'the unfinished week');
-    assert.equal(partial.closePrice, daily[20].close, 'closes on the replay day');
-    assert.equal(partial.highPrice, Math.max(...daily.filter(bar => bar.timestamp >= monday && bar.timestamp < end).map(bar => bar.high)));
-    assert.equal(bars().filter(bar => bar.timestamp === monday).length, 1);
-
-    // A step forward moves the unfinished week on.
-    multi.replayDayChanged(daily[21].time);
-    await new Promise(resolve => window.requestAnimationFrame(() => resolve()));
-    assert.equal(bars().at(-1).closePrice, daily[21].close);
-    assert.ok(bars().every(bar => bar.timestamp < Date.parse(`${daily[21].time}T00:00:00Z`) / 1000 + DAY));
-    await settle(1100);
-    assert.equal(saves(), before, 'nothing saved during replay');
-
-    multi.setReplaying(false);
-    await settle();
-    assert.ok(requests.filter(request => request.url.includes('interval=1wk')).at(-1).url.endsWith('refresh=background'), 'live again');
-    assert.equal(document.getElementById('chartLayoutMenu').hidden, false);
-});
-
 test('chart 2 gets its own stock while the symbol link is off, and the page\'s again when it is turned on', async () => {
     const unlinked = {...TWO_UP, links: {...TWO_UP.links, symbol: false}};
     const {requests, document} = setup({layout: unlinked});
@@ -287,6 +236,21 @@ test('the crosshair and the dates follow the chart being moved, on each chart\'s
     await frame();
     const rightWeek = weeks.filter(bar => bar.timestamp <= candles(40)[19].timestamp).length - 1;
     assert.deepEqual(plain(second.chart.timeScale().getVisibleLogicalRange()), {from: rightWeek - 10, to: rightWeek});
+
+    // While chart 1 is dragged chart 2 shows no crosshair (it would cost the drag its frames); it follows again after.
+    const stage = document.getElementById('priceChartStage');
+    chartView.chart.listeners.crosshair.forEach(callback => callback({time: day.time, point: {x: 10, y: 40}}));
+    await frame();
+    assert.equal(second.valuesAt, week.time);
+    stage.dispatchEvent(new window.MouseEvent('pointerdown', {button: 0, bubbles: true}));
+    chartView.chart.listeners.crosshair.forEach(callback => callback({time: candles(40)[12].time, point: {x: 30, y: 40}}));
+    await frame();
+    assert.equal(second.chart.crosshair, null);
+    assert.equal(second.valuesAt, null);
+    stage.dispatchEvent(new window.MouseEvent('pointerup', {button: 0, bubbles: true}));
+    chartView.chart.listeners.crosshair.forEach(callback => callback({time: day.time, point: {x: 10, y: 40}}));
+    await frame();
+    assert.deepEqual(plain(second.chart.crosshair), {price: 60, time: week.time});
 
     // With the time link off nothing follows.
     document.querySelector('[data-chart-link="time"]').click();

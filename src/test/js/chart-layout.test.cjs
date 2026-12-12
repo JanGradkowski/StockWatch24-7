@@ -134,11 +134,6 @@ test('phones render one chart at a time, tablets two, wider screens all', () => 
   assert.deepEqual(Layout.renderedSlots(Layout.normalizeLayout(null), 390, 1), [0]);
 });
 
-test('the layout is never saved during candle replay', () => {
-  assert.equal(Layout.shouldSaveLayout(true), false);
-  assert.equal(Layout.shouldSaveLayout(false), true);
-});
-
 test('slot labels come from a translated template', () => {
   assert.equal(Layout.slotLabel(1, 'MSFT', 'weekly', 'Chart {0}: {1}, {2}'), 'Chart 2: MSFT, weekly');
   assert.equal(Layout.slotLabel(0, 'AAPL', 'dzienny', 'Wykres {0}: {1}, {2}'), 'Wykres 1: AAPL, dzienny');

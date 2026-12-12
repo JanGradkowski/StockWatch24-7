@@ -27,7 +27,7 @@ import static org.mockito.Mockito.when;
 
 /**
  * Plan R13: an indicator that reads another symbol refreshes that symbol from a provider on the live chart, but never
- * as of a replay day ({@link ProviderPolicy#STORED_ONLY}), where only stored candles may be used.
+ * as of a past day, as a shared chart is ({@link ProviderPolicy#STORED_ONLY}), where only stored candles may be used.
  */
 class ProviderPolicyTest {
     private final Map<String, List<Candle>> stored = Map.of(
