@@ -24,7 +24,11 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
         "security.mfa.encryption-key=test-only-mfa-encryption-key-that-is-at-least-32-characters",
         "spring.flyway.enabled=true",
         "alerts.schedule.enabled=false",
-        "server.tomcat.remoteip.internal-proxies=127\\.0\\.0\\.1"
+        "server.tomcat.remoteip.internal-proxies=127\\.0\\.0\\.1",
+        // The production checks insist on the real Discord address, which every other test replaces with an
+        // unreachable one (test config/application.properties); nothing is sent here, as the channel worker is off.
+        "alert-channels.discord.api-base-url=https://discord.com",
+        "alert-channels.worker-enabled=false"
 })
 @ActiveProfiles("prod")
 @AutoConfigureMockMvc
