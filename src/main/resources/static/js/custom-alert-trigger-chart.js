@@ -442,8 +442,11 @@
         const operand = operandOf(layer.condition, role);
         const bounds = pane > 0 ? BOUNDED[operand?.type] : null;
         // Below the price, only the rule's levels label the axis: a last-value label there would sit on top of them.
+        // A divergence's RSI stays faint, so the line joining its two lows stands out on it.
+        const faint = layer.condition.kind === 'DIVERGENCE';
         const options = {
-          color: layer.color, lineWidth: 2, priceLineVisible: false, lastValueVisible: pane === 0, crosshairMarkerVisible: false,
+          color: faint ? fill(layer.color, 0.5) : layer.color, lineWidth: faint ? 1 : 2, priceLineVisible: false, lastValueVisible: pane === 0,
+          crosshairMarkerVisible: false,
           lineStyle: role === 'subject' ? LWC.LineStyle.Solid : LWC.LineStyle.Dashed
         };
         // A bounded pane's axis names only its ends and the rule's levels (RSI 30 and 70), so no tick label sits under them.
@@ -795,10 +798,12 @@
       }
       const confirmed = index(facts.confirmedAt);
       if (confirmed < 0) return;
-      // The trigger's own arrow sits below the candle, so the confirmation is named above it (below, when bearish).
-      addMarker(candles, { time: times[confirmed], position: bullish ? 'aboveBar' : 'belowBar', color: layer.color,
-        shape: 'square', size: 0.8, text: i18n.t(`ca.chart.divergenceConfirm.${facts.confirm}`) }, layer);
+      // Named on the lows' side (the highs', when bearish), where the chart is clear: the move it confirms runs the other way.
+      // A candle or two after the second low, that side holds the "2", so the name goes to the other side.
       const second = index(facts.second.at);
+      const crowded = second >= 0 && Math.abs(confirmed - second) <= 2;
+      addMarker(candles, { time: times[confirmed], position: bullish !== crowded ? 'belowBar' : 'aboveBar', color: layer.color,
+        shape: 'square', size: 0.8, text: i18n.t(`ca.chart.divergenceConfirm.${facts.confirm}`) }, layer);
       if (facts.confirm === 'BREAKOUT' && facts.level != null && second >= 0 && confirmed > second) {
         const level = chart.addLineSeries({ color: layer.color, lineWidth: 1, lineStyle: LWC.LineStyle.Dashed, priceLineVisible: false,
           lastValueVisible: false, crosshairMarkerVisible: false }, 0);
