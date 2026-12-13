@@ -47,28 +47,33 @@
     }
   }
 
+  /** What each side made, by kind, for bullish (lows) and bearish (highs): price first, then RSI. */
+  const DIVERGENCE_MOVES = {
+    true: { REGULAR: ['lowerLow', 'higherLow'], HIDDEN: ['higherLow', 'lowerLow'], EXAGGERATED: ['sameLow', 'higherLow'] },
+    false: { REGULAR: ['higherHigh', 'lowerHigh'], HIDDEN: ['lowerHigh', 'higherHigh'], EXAGGERATED: ['sameHigh', 'lowerHigh'] }
+  };
+
   /**
-   * "Regular bullish divergence · lows 3 Mar → 2 Apr 2026 · price 50.00 → 48.10, RSI 27.4 → 34.9 · turn on 7 Apr 2026
-   * (close above 49.20)".
+   * Two lines: "Regular bullish divergence: price 50.00 → 48.10 (lower low), RSI 27.4 → 34.9 (higher low)", then
+   * "Lows 3 Mar → 2 Apr 2026 · turn on 7 Apr 2026, close above 49.20".
    */
   function divergenceDetail(facts) {
     if (!facts.first || !facts.second) return i18n.t('ca.evidence.noDivergence');
     const bullish = facts.bullish !== false;
     const shortDay = seconds => i18n.date(seconds * 1000, { day: 'numeric', month: 'short' });
     const rsi = value => text.number(Math.round(Number(value) * 10) / 10);
-    const parts = [
-      capitalize(i18n.t(bullish ? 'ca.evidence.divergenceBullish' : 'ca.evidence.divergenceBearish', i18n.t(`ca.divergence.kind.${facts.type}`))),
-      i18n.t(bullish ? 'ca.readout.lows' : 'ca.readout.highs', shortDay(facts.first.at), day(facts.second.at)),
-      [i18n.t('ca.evidence.divergencePrice', text.number(facts.first.price), text.number(facts.second.price)),
-        facts.first.rsi != null && facts.second.rsi != null ? i18n.t('ca.evidence.divergenceRsi', rsi(facts.first.rsi), rsi(facts.second.rsi)) : null]
-        .filter(Boolean).join(', ')
-    ];
+    const [priceMove, rsiMove] = (DIVERGENCE_MOVES[bullish][facts.type] || []).map(move => i18n.t(`ca.evidence.divergenceMove.${move}`));
+    const what = capitalize(i18n.t(bullish ? 'ca.evidence.divergenceBullish' : 'ca.evidence.divergenceBearish', i18n.t(`ca.divergence.kind.${facts.type}`)));
+    const sides = [i18n.t('ca.evidence.divergencePrice', text.number(facts.first.price), text.number(facts.second.price), priceMove),
+      facts.first.rsi != null && facts.second.rsi != null ? i18n.t('ca.evidence.divergenceRsi', rsi(facts.first.rsi), rsi(facts.second.rsi), rsiMove) : null]
+      .filter(Boolean).join(', ');
+    const when = [capitalize(i18n.t(bullish ? 'ca.readout.lows' : 'ca.readout.highs', shortDay(facts.first.at), day(facts.second.at)))];
     if (facts.confirmedAt) {
       const confirmed = i18n.t(`ca.readout.divergenceConfirm.${facts.confirm}`, day(facts.confirmedAt));
-      parts.push(facts.level != null
-        ? `${confirmed} (${i18n.t(bullish ? 'ca.evidence.divergenceAbove' : 'ca.evidence.divergenceBelow', text.number(facts.level))})` : confirmed);
+      when.push(facts.level != null
+        ? `${confirmed}, ${i18n.t(bullish ? 'ca.evidence.divergenceAbove' : 'ca.evidence.divergenceBelow', text.number(facts.level))}` : confirmed);
     }
-    return parts.join(' · ');
+    return `${what}: ${sides}\n${when.join(' · ')}`;
   }
 
   /** Lower and upper tests point at their extreme ("lowest 24.1"); the others at the value on the step's candle. */

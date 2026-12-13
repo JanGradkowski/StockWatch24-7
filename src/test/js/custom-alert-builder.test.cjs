@@ -507,13 +507,13 @@ test('the live reading names both lows and the turn, or when the last divergence
   const wait = () => new Promise(resolve => setTimeout(resolve, 700));
   await wait();
   assert.deepEqual([reading().querySelector('strong').textContent, reading().querySelector('span').textContent],
-    ['Met', 'lows Mar 3 → Apr 2, turn on Apr 7, 2 candles ago']);
+    ['Met', 'lows Mar 3\u00a0→\u00a0Apr 2, turn on Apr 7, 2 candles ago']);
 
   const card = page.cards(page.groups()[0])[0];
   choose(page, page.field(card, 'Direction').querySelector('select'), 'ANY');
   facts = { ...facts, bullish: false, first: { ...facts.first }, second: { ...facts.second }, confirm: 'BREAKOUT', candlesAgo: 0 };
   await wait();
-  assert.equal(reading().querySelector('span').textContent, 'bearish, highs Mar 3 → Apr 2, breakout on Apr 7', 'either direction: which one it was');
+  assert.equal(reading().querySelector('span').textContent, 'bearish, highs Mar 3\u00a0→\u00a0Apr 2, breakout on Apr 7', 'either direction: which one it was');
 
   facts = { lastCandlesAgo: 34 };
   page.type(page.field(page.cards(page.groups()[0])[0], 'RSI length').querySelector('input'), 9);

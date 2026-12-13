@@ -465,6 +465,15 @@
         if (pane > 0) (view.references || []).forEach(price => line.createPriceLine({
           price, color: MUTED, lineWidth: 1, lineStyle: LWC.LineStyle.Dotted, axisLabelVisible: false
         }));
+        // A divergence's zone levels are named on the axis, and the upper one says which RSI the pane shows.
+        if (faint && pane > 0) {
+          const levels = [Number(operand?.parameters?.upper ?? 70), Number(operand?.parameters?.lower ?? 30)];
+          levels.forEach((price, at) => {
+            shown.add(Math.round(price));
+            line.createPriceLine({ price, color: MUTED, lineWidth: 1, lineStyle: LWC.LineStyle.Dotted, axisLabelVisible: true,
+              title: at === 0 ? i18n.t('ca.chart.rsiPane', operand?.parameters?.period ?? 14) : '' });
+          });
+        }
         if (bounds) line.priceScale().applyOptions({ scaleMargins: { top: 0.08, bottom: 0.08 } });
         lines.set(id, { line, pane, bounded: Boolean(bounds), shown, values: align(view.points, indexOf, bars.length) });
       });
@@ -803,7 +812,8 @@
       const second = index(facts.second.at);
       const crowded = second >= 0 && Math.abs(confirmed - second) <= 2;
       addMarker(candles, { time: times[confirmed], position: bullish !== crowded ? 'belowBar' : 'aboveBar', color: layer.color,
-        shape: 'square', size: 0.8, text: i18n.t(`ca.chart.divergenceConfirm.${facts.confirm}`) }, layer);
+        // On a phone the candles are too narrow for its name; the legend names it.
+        shape: 'square', size: 0.8, text: small ? '' : i18n.t(`ca.chart.divergenceConfirm.${facts.confirm}`) }, layer);
       if (facts.confirm === 'BREAKOUT' && facts.level != null && second >= 0 && confirmed > second) {
         const level = chart.addLineSeries({ color: layer.color, lineWidth: 1, lineStyle: LWC.LineStyle.Dashed, priceLineVisible: false,
           lastValueVisible: false, crosshairMarkerVisible: false }, 0);
@@ -1059,6 +1069,12 @@
     }
     if ([...others.values()].some(other => indexOf.has(Number(other.candle)))) keys.push(el('span', 'ca-chart-key other', i18n.t('ca.chart.others')));
     if (trade) keys.push(el('span', 'ca-chart-key trade', tradeKey(trade, i18n)));
+    // What a divergence draws: the two lows (highs) joined on price and RSI, and the candle that confirmed it.
+    layers.filter(layer => layer.condition.kind === 'DIVERGENCE' && layer.result?.facts?.first).forEach(layer => {
+      const facts = layer.result.facts;
+      keys.push(el('span', 'ca-chart-key divergence', i18n.t(facts.bullish === false ? 'ca.chart.divergenceKey.highs' : 'ca.chart.divergenceKey.lows')));
+      if (facts.confirmedAt) keys.push(el('span', 'ca-chart-key divergence-confirm', i18n.t(`ca.chart.divergenceKey.${facts.confirm}`)));
+    });
     legend.replaceChildren(...chips, ...keys);
 
     // Pointing at a condition, on the chart or in "Why it triggered", lights up both, and its brackets and frames.

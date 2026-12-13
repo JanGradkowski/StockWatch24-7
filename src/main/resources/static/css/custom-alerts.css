@@ -1237,6 +1237,8 @@ th.ca-col-trade .ca-sort .ca-icon { position: absolute; top: 50%; left: 100%; ma
 .ca-field-full { grid-column: 1 / -1; }
 /* The fields read in order (direction, distance, kinds, zone, confirmation), so no later field fills a gap further up. */
 .ca-condition-body:has(.ca-divergence-kinds) { grid-auto-flow: row; }
+/* Its fields keep to their column: a long note or link wraps instead of running under the next field. */
+.ca-condition-body:has(.ca-divergence-kinds) > * { min-width: 0; }
 /* The kinds as tiles: the name, a drawing of price above and RSI below at the two lows, and what it suggests. */
 .ca-divergence-kinds { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 8px; }
 .ca-divergence-kind { display: grid; grid-template-columns: auto minmax(0, 1fr); grid-template-areas: "check name" "drawing drawing" "text text";
@@ -1262,7 +1264,12 @@ th.ca-col-trade .ca-sort .ca-icon { position: absolute; top: 50%; left: 100%; ma
 .ca-phrase-tight input[type="number"] { flex: 0 1 76px; min-width: 52px; }
 .ca-phrase-words { flex: 0 1 auto; min-width: 0; color: var(--text-soft); font-size: var(--fs-md); line-height: var(--lh-tight); }
 .ca-phrase-group { display: inline-flex; align-items: center; gap: 8px; white-space: nowrap; }
-.ca-divergence-trend { justify-self: start; padding-left: 0; color: var(--primary-color); font-weight: 600; }
+.ca-divergence-trend { justify-self: start; height: auto; padding-left: 0; color: var(--primary-color); font-weight: 600; text-align: start; white-space: normal; }
+.ca-divergence-trend span { white-space: normal; }
+/* A divergence's evidence: what each side made, then when. */
+.ca-evidence-detail { white-space: pre-line; }
+.ca-chart-key.divergence::before, .ca-chart-key.divergence-confirm::before { background: var(--primary-color); }
+.ca-chart-key.divergence-confirm::before { border-radius: 1px; }
 .ca-field-problem { margin: 0; color: var(--warning); font-size: var(--fs-sm); font-weight: 600; }
 .ca-field-problem[hidden] { display: none; }
 .ca-builder input[aria-invalid="true"] { border-color: var(--warning); }
