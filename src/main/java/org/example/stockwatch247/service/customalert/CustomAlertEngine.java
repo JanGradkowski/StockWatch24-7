@@ -19,6 +19,7 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.support.TransactionTemplate;
+import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
 import tools.jackson.databind.node.ArrayNode;
 import tools.jackson.databind.node.ObjectNode;
@@ -834,6 +835,7 @@ public class CustomAlertEngine {
                     .append("Close: ").append(CustomAlertText.number(((Number) latest.get("close_price")).doubleValue())).append('\n')
                     .append("Conditions met: ").append(latest.get("matched_conditions")).append(" of ").append(latest.get("total_conditions"))
                     .append('\n');
+            divergenceLines(latest).forEach(line -> body.append(line).append('\n'));
             planLines(latest).forEach(line -> body.append(line).append('\n'));
             if (triggers.size() > 1) {
                 List<String> dates = triggers.subList(1, Math.min(triggers.size(), 9)).stream().map(CustomAlertEngine::emailDate).toList();
@@ -847,7 +849,50 @@ public class CustomAlertEngine {
     }
 
     private static String emailDate(Map<String, Object> event) {
-        long candle = ((Number) event.get("candle_timestamp")).longValue();
+        return emailDate(((Number) event.get("candle_timestamp")).longValue());
+    }
+
+    private static String emailDate(long candle) {
         return EMAIL_DATE.format(LocalDate.ofInstant(Instant.ofEpochSecond(candle), ZoneOffset.UTC));
+    }
+
+    private static final tools.jackson.databind.json.JsonMapper EVIDENCE = tools.jackson.databind.json.JsonMapper.builder().build();
+
+    /**
+     * Each divergence the trigger met, in plain lines: "Bullish regular divergence", "Lows: 50 on 3 Mar 2026, then 48.1
+     * on 2 Apr 2026", "RSI: 27.4, then 34.9", "Confirmed on 7 Apr 2026: close above 49.2". Nothing for other triggers.
+     */
+    static List<String> divergenceLines(Map<String, Object> event) {
+        Object raw = event.get("evidence");
+        if (raw == null || !String.valueOf(raw).contains("\"DIVERGENCE\"")) return List.of();
+        List<String> lines = new ArrayList<>();
+        try {
+            for (JsonNode condition : EVIDENCE.readTree(String.valueOf(raw)).path("conditions")) {
+                JsonNode facts = condition.path("facts");
+                if (!"DIVERGENCE".equals(condition.path("kind").asString("")) || !condition.path("passed").asBoolean(false)
+                        || facts.path("negated").asBoolean(false) || !facts.path("first").isObject()) continue;
+                boolean bullish = facts.path("bullish").asBoolean(true);
+                lines.add((bullish ? "Bullish " : "Bearish ") + facts.path("type").asString("REGULAR").toLowerCase(Locale.ROOT)
+                        + " divergence");
+                JsonNode first = facts.path("first");
+                JsonNode second = facts.path("second");
+                lines.add((bullish ? "Lows: " : "Highs: ") + CustomAlertText.number(first.path("price").asDouble()) + " on "
+                        + emailDate(first.path("at").asLong()) + ", then " + CustomAlertText.number(second.path("price").asDouble()) + " on "
+                        + emailDate(second.path("at").asLong()));
+                lines.add("RSI: " + reading(first.path("rsi").asDouble()) + ", then " + reading(second.path("rsi").asDouble()));
+                if (facts.path("confirmedAt").isNumber() && facts.path("level").isNumber()) {
+                    lines.add("Confirmed on " + emailDate(facts.path("confirmedAt").asLong()) + (bullish ? ": close above " : ": close below ")
+                            + CustomAlertText.number(facts.path("level").asDouble()));
+                }
+            }
+        } catch (RuntimeException unreadable) {
+            return List.of();
+        }
+        return lines;
+    }
+
+    /** An RSI reading to one decimal, as charts show it. */
+    private static String reading(double value) {
+        return CustomAlertText.number(Math.round(value * 10) / 10.0);
     }
 }

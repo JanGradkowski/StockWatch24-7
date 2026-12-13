@@ -63,6 +63,14 @@ public record CustomAlertDefinition(String match, List<Group> groups) {
     /** The lifecycle point a candlestick condition waits for. */
     static final Set<String> PATTERN_STATUSES = Set.of("CONFIRMED", "DETECTED");
     static final Set<String> STRENGTHS = Set.of("SLIGHT", "MODERATE", "STRONG");
+    /** Oscillators a divergence condition can read. */
+    static final Set<String> DIVERGENCE_INDICATORS = Set.of("RSI");
+    /** The longest distance between a divergence's two lows (highs), in candles. */
+    public static final int MAX_DIVERGENCE_CANDLES = 120;
+    static final int DEFAULT_DIVERGENCE_MIN = 5;
+    static final int DEFAULT_DIVERGENCE_MAX = 60;
+    static final int DEFAULT_DIVERGENCE_SWING = 5;
+    static final int DEFAULT_DIVERGENCE_WITHIN = 10;
     static final Set<String> TRANSACTIONS = Set.of("PURCHASE", "SALE");
     static final Set<String> ROLES = Set.of("OFFICER", "DIRECTOR", "OWNER");
     static final Set<String> CHAMBERS = Set.of("HOUSE", "SENATE");
@@ -100,12 +108,12 @@ public record CustomAlertDefinition(String match, List<Group> groups) {
     public record Step(int candles, int within) { }
 
     /** One test; {@code negate} turns "is" into "is not" and "had" into "had no". */
-    public sealed interface Condition permits ValueCondition, PatternCondition, OutlookCondition, ActivityCondition {
+    public sealed interface Condition permits ValueCondition, PatternCondition, DivergenceCondition, OutlookCondition, ActivityCondition {
         String id();
 
         boolean negate();
 
-        /** VALUE, PATTERN, OUTLOOK, INSIDER or CONGRESS. */
+        /** VALUE, PATTERN, DIVERGENCE, OUTLOOK, INSIDER or CONGRESS. */
         String kind();
     }
 
@@ -180,6 +188,43 @@ public record CustomAlertDefinition(String match, List<Group> groups) {
         public boolean confirmed() { return "CONFIRMED".equals(status); }
     }
 
+    /**
+     * Price and an oscillator (RSI) disagree at two lows or highs (docs/custom-alert-rsi-divergence-plan.md):
+     * {@code direction} BULLISH (lows), BEARISH (highs) or ANY; {@code kinds} REGULAR, HIDDEN and/or EXAGGERATED. The
+     * two lows are {@code minCandles} to {@code maxCandles} apart, and each is the lowest of {@code swing} candles on its
+     * left (the first one on both sides). With {@code zone}, a regular or exaggerated divergence must start from the
+     * indicator's own lower (upper) level: RSI 30 (70). {@code confirm} TURN or BREAKOUT waits up to
+     * {@code confirmWithin} candles after the second low for a close beyond its candle or beyond the extreme between
+     * the lows; NONE counts the second low's own candle. It counts on that one candle, like a pattern.
+     */
+    public record DivergenceCondition(String id, boolean negate, Operand indicator, String direction, List<String> kinds,
+                                      int minCandles, int maxCandles, int swing, boolean zone, String confirm,
+                                      int confirmWithin, Window window) implements Condition {
+        public DivergenceCondition {
+            kinds = List.copyOf(kinds);
+        }
+
+        public String kind() { return "DIVERGENCE"; }
+
+        /**
+         * Candles a hit on the evaluated candle reads at and before it: the confirmation, the distance between the lows,
+         * the first low's left side, and the oscillator's reading next to it.
+         */
+        int reach() {
+            return ("NONE".equals(confirm) ? 0 : confirmWithin) + maxCandles + swing + CustomAlertDivergences.OSCILLATOR_REACH + 1;
+        }
+
+        /** The settings the detector runs with: the zone levels are the indicator's own (RSI's lower and upper inputs). */
+        public CustomAlertDivergences.Settings settings() {
+            return new CustomAlertDivergences.Settings(!"BEARISH".equals(direction), !"BULLISH".equals(direction), Set.copyOf(kinds),
+                    minCandles, maxCandles, swing, zone ? level("lower") : null, zone ? level("upper") : null, confirm, confirmWithin);
+        }
+
+        private Double level(String key) {
+            return indicator.parameters().get(key) instanceof Number number ? number.doubleValue() : null;
+        }
+    }
+
     /** The automated technical outlook is at least {@code strength} in {@code direction} on the latest candle. */
     public record OutlookCondition(String id, boolean negate, String direction, String strength) implements Condition {
         public String kind() { return "OUTLOOK"; }
@@ -239,6 +284,8 @@ public record CustomAlertDefinition(String match, List<Group> groups) {
                 if (value.compare() != null && !"VALUE".equals(value.compare().kind())) {
                     found.putIfAbsent(value.compare().seriesKey(), value.compare());
                 }
+            } else if (condition instanceof DivergenceCondition divergence) {
+                found.putIfAbsent(divergence.indicator().seriesKey(), divergence.indicator());
             }
         }
         return List.copyOf(found.values());
@@ -251,6 +298,7 @@ public record CustomAlertDefinition(String match, List<Group> groups) {
             int span = switch (condition) {
                 case ValueCondition value -> value.window().span() + value.reach();
                 case PatternCondition pattern -> pattern.window().span();
+                case DivergenceCondition divergence -> divergence.window().span() + divergence.reach();
                 default -> 1;
             };
             lookback = Math.max(lookback, span);
@@ -260,6 +308,7 @@ public record CustomAlertDefinition(String match, List<Group> groups) {
             int inner = 1;
             for (Condition condition : group.conditions()) {
                 if (condition instanceof ValueCondition value) inner = Math.max(inner, 1 + value.reach());
+                if (condition instanceof DivergenceCondition divergence) inner = Math.max(inner, 1 + divergence.reach());
             }
             lookback = Math.max(lookback, group.sequence().span() + group.sequence().window().span() + inner);
         }
@@ -341,6 +390,7 @@ public record CustomAlertDefinition(String match, List<Group> groups) {
         return switch (kind) {
             case "VALUE" -> valueCondition(node, id, negate, catalog, chartInterval);
             case "PATTERN" -> patternCondition(node, id, negate);
+            case "DIVERGENCE" -> divergenceCondition(node, id, negate, catalog, chartInterval);
             case "OUTLOOK" -> {
                 String direction = upper(node.path("direction").asString("BUY"));
                 String strength = upper(node.path("strength").asString("MODERATE"));
@@ -474,6 +524,58 @@ public record CustomAlertDefinition(String match, List<Group> groups) {
         return new PatternCondition(id, negate, family, direction, patterns, minScore, status, stillValid, window);
     }
 
+    /**
+     * A divergence condition. Every field but the kind may be left out and takes the plan's default: RSI (14), bullish,
+     * regular, 5 to 60 candles apart, swings of 5, from oversold, waiting up to 10 candles for the turn.
+     */
+    private static DivergenceCondition divergenceCondition(JsonNode node, String id, boolean negate, ChartIndicatorCatalog catalog,
+                                                           String chartInterval) {
+        JsonNode indicatorNode = node.path("indicator");
+        Operand indicator = indicator(indicatorNode.isObject() ? indicatorNode
+                : JsonNodeFactory.instance.objectNode().put("kind", "INDICATOR").put("type", "RSI"), catalog, chartInterval);
+        if (!DIVERGENCE_INDICATORS.contains(indicator.type())) throw new UserInputException("A divergence is read from the RSI.");
+        // The lows are the alert's own candles, so the RSI must be too; its smoothed line lags them.
+        Object timeframe = indicator.parameters().get("timeframe");
+        if (timeframe != null && !"chart".equals(timeframe)) throw new UserInputException("A divergence reads the RSI of the alert's own candles.");
+        if (!"value".equals(indicator.output())) throw new UserInputException("A divergence reads the RSI line itself, not its average.");
+        String direction = upper(node.path("direction").asString("BULLISH"));
+        if (!DIRECTIONS.contains(direction)) throw new UserInputException("Choose bullish, bearish or either.");
+        List<String> kinds = new ArrayList<>();
+        JsonNode kindNodes = node.path("kinds");
+        if (kindNodes.isMissingNode() || kindNodes.isNull()) kinds.add("REGULAR");
+        for (JsonNode item : kindNodes) {
+            String name = upper(item.asString(""));
+            if (!CustomAlertDivergences.KINDS.contains(name)) throw new UserInputException("Choose regular, hidden or exaggerated divergences.");
+            if (!kinds.contains(name)) kinds.add(name);
+        }
+        if (kinds.isEmpty()) throw new UserInputException("Choose at least one kind of divergence.");
+        // Stored in a fixed order, so equal rules read the same.
+        kinds.sort(java.util.Comparator.comparingInt(CustomAlertDivergences.KINDS::indexOf));
+        int max = node.hasNonNull("maxCandles") ? integer(node.path("maxCandles"), 3, MAX_DIVERGENCE_CANDLES,
+                "Choose at most " + MAX_DIVERGENCE_CANDLES + " candles between the two lows.") : DEFAULT_DIVERGENCE_MAX;
+        int min = node.hasNonNull("minCandles") ? integer(node.path("minCandles"), 2, MAX_DIVERGENCE_CANDLES - 1,
+                "Choose at least 2 candles between the two lows.") : Math.min(DEFAULT_DIVERGENCE_MIN, max - 1);
+        if (min >= max) throw new UserInputException("The shortest distance between the lows must be below the longest.");
+        int swing = node.hasNonNull("swing") ? integer(node.path("swing"), 2, 10, "Choose a swing of 2 to 10 candles.") : DEFAULT_DIVERGENCE_SWING;
+        boolean zone = node.path("zone").asBoolean(true);
+        String confirm = upper(node.path("confirm").asString("TURN"));
+        if (!CustomAlertDivergences.CONFIRMATIONS.contains(confirm)) throw new UserInputException("Choose how the divergence is confirmed.");
+        int within = node.hasNonNull("confirmWithin") ? integer(node.path("confirmWithin"), 1, 30, "Choose 1 to 30 candles for the confirmation.")
+                : DEFAULT_DIVERGENCE_WITHIN;
+        return new DivergenceCondition(id, negate, indicator, direction, kinds, min, max, swing, zone, confirm, within,
+                eventWindow(node.path("window")));
+    }
+
+    /** When a one-candle event must have happened: on the evaluated candle (the default) or in the last N candles. */
+    private static Window eventWindow(JsonNode node) {
+        if (!node.isObject()) return Window.latest();
+        return switch (upper(node.path("mode").asString("LATEST"))) {
+            case "LATEST" -> Window.latest();
+            case "ANY" -> new Window("ANY", integer(node.path("candles"), 1, MAX_WINDOW_CANDLES, "Choose 1 to 60 candles."), 0);
+            default -> throw new UserInputException("The alert definition is incomplete.");
+        };
+    }
+
     /** The names a pattern condition may list for each family. */
     public static Set<String> patternNames(String family) {
         return switch (family) {
@@ -520,6 +622,13 @@ public record CustomAlertDefinition(String match, List<Group> groups) {
                 if (pattern.negate()) throw new UserInputException("A pattern step can't be reversed.");
                 yield new PatternCondition(pattern.id(), false, pattern.family(), pattern.direction(), pattern.patterns(),
                         pattern.minScore(), pattern.status(), pattern.stillValid(), new Window("ANY", 1, 0));
+            }
+            case DivergenceCondition divergence -> {
+                // "No divergence on this candle" is true on almost every candle.
+                if (divergence.negate()) throw new UserInputException("A divergence step can't be reversed.");
+                yield new DivergenceCondition(divergence.id(), false, divergence.indicator(), divergence.direction(), divergence.kinds(),
+                        divergence.minCandles(), divergence.maxCandles(), divergence.swing(), divergence.zone(), divergence.confirm(),
+                        divergence.confirmWithin(), Window.latest());
             }
             // The outlook is known for the latest candle only; filings are counted over calendar days.
             default -> throw new UserInputException("Outlook, insider and Congress conditions can't be steps of a sequence.");
@@ -650,6 +759,19 @@ public record CustomAlertDefinition(String match, List<Group> groups) {
                 if (pattern.minScore() != null) node.put("minScore", pattern.minScore());
                 if (pattern.stillValid()) node.put("stillValid", true);
                 node.set("window", json(pattern.window()));
+            }
+            case DivergenceCondition divergence -> {
+                node.set("indicator", json(divergence.indicator()));
+                node.put("direction", divergence.direction());
+                ArrayNode kinds = node.putArray("kinds");
+                divergence.kinds().forEach(kinds::add);
+                node.put("minCandles", divergence.minCandles());
+                node.put("maxCandles", divergence.maxCandles());
+                node.put("swing", divergence.swing());
+                node.put("zone", divergence.zone());
+                node.put("confirm", divergence.confirm());
+                node.put("confirmWithin", divergence.confirmWithin());
+                node.set("window", json(divergence.window()));
             }
             case OutlookCondition outlook -> {
                 node.put("direction", outlook.direction());

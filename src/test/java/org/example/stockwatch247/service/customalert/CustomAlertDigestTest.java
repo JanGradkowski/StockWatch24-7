@@ -148,4 +148,30 @@ class CustomAlertDigestTest {
                 .containsEntry("planStopAtClose", 88.73).containsEntry("entryReference", "NEXT_OPEN").containsEntry("horizonCandles", 10)
                 .doesNotContainKeys("entry", "stop", "target");
     }
+
+    private static long day(int year, int month, int day) {
+        return LocalDate.of(year, month, day).atStartOfDay(ZoneOffset.UTC).toEpochSecond();
+    }
+
+    @Test
+    void aDivergenceTriggerNamesBothLowsTheirRsiAndTheConfirmation() {
+        Map<String, Object> event = event("AAPL", "Apple Inc.", LocalDate.of(2026, 4, 7), 50.3);
+        event.put("evidence", "{\"conditions\":[{\"id\":\"c1\",\"kind\":\"DIVERGENCE\",\"passed\":true,\"applicable\":true,\"facts\":"
+                + "{\"bullish\":true,\"type\":\"REGULAR\",\"first\":{\"at\":" + day(2026, 3, 3) + ",\"price\":50.0,\"rsi\":27.4381},"
+                + "\"second\":{\"at\":" + day(2026, 4, 2) + ",\"price\":48.1,\"rsi\":34.94},\"at\":" + day(2026, 4, 7)
+                + ",\"confirm\":\"TURN\",\"confirmedAt\":" + day(2026, 4, 7) + ",\"level\":49.2,\"candlesAgo\":0}},"
+                + "{\"id\":\"c2\",\"kind\":\"DIVERGENCE\",\"passed\":true,\"applicable\":true,\"facts\":{\"negated\":true}}]}");
+        assertThat(CustomAlertEngine.divergenceLines(event)).containsExactly("Bullish regular divergence",
+                "Lows: 50 on 3 Mar 2026, then 48.1 on 2 Apr 2026", "RSI: 27.4, then 34.9", "Confirmed on 7 Apr 2026: close above 49.2");
+        assertThat(CustomAlertEngine.digestBody("Divergences", List.of(event)))
+                .contains("Close: 50.3\nConditions met: 1 of 1\nBullish regular divergence\nLows: 50 on 3 Mar 2026");
+
+        Map<String, Object> bearish = event("MSFT", null, LocalDate.of(2026, 4, 2), 400);
+        bearish.put("evidence", "{\"conditions\":[{\"kind\":\"DIVERGENCE\",\"passed\":true,\"facts\":{\"bullish\":false,"
+                + "\"type\":\"HIDDEN\",\"first\":{\"at\":" + day(2026, 3, 3) + ",\"price\":410,\"rsi\":71.25},\"second\":{\"at\":"
+                + day(2026, 4, 2) + ",\"price\":405.5,\"rsi\":76.0},\"confirm\":\"NONE\"}}]}");
+        assertThat(CustomAlertEngine.divergenceLines(bearish)).containsExactly("Bearish hidden divergence",
+                "Highs: 410 on 3 Mar 2026, then 405.5 on 2 Apr 2026", "RSI: 71.3, then 76");
+        assertThat(CustomAlertEngine.divergenceLines(event("X", null, LocalDate.of(2026, 4, 2), 1))).isEmpty();
+    }
 }

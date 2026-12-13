@@ -4,6 +4,7 @@ import org.example.stockwatch247.model.Candle;
 import org.example.stockwatch247.model.enums.TimeInterval;
 import org.example.stockwatch247.service.customalert.CustomAlertDefinition.ActivityCondition;
 import org.example.stockwatch247.service.customalert.CustomAlertDefinition.Condition;
+import org.example.stockwatch247.service.customalert.CustomAlertDefinition.DivergenceCondition;
 import org.example.stockwatch247.service.customalert.CustomAlertDefinition.Group;
 import org.example.stockwatch247.service.customalert.CustomAlertDefinition.Operand;
 import org.example.stockwatch247.service.customalert.CustomAlertDefinition.OutlookCondition;
@@ -55,6 +56,11 @@ public final class CustomAlertEvaluator {
 
         /** Every detection of the condition's family for this stock, under the owner's detection settings. */
         List<PatternHit> patterns(PatternCondition condition);
+
+        /** Every divergence the condition's settings find in the candles, oldest first (the loader keeps them per settings). */
+        default List<CustomAlertDivergences.Hit> divergences(DivergenceCondition condition) {
+            return CustomAlertEvaluator.divergences(candles(), series(condition.indicator()), condition);
+        }
 
         /** Whether a harmonic formation still sits between its stop and first target on the candle. */
         boolean stillValid(PatternHit hit, int index);
@@ -129,6 +135,7 @@ public final class CustomAlertEvaluator {
         ConditionResult raw = switch (condition) {
             case ValueCondition value -> value(value, facts, index);
             case PatternCondition pattern -> pattern(pattern, facts, index);
+            case DivergenceCondition divergence -> divergence(divergence, facts, index);
             case OutlookCondition outlook -> outlook(outlook, facts, index);
             case ActivityCondition activity -> activity(activity, facts, index);
         };
@@ -344,6 +351,71 @@ public final class CustomAlertEvaluator {
         return count;
     }
 
+    // ------------------------------------------------------------------ divergences
+
+    /** The divergences {@code condition} finds over {@code candles}, with {@code oscillator} read on each candle. */
+    static List<CustomAlertDivergences.Hit> divergences(List<Candle> candles, double[] oscillator, DivergenceCondition condition) {
+        int size = candles.size();
+        double[] high = new double[size];
+        double[] low = new double[size];
+        double[] close = new double[size];
+        for (int at = 0; at < size; at++) {
+            Candle candle = candles.get(at);
+            close[at] = number(candle.getClosePrice());
+            // A candle stored without its range counts as a point at its close.
+            high[at] = Double.isFinite(number(candle.getHighPrice())) ? candle.getHighPrice() : close[at];
+            low[at] = Double.isFinite(number(candle.getLowPrice())) ? candle.getLowPrice() : close[at];
+        }
+        double[] aligned = oscillator.length == size ? oscillator : java.util.Arrays.copyOf(oscillator, size);
+        if (oscillator.length < size) java.util.Arrays.fill(aligned, oscillator.length, size, Double.NaN);
+        return CustomAlertDivergences.find(high, low, close, aligned, condition.settings());
+    }
+
+    /** The latest divergence counting on a candle of the window, with both lows and its confirmation as evidence. */
+    private static ConditionResult divergence(DivergenceCondition condition, Facts facts, int index) {
+        int first = Math.max(0, index - condition.window().span() + 1);
+        CustomAlertDivergences.Hit latest = null;
+        for (CustomAlertDivergences.Hit hit : facts.divergences(condition)) {
+            if (hit.at() > index) break;
+            if (hit.at() >= first) latest = hit;
+        }
+        Map<String, Object> details = new LinkedHashMap<>();
+        if (latest != null) {
+            details.putAll(divergenceFacts(latest, facts.candles()));
+            details.put("candlesAgo", index - latest.at());
+        }
+        return new ConditionResult(condition.id(), condition.kind(), latest != null, true, details);
+    }
+
+    /**
+     * A divergence as trigger evidence: its direction and kind, both lows (or highs) with their price and RSI, the candle it
+     * counted on and, when one was asked for, the confirmation and the level it closed beyond.
+     */
+    static Map<String, Object> divergenceFacts(CustomAlertDivergences.Hit hit, List<Candle> candles) {
+        Map<String, Object> details = new LinkedHashMap<>();
+        details.put("bullish", hit.bullish());
+        details.put("type", hit.kind());
+        details.put("first", point(hit.first(), candles));
+        details.put("second", point(hit.second(), candles));
+        details.put("at", candles.get(hit.at()).getTimestamp());
+        details.put("confirm", hit.confirm());
+        if (hit.confirmedAt() != null) details.put("confirmedAt", candles.get(hit.confirmedAt()).getTimestamp());
+        if (hit.level() != null) details.put("level", finite(hit.level()));
+        return details;
+    }
+
+    private static Map<String, Object> point(CustomAlertDivergences.Point point, List<Candle> candles) {
+        Map<String, Object> details = new LinkedHashMap<>();
+        details.put("at", candles.get(point.index()).getTimestamp());
+        details.put("price", finite(point.price()));
+        details.put("rsi", finite(point.oscillator()));
+        return details;
+    }
+
+    private static double number(Double value) {
+        return value == null ? Double.NaN : value;
+    }
+
     // ------------------------------------------------------------------ sequences
 
     private record SequenceResult(boolean passed, List<ConditionResult> steps, Map<String, Object> facts) { }
@@ -523,6 +595,12 @@ public final class CustomAlertEvaluator {
                     if (at >= 0) truth[at - from] = true;
                 }
             }
+            // A hit on a candle reads nothing after it, so every hit up to the evaluated candle is known by then.
+            case DivergenceCondition divergence -> {
+                for (CustomAlertDivergences.Hit hit : facts.divergences(divergence)) {
+                    if (hit.at() >= from && hit.at() <= index) truth[hit.at() - from] = true;
+                }
+            }
             default -> { }
         }
         return truth;
@@ -612,6 +690,14 @@ public final class CustomAlertEvaluator {
                     if (stepCandle(pattern, hit, facts, from, index) == from + reach && (best == null || hit.score() > best.score())) best = hit;
                 }
                 if (best != null) details.putAll(hitFacts(best, pattern.confirmed(), countsAt(pattern, best)));
+            }
+            case DivergenceCondition divergence -> {
+                for (CustomAlertDivergences.Hit hit : facts.divergences(divergence)) {
+                    if (hit.at() != from + reach) continue;
+                    // The step's own "at" (the candle it was reached on) is the hit's candle too.
+                    divergenceFacts(hit, candles).forEach(details::putIfAbsent);
+                    break;
+                }
             }
             default -> { }
         }

@@ -132,6 +132,8 @@ several English names (RSI, ATR, CCI, DMI); Polish brokers add the Polish descri
 | momentum | momentum (impet) |
 | overbought / oversold | wykupienie / wyprzedanie (strefa wykupienia / wyprzedania) |
 | divergence — bullish / bearish | dywergencja wzrostowa / spadkowa (matches "wzrostowy / spadkowy" for bullish / bearish elsewhere; TradingView PL writes „bycza / niedźwiedzia") |
+| divergence kinds — regular / hidden / exaggerated | dywergencja klasyczna / ukryta / przesadzona (kind after the direction: „dywergencja wzrostowa ukryta") |
+| divergence confirmation — the turn / a breakout | potwierdzenie zwrotem / wybiciem |
 
 ## Trades, signals and results
 

@@ -1982,6 +1982,43 @@ pl: Wybierz sposób porównania wartości.
 en: Choose patterns from the list.
 pl: Wybierz formacje z listy.
 
+# Divergence conditions (CustomAlertDefinition.divergenceCondition).
+en: A divergence is read from the RSI.
+pl: Dywergencję odczytuje się z RSI.
+
+en: A divergence reads the RSI of the alert's own candles.
+pl: Dywergencja odczytuje RSI ze świec samego alertu.
+
+en: A divergence reads the RSI line itself, not its average.
+pl: Dywergencja odczytuje samą linię RSI, a nie jej średnią.
+
+en: Choose regular, hidden or exaggerated divergences.
+pl: Wybierz dywergencje klasyczne, ukryte lub przesadzone.
+
+en: Choose at least one kind of divergence.
+pl: Wybierz co najmniej jeden rodzaj dywergencji.
+
+en: Choose at most 120 candles between the two lows.
+pl: Wybierz najwyżej 120 świec między dwoma dołkami.
+
+en: Choose at least 2 candles between the two lows.
+pl: Wybierz co najmniej 2 świece między dwoma dołkami.
+
+en: The shortest distance between the lows must be below the longest.
+pl: Najmniejszy odstęp między dołkami musi być mniejszy od największego.
+
+en: Choose a swing of 2 to 10 candles.
+pl: Wybierz punkty zwrotne z 2 do 10 świec.
+
+en: Choose how the divergence is confirmed.
+pl: Wybierz sposób potwierdzenia dywergencji.
+
+en: Choose 1 to 30 candles for the confirmation.
+pl: Wybierz od 1 do 30 świec na potwierdzenie.
+
+en: A divergence step can't be reversed.
+pl: Kroku z dywergencją nie można odwrócić.
+
 en: Choose purchases or sales.
 pl: Wybierz zakupy albo sprzedaże.
 
@@ -2430,4 +2467,8 @@ en: Invalid link expiry.
 internal
 
 en: Text must not contain control characters.
+internal
+
+# CustomAlertDivergences: a programming error, never shown.
+en: Every series needs one value per candle.
 internal

@@ -780,4 +780,136 @@ class CustomAlertEvaluatorTest {
         // Stored rules carry every setting; the wording names the length and only settings changed from the defaults.
         assertThat(CustomAlertText.rule(parsed, CATALOG)).isEqualTo("- RSI (14) crosses below 30 at least once in the last 3 candles");
     }
+
+    // ------------------------------------------------------------------ divergences
+
+    /** Candles before the divergence chart's own, falling steadily: the ATR is known and no swing low forms. */
+    private static final int W = 15;
+
+    /**
+     * The regular bullish divergence of CustomAlertDivergencesTest with the stub's candles (low and high one below and above
+     * the close): a first low of 100 (RSI 25) at W + 4, a second of 97 (RSI 35) at W + 10, the turn above 99 at W + 12, then
+     * a close of 103.
+     */
+    private static Stub divergenceChart() {
+        double[] closes = new double[W + 14];
+        double[] rsi = new double[W + 14];
+        for (int index = 0; index < W; index++) {
+            closes[index] = 141 - 2 * index;
+            rsi[index] = 50;
+        }
+        double[] own = {109, 107, 105, 103, 101, 103, 105, 107, 106, 104, 98, 98.5, 100.5, 103};
+        double[] ownRsi = {45, 40, 33, 30, 25, 29, 35, 45, 48, 44, 35, 38, 43, 55};
+        System.arraycopy(own, 0, closes, W, own.length);
+        System.arraycopy(ownRsi, 0, rsi, W, ownRsi.length);
+        Stub facts = new Stub(closes);
+        facts.series.put("RSI:value", rsi);
+        return facts;
+    }
+
+    private static final String DIVERGENCE = "{\"id\":\"c1\",\"kind\":\"DIVERGENCE\",\"swing\":3,\"minCandles\":4,\"maxCandles\":30,\"confirmWithin\":5}";
+
+    private static String divergence(String extra) {
+        return DIVERGENCE.substring(0, DIVERGENCE.length() - 1) + "," + extra + "}";
+    }
+
+    @Test
+    void aDivergenceHoldsOnTheCandleThatConfirmsItWithBothLowsAsEvidence() {
+        Stub facts = divergenceChart();
+        var rule = rule(single(DIVERGENCE));
+
+        assertThat(matches(rule, facts)).containsExactly(W + 12);
+        Map<String, Object> found = CustomAlertEvaluator.evaluate(rule, facts, W + 12).conditions().getFirst().facts();
+        assertThat(found).containsEntry("bullish", true).containsEntry("type", "REGULAR").containsEntry("confirm", "TURN")
+                .containsEntry("confirmedAt", facts.at(W + 12)).containsEntry("level", 99.0).containsEntry("candlesAgo", 0);
+        assertThat(found.get("first")).isEqualTo(Map.of("at", facts.at(W + 4), "price", 100.0, "rsi", 25.0));
+        assertThat(found.get("second")).isEqualTo(Map.of("at", facts.at(W + 10), "price", 97.0, "rsi", 35.0));
+
+        var recent = rule(single(divergence("\"window\":{\"mode\":\"ANY\",\"candles\":3}")));
+        assertThat(matches(recent, facts)).containsExactly(W + 12, W + 13);
+        assertThat(CustomAlertEvaluator.evaluate(recent, facts, W + 13).conditions().getFirst().facts()).containsEntry("candlesAgo", 1);
+
+        var none = rule(single(divergence("\"negate\":true")));
+        assertThat(CustomAlertEvaluator.evaluate(none, facts, W + 12).matched()).isFalse();
+        assertThat(CustomAlertEvaluator.evaluate(none, facts, W + 11).matched()).isTrue();
+
+        var early = rule(single(divergence("\"confirm\":\"NONE\"")));
+        assertThat(matches(early, facts)).as("the second low's own candle").containsExactly(W + 10);
+        assertThat(matches(rule(single(divergence("\"direction\":\"BEARISH\""))), facts)).isEmpty();
+    }
+
+    @Test
+    void aDivergenceCanStartASequence() {
+        Stub facts = divergenceChart();
+        String above102 = "{\"id\":\"c2\",\"kind\":\"VALUE\",\"subject\":{\"kind\":\"PRICE\",\"field\":\"CLOSE\"},\"operator\":\"ABOVE\","
+                + "\"compare\":{\"kind\":\"VALUE\",\"value\":102}}";
+        var rule = rule(then(10, null, step(DIVERGENCE, 1, null), step(above102, 1, 3)));
+
+        assertThat(matches(rule, facts)).containsExactly(W + 13);
+        var result = CustomAlertEvaluator.evaluate(rule, facts, W + 13);
+        Map<String, Object> first = result.conditions().getFirst().facts();
+        assertThat(first).containsEntry("at", facts.at(W + 12)).containsEntry("type", "REGULAR").containsKey("second");
+        assertThat(CustomAlertText.rule(rule, CATALOG)).startsWith("""
+                In this order, all within 10 candles:
+                - Step 1: Bullish RSI (14) divergence. Kinds: regular.""");
+
+        assertThatThrownBy(() -> rule(then(10, null, step(divergence("\"negate\":true"), 1, null), step(above102, 1, 3))))
+                .hasMessage("A divergence step can't be reversed.");
+    }
+
+    @Test
+    void divergenceRulesTakeTheDefaultsAreValidatedAndReadBackTheSame() {
+        var defaults = rule(single("{\"id\":\"c1\",\"kind\":\"DIVERGENCE\"}"));
+        var condition = (CustomAlertDefinition.DivergenceCondition) defaults.conditions().getFirst();
+        assertThat(condition.indicator().type()).isEqualTo("RSI");
+        assertThat(condition.indicator().parameters()).containsEntry("period", 14).containsEntry("lower", 30.0).containsEntry("upper", 70.0);
+        assertThat(condition.direction()).isEqualTo("BULLISH");
+        assertThat(condition.kinds()).containsExactly("REGULAR");
+        assertThat(List.of(condition.minCandles(), condition.maxCandles(), condition.swing(), condition.confirmWithin())).containsExactly(5, 60, 5, 10);
+        assertThat(condition.zone()).isTrue();
+        assertThat(condition.confirm()).isEqualTo("TURN");
+        assertThat(condition.window()).isEqualTo(CustomAlertDefinition.Window.latest());
+        assertThat(defaults.operands()).extracting(Operand::type).containsExactly("RSI");
+        assertThat(defaults.lookbackCandles()).as("the turn, the lows, the first low's left side and RSI next to it").isEqualTo(1 + 10 + 60 + 5 + 3);
+        assertThat(condition.settings()).isEqualTo(new CustomAlertDivergences.Settings(true, false, java.util.Set.of("REGULAR"), 5, 60, 5,
+                30.0, 70.0, "TURN", 10));
+        assertThat(CustomAlertText.rule(defaults, CATALOG)).isEqualTo("- Bullish RSI (14) divergence. Kinds: regular. Lows between 5 and 60 candles apart. "
+                + "First low at or below RSI 30. Confirmed by the turn within 10 candles.");
+
+        String full = "{\"id\":\"c1\",\"kind\":\"DIVERGENCE\",\"indicator\":{\"kind\":\"INDICATOR\",\"type\":\"RSI\",\"parameters\":"
+                + "{\"period\":9,\"lower\":25,\"upper\":75}},\"direction\":\"ANY\",\"kinds\":[\"HIDDEN\",\"REGULAR\",\"HIDDEN\"],"
+                + "\"minCandles\":3,\"maxCandles\":120,\"swing\":4,\"zone\":true,\"confirm\":\"NONE\",\"window\":{\"mode\":\"ANY\",\"candles\":5}}";
+        var parsed = rule(single(full));
+        var again = CustomAlertDefinition.parse(parsed.toJson(), CATALOG, TimeInterval.DAILY);
+        assertThat(again.toJson()).isEqualTo(parsed.toJson());
+        var custom = (CustomAlertDefinition.DivergenceCondition) parsed.conditions().getFirst();
+        assertThat(custom.kinds()).as("each once, in a fixed order").containsExactly("REGULAR", "HIDDEN");
+        assertThat(custom.settings().lowerZone()).isEqualTo(25.0);
+        assertThat(custom.settings().upperZone()).isEqualTo(75.0);
+        assertThat(parsed.lookbackCandles()).as("no confirmation wait").isEqualTo(5 + 120 + 4 + 3);
+        assertThat(CustomAlertText.rule(parsed, CATALOG)).isEqualTo("- RSI (9) divergence, bullish or bearish, in the last 5 candles. "
+                + "Kinds: regular, hidden. Lows or highs between 3 and 120 candles apart. Swings: 4 candles on each side. "
+                + "First low at or below RSI 25, first high at or above RSI 75. Without confirmation.");
+        var hidden = rule(single("{\"id\":\"c1\",\"kind\":\"DIVERGENCE\",\"direction\":\"BEARISH\",\"kinds\":[\"HIDDEN\"],\"confirm\":\"BREAKOUT\"}"));
+        assertThat(CustomAlertText.rule(hidden, CATALOG)).as("the oversold filter does not apply to hidden divergences")
+                .isEqualTo("- Bearish RSI (14) divergence. Kinds: hidden. Highs between 5 and 60 candles apart. Confirmed by a breakout within 10 candles.");
+
+        Map<String, String> refused = new java.util.LinkedHashMap<>();
+        refused.put("\"kinds\":[]", "Choose at least one kind of divergence.");
+        refused.put("\"kinds\":[\"CLASSIC\"]", "Choose regular, hidden or exaggerated divergences.");
+        refused.put("\"minCandles\":60,\"maxCandles\":60", "The shortest distance between the lows must be below the longest.");
+        refused.put("\"maxCandles\":121", "Choose at most 120 candles between the two lows.");
+        refused.put("\"minCandles\":1", "Choose at least 2 candles between the two lows.");
+        refused.put("\"swing\":11", "Choose a swing of 2 to 10 candles.");
+        refused.put("\"direction\":\"UP\"", "Choose bullish, bearish or either.");
+        refused.put("\"confirm\":\"LATER\"", "Choose how the divergence is confirmed.");
+        refused.put("\"confirmWithin\":31", "Choose 1 to 30 candles for the confirmation.");
+        refused.put("\"indicator\":{\"kind\":\"INDICATOR\",\"type\":\"MACD\"}", "A divergence is read from the RSI.");
+        refused.put("\"indicator\":{\"kind\":\"INDICATOR\",\"type\":\"RSI\",\"parameters\":{\"timeframe\":\"1wk\"}}",
+                "A divergence reads the RSI of the alert's own candles.");
+        refused.put("\"indicator\":{\"kind\":\"INDICATOR\",\"type\":\"RSI\",\"output\":\"ma\"}", "A divergence reads the RSI line itself, not its average.");
+        refused.put("\"window\":{\"mode\":\"EVERY\",\"candles\":3}", "The alert definition is incomplete.");
+        refused.forEach((field, message) -> assertThatThrownBy(() -> rule(single("{\"id\":\"c1\",\"kind\":\"DIVERGENCE\"," + field + "}")))
+                .as(field).isInstanceOf(UserInputException.class).hasMessage(message));
+    }
 }

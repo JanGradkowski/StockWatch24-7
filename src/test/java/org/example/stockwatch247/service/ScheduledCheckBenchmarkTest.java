@@ -54,7 +54,8 @@ import static org.mockito.Mockito.when;
  * <p>
  * Run alone, it commits to the test schema: {@code -DscheduledCheckBenchmark=true}, optionally
  * {@code -DbenchmarkLabel=<name>}, {@code -DbenchmarkDays=8}, {@code -DbenchmarkWeeks=3}, {@code -DbenchmarkMonths=2},
- * {@code -DbenchmarkAssertLimit=true} (fail when a check took longer than 5 s). Reports go to
+ * {@code -DbenchmarkAssertLimit=true} (fail when a check took longer than 5 s), {@code -DbenchmarkDivergences=true} (two
+ * of the custom alerts become RSI divergence alerts on every interval). Reports go to
  * target/scheduled-check-benchmark/.
  */
 @SpringBootTest(properties = {
@@ -395,8 +396,20 @@ class ScheduledCheckBenchmarkTest {
         long list = jdbc.queryForObject("insert into watchlists (user_id, name) values (?, 'Benchmark') returning id", Long.class, owner.getId());
         jdbc.update("insert into watchlist_members (watchlist_id, stock_asset_id) select ?, id from stock_assets where ticker_symbol = any(?)",
                 list, STOCKS.toArray(String[]::new));
-        for (String[] definition : CustomAlertTestDefinitions.twentyFiveAlerts()) {
-            customAlerts.create(owner, new SaveCommand(definition[0], "", List.of("DAILY"), json.readTree(definition[2]), definition[1], 0, 3, true,
+        List<String[]> definitions = new ArrayList<>(CustomAlertTestDefinitions.twentyFiveAlerts());
+        // -DbenchmarkDivergences=true: two of them become RSI divergence alerts, the defaults and the slowest settings,
+        // checked on every interval.
+        if (Boolean.getBoolean("benchmarkDivergences")) {
+            definitions.set(0, new String[]{"Bullish RSI divergence", "BECOMES_TRUE",
+                    "{\"version\":1,\"match\":\"ALL\",\"groups\":[{\"id\":\"g1\",\"match\":\"ALL\",\"conditions\":[{\"id\":\"c1\",\"kind\":\"DIVERGENCE\"}]}]}"});
+            definitions.set(1, new String[]{"Any RSI divergence, breakout", "BECOMES_TRUE",
+                    "{\"version\":1,\"match\":\"ALL\",\"groups\":[{\"id\":\"g1\",\"match\":\"ALL\",\"conditions\":[{\"id\":\"c1\",\"kind\":\"DIVERGENCE\","
+                            + "\"direction\":\"ANY\",\"kinds\":[\"REGULAR\",\"HIDDEN\",\"EXAGGERATED\"],\"minCandles\":2,\"maxCandles\":120,\"swing\":2,"
+                            + "\"zone\":false,\"confirm\":\"BREAKOUT\",\"confirmWithin\":30}]}]}"});
+        }
+        for (String[] definition : definitions) {
+            List<String> intervals = definition[2].contains("DIVERGENCE") ? List.of("DAILY", "WEEKLY", "MONTHLY") : List.of("DAILY");
+            customAlerts.create(owner, new SaveCommand(definition[0], "", intervals, json.readTree(definition[2]), definition[1], 0, 3, true,
                     List.of(new TargetCommand(list, "ALL_MEMBERS", List.of())), false, true, null));
         }
         line("Accounts: %d, built-in rules: %s, custom alerts: %s", accounts.size(),
