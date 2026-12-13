@@ -170,6 +170,8 @@
 
   /** The operand a value condition reads as {@code role} ("subject" or "compare"), and the server's line for it. */
   function operandOf(condition, role) {
+    // A divergence reads one line, its RSI.
+    if (condition.kind === 'DIVERGENCE') return role === 'subject' ? condition.indicator : null;
     return role === 'subject' ? condition.subject : condition.compare;
   }
 
@@ -429,7 +431,7 @@
     // Indicator lines: drawn once, in the colour of the first condition that tests them.
     const lines = new Map();
     layers.forEach(layer => {
-      if (layer.condition.kind !== 'VALUE') return;
+      if (layer.condition.kind !== 'VALUE' && layer.condition.kind !== 'DIVERGENCE') return;
       ['subject', 'compare'].forEach(role => {
         const id = views[layer.condition.id]?.[role];
         if (!id) return;
@@ -760,6 +762,51 @@
       }
     }
 
+    /**
+     * A divergence: a line joining the two lows (highs) on the price, labelled 1 and 2, and one joining their RSI readings
+     * in the RSI's pane; the candle that confirmed it, and for a breakout the level it closed beyond, dashed from the
+     * second low to that candle.
+     */
+    function drawDivergence(layer) {
+      const { condition, result } = layer;
+      const facts = result?.facts || {};
+      const [first, last] = windowOf(condition, trigger);
+      if (!facts.first || !facts.second) {
+        if (!steps.has(condition.id)) band(layer, first, last, i18n.t('ca.chart.noneFound'));
+        return;
+      }
+      if (!stepBand(layer) && last > first) band(layer, first, last, i18n.plural('ca.chart.window', last - first + 1, last - first + 1));
+      const bullish = facts.bullish !== false;
+      const lows = [facts.first, facts.second].filter(point => indexOf.has(Number(point.at)));
+      const join = (pane, values) => {
+        const path = chart.addLineSeries({ color: layer.color, lineWidth: 2, priceLineVisible: false, lastValueVisible: false,
+          crosshairMarkerVisible: false }, pane);
+        path.setData(lows.map((point, at) => ({ time: Number(point.at), value: Number(values[at]) })));
+        path.setMarkers(lows.map((point, at) => ({ time: Number(point.at), position: bullish ? 'belowBar' : 'aboveBar', color: layer.color,
+          shape: 'circle', size: 0.6, text: String(at + 1) })));
+        layer.series.push(path);
+      };
+      if (lows.length === 2) {
+        firstPoint = Math.min(firstPoint, indexOf.get(Number(lows[0].at)));
+        lastLabelled = Math.max(lastLabelled, indexOf.get(Number(lows[1].at)));
+        join(0, lows.map(point => point.price));
+        const rsi = lines.get(views[condition.id]?.subject);
+        if (rsi && lows.every(point => point.rsi != null)) join(rsi.pane, lows.map(point => point.rsi));
+      }
+      const confirmed = index(facts.confirmedAt);
+      if (confirmed < 0) return;
+      // The trigger's own arrow sits below the candle, so the confirmation is named above it (below, when bearish).
+      addMarker(candles, { time: times[confirmed], position: bullish ? 'aboveBar' : 'belowBar', color: layer.color,
+        shape: 'square', size: 0.8, text: i18n.t(`ca.chart.divergenceConfirm.${facts.confirm}`) }, layer);
+      const second = index(facts.second.at);
+      if (facts.confirm === 'BREAKOUT' && facts.level != null && second >= 0 && confirmed > second) {
+        const level = chart.addLineSeries({ color: layer.color, lineWidth: 1, lineStyle: LWC.LineStyle.Dashed, priceLineVisible: false,
+          lastValueVisible: false, crosshairMarkerVisible: false }, 0);
+        level.setData([{ time: times[second], value: Number(facts.level) }, { time: times[confirmed], value: Number(facts.level) }]);
+        layer.series.push(level);
+      }
+    }
+
     function drawOutlook(layer) {
       const facts = layer.result?.facts || {};
       if (facts.unavailable || !facts.classification) {
@@ -802,6 +849,7 @@
       switch (layer.condition.kind) {
         case 'VALUE': drawValue(layer); break;
         case 'PATTERN': drawPattern(layer); break;
+        case 'DIVERGENCE': drawDivergence(layer); break;
         case 'OUTLOOK': drawOutlook(layer); break;
         default: drawFilings(layer);
       }

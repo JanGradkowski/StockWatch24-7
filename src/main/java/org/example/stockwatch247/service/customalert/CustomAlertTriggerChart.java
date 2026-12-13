@@ -14,6 +14,7 @@ import org.example.stockwatch247.service.HarmonicPatternDetectionService;
 import org.example.stockwatch247.service.HistoricalCandlestickService;
 import org.example.stockwatch247.service.UserInputException;
 import org.example.stockwatch247.service.chartindicator.ChartIndicatorCatalog;
+import org.example.stockwatch247.service.customalert.CustomAlertDefinition.DivergenceCondition;
 import org.example.stockwatch247.service.customalert.CustomAlertDefinition.Operand;
 import org.example.stockwatch247.service.customalert.CustomAlertDefinition.ValueCondition;
 import org.example.stockwatch247.service.customalert.CustomAlertEvaluator.PatternHit;
@@ -174,6 +175,7 @@ public class CustomAlertTriggerChart {
             ConditionView view = switch (result.path("kind").asString("")) {
                 case "PATTERN" -> pattern(families.getOrDefault(id, ""), found, patterns);
                 case "INSIDER", "CONGRESS" -> filings(result.path("kind").asString(""), found, asset.getId());
+                case "DIVERGENCE" -> divergence(found);
                 default -> null;
             };
             // A step of a sequence: its whole stretch is drawn, from its first candle.
@@ -237,6 +239,15 @@ public class CustomAlertTriggerChart {
             String subject = register(value.subject(), operands, configurations, configurationOf);
             String compare = value.compare() == null ? null : register(value.compare(), operands, configurations, configurationOf);
             if (subject != null || compare != null) conditions.put(value.id(), new ConditionView(subject, compare, null, null, null));
+        }
+        // A divergence's RSI is drawn in its own pane, where the page joins the two lows' readings.
+        for (CustomAlertDefinition.Condition condition : definition.conditions()) {
+            if (!(condition instanceof DivergenceCondition divergence)) continue;
+            String subject = register(divergence.indicator(), operands, configurations, configurationOf);
+            if (subject == null) continue;
+            ConditionView known = conditions.get(divergence.id());
+            conditions.put(divergence.id(), known == null ? new ConditionView(subject, null, null, null, null)
+                    : new ConditionView(subject, null, null, known.points(), null, null));
         }
         if (operands.isEmpty()) return List.of();
         long from = shown.getFirst()[0].longValue();
@@ -317,6 +328,21 @@ public class CustomAlertTriggerChart {
         operands.put(id, operand);
         configurationOf.put(id, configuration.id());
         return id;
+    }
+
+    // ------------------------------------------------------------------ divergences
+
+    /**
+     * A divergence's two lows (highs) on the price, labelled 1 and 2, so the chart widens to show the first. Their RSI
+     * readings, the confirmation and its level come from the evidence the page already has.
+     */
+    private static ConditionView divergence(JsonNode found) {
+        if (!found.path("first").path("at").isNumber() || !found.path("second").path("at").isNumber()) return null;
+        String pivot = found.path("bullish").asBoolean(true) ? "LOW" : "HIGH";
+        List<PointView> points = List.of(
+                new PointView("1", found.path("first").path("at").asLong(), found.path("first").path("price").asDouble(), pivot),
+                new PointView("2", found.path("second").path("at").asLong(), found.path("second").path("price").asDouble(), pivot));
+        return new ConditionView(null, null, null, points, null);
     }
 
     // ------------------------------------------------------------------ patterns

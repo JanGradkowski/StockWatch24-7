@@ -35,6 +35,8 @@
           facts.confirmedAt ? i18n.t('ca.evidence.confirmed', day(facts.confirmedAt)) : null,
           facts.anchorAt && facts.anchorAt !== facts.detectedAt ? i18n.t('ca.evidence.anchor', day(facts.anchorAt)) : null,
           facts.score != null ? i18n.t('ca.evidence.score', facts.score) : null].filter(Boolean).join(' · ');
+      case 'DIVERGENCE':
+        return divergenceDetail(facts);
       case 'OUTLOOK':
         return facts.unavailable ? i18n.t('ca.evidence.outlookUnavailable') : `${facts.classification} · ${text.number(facts.score)}%`;
       default:
@@ -43,6 +45,30 @@
             facts.total ? text.money(facts.total) : null].filter(Boolean).join(' · ')
           : i18n.t('ca.evidence.noFilings');
     }
+  }
+
+  /**
+   * "Regular bullish divergence · lows 3 Mar → 2 Apr 2026 · price 50.00 → 48.10, RSI 27.4 → 34.9 · turn on 7 Apr 2026
+   * (close above 49.20)".
+   */
+  function divergenceDetail(facts) {
+    if (!facts.first || !facts.second) return i18n.t('ca.evidence.noDivergence');
+    const bullish = facts.bullish !== false;
+    const shortDay = seconds => i18n.date(seconds * 1000, { day: 'numeric', month: 'short' });
+    const rsi = value => text.number(Math.round(Number(value) * 10) / 10);
+    const parts = [
+      capitalize(i18n.t(bullish ? 'ca.evidence.divergenceBullish' : 'ca.evidence.divergenceBearish', i18n.t(`ca.divergence.kind.${facts.type}`))),
+      i18n.t(bullish ? 'ca.readout.lows' : 'ca.readout.highs', shortDay(facts.first.at), day(facts.second.at)),
+      [i18n.t('ca.evidence.divergencePrice', text.number(facts.first.price), text.number(facts.second.price)),
+        facts.first.rsi != null && facts.second.rsi != null ? i18n.t('ca.evidence.divergenceRsi', rsi(facts.first.rsi), rsi(facts.second.rsi)) : null]
+        .filter(Boolean).join(', ')
+    ];
+    if (facts.confirmedAt) {
+      const confirmed = i18n.t(`ca.readout.divergenceConfirm.${facts.confirm}`, day(facts.confirmedAt));
+      parts.push(facts.level != null
+        ? `${confirmed} (${i18n.t(bullish ? 'ca.evidence.divergenceAbove' : 'ca.evidence.divergenceBelow', text.number(facts.level))})` : confirmed);
+    }
+    return parts.join(' · ');
   }
 
   /** Lower and upper tests point at their extreme ("lowest 24.1"); the others at the value on the step's candle. */
@@ -67,7 +93,7 @@
       else if (several && UPPER.includes(condition.operator) && facts.high != null) parts.push(i18n.t('ca.evidence.highest', text.number(facts.high)));
       else if (facts.value != null) parts.push(i18n.t('ca.evidence.value', text.number(facts.value)));
       if (FROM_EXTREME.includes(condition.operator) && facts.change != null && facts.extreme != null) parts.push(fromExtreme(condition, facts));
-    } else if (facts.pattern) {
+    } else if (facts.pattern || facts.first) {
       parts.push(detail(condition, facts));
     }
     // "27 Oct–3 Nov 2026": the year once, unless the stretch crosses a new year.

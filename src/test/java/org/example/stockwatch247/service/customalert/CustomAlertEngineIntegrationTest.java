@@ -37,6 +37,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 class CustomAlertEngineIntegrationTest {
     @Autowired private CustomAlertService alerts;
     @Autowired private CustomAlertEngine engine;
+    @Autowired private CustomAlertTriggerChart charts;
     @Autowired private JdbcTemplate jdbc;
     @Autowired private ObjectMapper json;
     @Autowired private UserRepository users;
@@ -547,5 +548,21 @@ class CustomAlertEngineIntegrationTest {
         assertThat(found.path("level").asDouble()).isEqualTo(99.0);
         assertThat(trigger.ruleText()).isEqualTo("- Bullish RSI (14) divergence. Kinds: regular. Lows between 5 and 60 candles apart. "
                 + "First low at or below RSI 30. Confirmed by the turn within 10 candles.");
+
+        // The trigger chart: the RSI in its own pane, both lows on the price, and candles back to the first low.
+        var chart = charts.chart(owner, event);
+        var view = chart.conditions().get("c1");
+        assertThat(view.subject()).isNotNull();
+        assertThat(chart.series()).singleElement().satisfies(line -> {
+            assertThat(line.id()).isEqualTo(view.subject());
+            assertThat(line.placement()).isEqualTo("PANEL");
+            assertThat(line.points()).isNotEmpty();
+        });
+        long firstAt = firstLow.atStartOfDay(ZoneOffset.UTC).toEpochSecond();
+        assertThat(view.points()).extracting(CustomAlertTriggerChart.PointView::label, CustomAlertTriggerChart.PointView::price,
+                CustomAlertTriggerChart.PointView::pivot).containsExactly(org.assertj.core.groups.Tuple.tuple("1", 99.0, "LOW"),
+                org.assertj.core.groups.Tuple.tuple("2", 97.0, "LOW"));
+        assertThat(view.points().getFirst().time()).isEqualTo(firstAt);
+        assertThat(chart.candles().getFirst()[0].longValue()).isLessThanOrEqualTo(firstAt);
     }
 }
