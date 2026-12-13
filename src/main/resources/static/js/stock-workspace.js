@@ -1464,24 +1464,42 @@
     if (harmonicHitTargetFrame !== null) return;
     harmonicHitTargetFrame = requestAnimationFrame(() => {
       harmonicHitTargetFrame = null;
-      const stage = document.getElementById('priceChartStage');
-      // Measured once: reading them after a button was shown or hidden forced a layout per button.
-      const stageWidth = stage.clientWidth;
-      const paneHeight = chartView.pricePaneHeight();
-      document.querySelectorAll('.harmonic-formation-hit-target').forEach(button => {
+      const buttons = document.querySelectorAll('.harmonic-formation-hit-target');
+      if (!buttons.length || !chartView.chart) return;
+      const {width: stageWidth, height: paneHeight} = hitTargetArea();
+      buttons.forEach(button => {
         const overlay = button._harmonicOverlay;
         const endpoint = overlay?.formation?.points?.at(-1);
         const x = endpoint ? chartView.chart.timeScale().timeToCoordinate(timestampToChartDate(endpoint.timestamp)) : null;
         const y = endpoint ? overlay.series.priceToCoordinate(Number(endpoint.price)) : null;
         const visible = Number.isFinite(x) && Number.isFinite(y)
                 && x >= 0 && x <= stageWidth && y >= 0 && y <= paneHeight;
-        button.hidden = !visible;
-        if (visible) {
-          button.style.left = `${x}px`;
-          button.style.top = `${y}px`;
-        }
+        placeHitTarget(button, visible, x, y);
       });
     });
+  }
+
+  /**
+   * Where hit targets over the price pane may show: its plot width and height, as the chart last drew them. Read from
+   * the chart, not the page: these run on every frame of a pan, after the legends changed, and reading the page's
+   * layout then made the browser lay the page out once more.
+   */
+  function hitTargetArea() {
+    const width = chartView.chart.timeScale().width();
+    return {
+      width: Number.isFinite(width) && width > 0 ? width : document.getElementById('priceChartStage').clientWidth,
+      height: chartView.pricePaneHeight()
+    };
+  }
+
+  /** Shows or hides a hit target and moves it, touching only what changed. */
+  function placeHitTarget(button, visible, x, y) {
+    if (button.hidden === visible) button.hidden = !visible;
+    if (!visible) return;
+    const left = `${x}px`;
+    const top = `${y}px`;
+    if (button.style.left !== left) button.style.left = left;
+    if (button.style.top !== top) button.style.top = top;
   }
 
   function showHarmonicFormationCard(overlay, pinned) {
@@ -2234,12 +2252,10 @@
   }
 
   function positionElliottHitTargets() {
-    if (!chartView.chart) return;
-    const stage = document.getElementById('priceChartStage');
-    // Measured once: reading them after a button was shown or hidden forced a layout per button.
-    const stageWidth = stage.clientWidth;
-    const paneHeight = chartView.pricePaneHeight();
-    document.querySelectorAll('.elliott-wave-hit-target').forEach(button => {
+    const buttons = document.querySelectorAll('.elliott-wave-hit-target');
+    if (!buttons.length || !chartView.chart) return;
+    const {width: stageWidth, height: paneHeight} = hitTargetArea();
+    buttons.forEach(button => {
       const segment = button._elliottSegment;
       const point = button._elliottPoint;
       const x = point
@@ -2248,11 +2264,7 @@
       const y = point ? segment.series.priceToCoordinate(Number(point.price)) : null;
       const visible = Number.isFinite(x) && Number.isFinite(y)
               && x >= 0 && x <= stageWidth && y >= 0 && y <= paneHeight;
-      button.hidden = !visible;
-      if (visible) {
-        button.style.left = `${x}px`;
-        button.style.top = `${y}px`;
-      }
+      placeHitTarget(button, visible, x, y);
     });
   }
 

@@ -583,8 +583,55 @@ pointer as it does in use. Medians in ms; bold misses its gate:
 - **Missed:** the 4× CPU gate (33 ms) for every layout of two or more charts, and the 4× crosshair gate (24 ms) for
   2×2. Each linked chart redraws on every pan step, so the work grows with the number of charts; frames hold on this
   laptop because its CPU is fast. On a CPU four times slower, two linked charts would pan at about 24 fps and 2×2 at
-  about 14. The 2-chart and D·W·M layouts from PR 10 miss it too; it was first measured here. Not fixed in PR 12: a
-  follow-up could redraw the other charts less often while one is dragged.
+  about 14. The 2-chart and D·W·M layouts from PR 10 miss it too; it was first measured here. Not fixed in PR 12;
+  fixed after it by pacing the linked charts (below).
+
+*Pacing, after PR 12 (2026-12-12).* Three causes, found with CPU profiles, repaint counts per chart and a trace of
+the renderer's main-thread time:
+- Every linked chart redraws in full on every frame of a drag, and each range set in code costs Lightweight Charts
+  5.2.1 **two** full redraws: it applies the range while painting, and that queues another paint for the next frame
+  (`setVisibleLogicalRange` and `scrollToPosition` alike; a bare chart does the same). A drag that moves every frame
+  hides the second one; a single change pays it.
+- Work on every frame that did nothing: legend colours were written on every crosshair move (the check compared with
+  `style.color`, which reads back as `rgb(…)`); legend rows were looked up once per indicator; every price label built
+  a `JSON.stringify` key to find its number format, because English pages are tagged `en-GB` and the `en` shortcut
+  never ran; the price axis asked `matchMedia` on every label; and the Elliott and harmonic hit targets read the
+  stage's `clientWidth` after the legends changed, which made the browser lay the page out again on every frame.
+
+- A linked chart's crosshair was set again, and its legends rewritten, on every pointer move over another chart,
+  though a weekly chart's bar changes on about one daily move in five and a monthly chart's on one in twenty-one.
+
+The fixes: the five frame costs are gone (`js/chart-indicators.js`, `js/chart-instance.js`, `js/stock-workspace.js`,
+`I18nScriptController`). A linked chart's crosshair is set only when its bar or the price changes, and its legends
+only when its bar does. And the time link **paces** the linked charts once a drag's frames run long
+(`js/stock-multi-chart.js`): after three frames over 25 ms the linked charts follow one at a time, with two frames
+between that redraw only the dragged chart, and all catch up on the frame after the pointer is released. While frames
+stay short nothing changes. With pacing, a frame of a drag carries at most one linked chart's redraw, so every layout
+costs about what two charts cost.
+
+Same setup as PR 12's table. This laptop's speed swings from run to run with background load and clock speed (the old
+code's 2-chart figure below is 29.6 ms; in PR 12's run it was 41.2), so old and new code ran in **one** run, layout by
+layout in turn, the old files served in place of the new. Medians in ms, old → new:
+
+| Layout | CPU per pan step: 1× · 4× | CPU per crosshair step: 1× · 4× | Frames with GPU, new: pan · sweep (p50 / p90) | Open, new |
+|---|---|---|---|---|
+| 1 chart | 3.8 → 3.8 · 18.6 → 18.2 | 3.0 → 3.0 · 9.5 → 8.0 | 16.7 / 16.8 · 16.7 / 16.7 | 203 ms |
+| 2 side by side | 5.6 → 5.4 · 29.6 → 26.1 | 3.9 → 3.2 · 12.3 → 8.8 | 16.7 / 16.7 · 16.7 / 16.8 | 871 ms |
+| D·W·M | 8.1 → 7.8 · **40.3** → 28.0 | 4.0 → 3.8 · 16.8 → 14.1 | 16.7 / 16.8 · 16.7 / 16.8 | 1,187 ms |
+| 1 + 2 | 8.3 → 8.1 · **42.6** → 28.5 | 4.1 → 3.5 · 16.9 → 13.5 | 16.7 / 16.8 · 16.7 / 16.7 | 1,254 ms |
+| 2×2 | 10.6 → 9.8 · **51.2** → 28.4 | 4.8 → 3.8 · 23.4 → 14.3 | 16.7 / 16.7 · 16.7 / 16.8 | 1,253 ms |
+
+- **Every 4× gate now passes** (pan 33 ms, crosshair 24 ms). Across four runs of this kind the new code's 4× pan
+  medians were 26–33 ms in every layout but once (1 + 2 at 37.3 ms; 32.3 when run again), against 30–64 ms for the old.
+  The trace's main-thread CPU time, which other programs' load does not change, fell per 4× pan step from 8.8 to 7.4 ms
+  (2 charts), 11.9 to 8.3 (D·W·M), 12.1 to 8.7 (1 + 2) and 15.6 to 8.6 (2×2).
+- **Unchanged:** frames hold at 16.7 / ≤ 16.8 in every layout, D·W·M with headroom (7 indicators, CPU 1.25× slower)
+  included; canvases, backing store and heap as above. After a slow drag on D·W·M, the three charts end on the same
+  ranges with the new code as with the old, and hovering draws the same legends and canvas pixels on 2 charts, D·W·M
+  and 1 + 2.
+- **Left:** while pacing is on, each linked chart moves on every third frame with 2 charts, every sixth with 3 and
+  every ninth on 2×2, until the pointer is released. Lightweight Charts' second redraw after each range change is
+  still paid; avoiding it needs a change in the library.
 
 **Server load:**
 
