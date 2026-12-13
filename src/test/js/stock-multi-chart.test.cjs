@@ -60,10 +60,10 @@ function fakeManager(indicators = []) {
     };
 }
 
-function setup({layout, slotIndicators = [], mainIndicators = []}) {
+function setup({layout, slotIndicators = [], mainIndicators = [], width = 1440, otherLayouts = []}) {
     const dom = new JSDOM(HTML, {pretendToBeVisual: true, runScripts: 'outside-only', url: 'http://localhost/stock/AAPL'});
     const window = dom.window;
-    Object.defineProperty(window, 'innerWidth', {value: 1440, configurable: true});
+    Object.defineProperty(window, 'innerWidth', {value: width, configurable: true});
     const dialog = window.document.getElementById('chartSlotSymbolDialog');
     dialog.showModal = () => dialog.setAttribute('open', '');
     dialog.close = () => dialog.removeAttribute('open');
@@ -73,7 +73,7 @@ function setup({layout, slotIndicators = [], mainIndicators = []}) {
         requests.push({url, method, body: options.body ? JSON.parse(options.body) : null});
         if (url.startsWith('/api/chart-state/layouts?scopes=')) {
             return {ok: true, status: 200, json: async () => ({layouts: [{scope: 'stock.multi', payload: layout},
-                {scope: 'stock.slot2', payload: {indicators: slotIndicators}}]})};
+                {scope: 'stock.slot2', payload: {indicators: slotIndicators}}, ...otherLayouts]})};
         }
         if (url.includes('/candles?')) {
             const list = url.includes('interval=1wk') ? candles(20, 7 * DAY, WEEK_START) : candles(40);
@@ -131,14 +131,15 @@ function setup({layout, slotIndicators = [], mainIndicators = []}) {
         interval: '1d', store: mainStore, chart: fakeLwc(), priceSeries: {coordinateToPrice: y => 100 - y},
         priceOnlyActive: () => false, showValuesAt(time) { this.valuesAt = time; }, clearValues() { this.valuesAt = null; }};
     let pageInterval = '1d';
-    const calls = {pageInterval: [], active: []};
+    const calls = {pageInterval: [], active: [], shown: []};
     const multi = window.StockWatchStockMultiChart.create({
         symbol: 'AAPL', chartView, panel: window.document.getElementById('priceChartPanel'),
         interval: () => pageInterval,
         headers: () => ({'Content-Type': 'application/json'}),
         status() {},
         changePageInterval: interval => { calls.pageInterval.push(interval); pageInterval = interval; multi.pageIntervalChanged(interval); },
-        activeChanged: chart => calls.active.push(chart)
+        activeChanged: chart => calls.active.push(chart),
+        intervalShown: interval => calls.shown.push(interval)
     });
     return {window, requests, built, chartView, multi, calls, document: window.document};
 }
@@ -152,7 +153,7 @@ const TWO_UP = {kind: '2h', links: {symbol: true, interval: false, crosshair: tr
 test('one request reads the layout and chart 2\'s indicators; chart 2 loads its candles with a background refresh', async () => {
     const {requests, document, built} = setup({layout: TWO_UP});
     await settle();
-    assert.equal(requests[0].url, '/api/chart-state/layouts?scopes=stock,stock.multi,stock.slot2,stock.slot3');
+    assert.equal(requests[0].url, '/api/chart-state/layouts?scopes=stock,stock.multi,stock.slot2,stock.slot3,stock.slot4');
     const candleRequest = requests.find(request => request.url.includes('/candles?'));
     assert.match(candleRequest.url, /^\/api\/stocks\/AAPL\/candles\?interval=1wk&limit=\d+&refresh=background$/);
     assert.equal(document.querySelector('.chart-workbench-body').dataset.chartGrid, '2h');
@@ -191,7 +192,7 @@ test('chart 2 gets its own stock while the symbol link is off, and the page\'s a
     const unlinked = {...TWO_UP, links: {...TWO_UP.links, symbol: false}};
     const {requests, document} = setup({layout: unlinked});
     await settle();
-    document.querySelector('.chart-layout-slot-symbol').click();
+    document.querySelector('.chart-layout-slot .chart-layout-slot-symbol').click();
     assert.equal(document.getElementById('chartSlotSymbolDialog').hasAttribute('open'), true);
     assert.equal(document.getElementById('chartSlotSymbolHelp').textContent, 'Only this chart changes. The rest of the page stays on AAPL.');
     document.getElementById('chartSlotSymbolInput').value = 'msft';
@@ -258,4 +259,61 @@ test('the crosshair and the dates follow the chart being moved, on each chart\'s
     chartView.chart.listeners.range.forEach(callback => callback());
     await frame();
     assert.deepEqual(plain(second.chart.timeScale().getVisibleLogicalRange()), {from: 0, to: 4});
+});
+
+test('chart 1 has a head row like the others while several charts show; its interval buttons move the page', async () => {
+    const {document, calls} = setup({layout: TWO_UP});
+    await settle();
+    const head = document.querySelector('.chart-layout-main-head');
+    assert.equal(head.hidden, false);
+    assert.equal(head.querySelector('.chart-layout-slot-symbol').textContent, 'AAPL');
+    assert.equal(head.querySelector('.chart-layout-slot-remove'), null, 'chart 1 cannot be removed');
+    const weekly = head.querySelectorAll('.chart-layout-slot-intervals button')[1];
+    weekly.click();
+    assert.deepEqual(calls.pageInterval, ['1wk']);
+    assert.equal(document.querySelector('.chart-layout-main-head .chart-layout-slot-intervals button[aria-pressed="true"]').textContent, 'W');
+});
+
+test('a 2x2 layout builds charts 2 to 4 in its grid, and Alt+4 makes chart 4 active', async () => {
+    const grid = {kind: '2x2', links: {symbol: true, interval: false, crosshair: true, time: true},
+        slots: [{interval: '1d'}, {interval: '1wk'}, {interval: '1mo'}, {interval: '1d'}]};
+    const {document, built, multi, window} = setup({layout: grid});
+    await settle();
+    assert.equal(document.querySelector('.chart-workbench-body').dataset.chartGrid, '2x2');
+    assert.deepEqual(built.map(chart => chart.options.scope), ['stock.slot2', 'stock.slot3', 'stock.slot4']);
+    document.dispatchEvent(new window.KeyboardEvent('keydown', {altKey: true, code: 'Digit4', bubbles: true}));
+    assert.equal(multi.activeIndex(), 3);
+});
+
+test('on a phone the page interval buttons show and change the chart on screen', async () => {
+    const {document, calls, multi} = setup({layout: TWO_UP, width: 390});
+    await settle();
+    assert.equal(document.querySelector('.chart-layout-main-head').hidden, true, 'one chart on screen needs no head row');
+    assert.equal(calls.shown.at(-1), '1d');
+    assert.equal(multi.changeShownInterval('1mo'), false, 'chart 1 is the page\'s own interval');
+    document.querySelectorAll('.chart-layout-picker button')[1].click();
+    assert.equal(calls.shown.at(-1), '1wk');
+    assert.equal(multi.changeShownInterval('1mo'), true);
+    assert.equal(multi.layout().slots[1].interval, '1mo');
+    assert.equal(calls.shown.at(-1), '1mo');
+    assert.deepEqual(calls.pageInterval, [], 'chart 1 and the page stay on daily');
+});
+
+test('removing a chart in the middle moves the later charts\' indicators up with them', async () => {
+    const dwm = {kind: 'dwm', links: {symbol: true, interval: false, crosshair: true, time: true},
+        slots: [{interval: '1d'}, {interval: '1wk'}, {interval: '1mo'}]};
+    const ema = [{id: 'ema-2', type: 'EMA'}];
+    const rsi = [{id: 'rsi-3', type: 'RSI'}];
+    const {document, requests, built} = setup({layout: dwm, slotIndicators: ema,
+        otherLayouts: [{scope: 'stock.slot3', payload: {version: 1, indicators: rsi, paneHeights: {}, extras: {}}}]});
+    await settle();
+    document.querySelectorAll('.chart-layout-slot-remove')[0].click();
+    await settle();
+    const lastPut = scope => requests.filter(request => request.method === 'PUT' && request.url === `/api/chart-state/layouts/${scope}`).at(-1)?.body;
+    assert.deepEqual(plain(lastPut('stock.slot2').indicators), rsi, 'chart 3\'s indicators move to place 2');
+    assert.deepEqual(plain(lastPut('stock.slot3').indicators), [], 'the place left free is cleared');
+    const rebuilt = built.at(-1);
+    assert.equal(rebuilt.options.scope, 'stock.slot2');
+    assert.deepEqual(plain(rebuilt.indicatorManager.indicators), rsi);
+    assert.equal(document.querySelector('.chart-workbench-body').dataset.chartGrid, '2h');
 });

@@ -75,8 +75,8 @@ public class ChartShareService {
     static final int MAX_WINDOW_BARS = 2_000;
     static final int DEFAULT_WINDOW_BARS = 1_000;
     static final Duration RETENTION = Duration.ofDays(90);
-    private static final Map<String, Integer> KINDS = Map.of("1", 1, "2h", 2, "2v", 2, "dwm", 3);
-    private static final Set<String> SCOPES = Set.of("stock", "stock.slot2", "stock.slot3");
+    private static final Map<String, Integer> KINDS = Map.of("1", 1, "2h", 2, "2v", 2, "dwm", 3, "1+2", 3, "2x2", 4);
+    private static final Set<String> SCOPES = Set.of("stock", "stock.slot2", "stock.slot3", "stock.slot4");
     private static final Set<String> LINKS = Set.of("symbol", "interval", "crosshair", "time");
     /** The layout settings a shared chart shows; the rest of a layout (panel widths, overlays) stays private. */
     private static final List<String> CHART_SETTINGS = List.of("chartType", "scale", "volume", "splits", "priceOnly");
@@ -151,7 +151,7 @@ public class ChartShareService {
         Integer charts = KINDS.get(kind);
         List<SlotRequest> slots = request.slots();
         if (charts == null || slots == null || slots.size() != charts || slots.stream().anyMatch(java.util.Objects::isNull)) {
-            throw new IllegalArgumentException("A shared chart has one to three charts.");
+            throw new IllegalArgumentException("A shared chart has one to four charts.");
         }
         int drawingCount = slots.stream().mapToInt(slot -> slot.drawingIds() == null ? 0 : slot.drawingIds().size()).sum();
         if (drawingCount > MAX_DRAWINGS) throw new UserInputException("A shared chart can have at most 200 drawings.");

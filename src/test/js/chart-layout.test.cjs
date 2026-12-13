@@ -5,7 +5,7 @@ const Layout = require('../../main/resources/static/js/chart-layout.js');
 // docs/charting-multichart-replay-sharing-plan.md §2.3: the layout model the multi-chart stock page builds on.
 
 test('one stock page read covers chart 1, the layout and the other charts, within the 8-scope limit', () => {
-  assert.deepEqual(Layout.scopesToRead(), ['stock', 'stock.multi', 'stock.slot2', 'stock.slot3']);
+  assert.deepEqual(Layout.scopesToRead(), ['stock', 'stock.multi', 'stock.slot2', 'stock.slot3', 'stock.slot4']);
   assert.ok(Layout.scopesToRead().length <= 8);
   assert.equal(Layout.slotScope(0), 'stock');
   assert.equal(Layout.slotScope(2), 'stock.slot3');
@@ -13,7 +13,7 @@ test('one stock page read covers chart 1, the layout and the other charts, withi
 });
 
 test('a missing or broken layout is one chart following the page', () => {
-  for (const payload of [null, undefined, 'x', [], {kind: '2x2'}]) {
+  for (const payload of [null, undefined, 'x', [], {kind: '3x3'}]) {
     const layout = Layout.normalizeLayout(payload, '1wk');
     assert.equal(layout.kind, '1');
     assert.deepEqual(layout.slots, [{symbolMode: 'page', symbol: null, interval: '1wk'}]);
@@ -97,6 +97,46 @@ test('removing a chart never removes chart 1 and falls back to one chart', () =>
   assert.deepEqual(left.slots.map(slot => slot.interval), ['1d', '1mo']);
 });
 
+test('the 2x2 grid holds four charts and 1 + 2 three; removing one picks the layout that fits what is left', () => {
+  const grid = Layout.normalizeLayout({kind: '2x2'});
+  assert.equal(grid.slots.length, 4);
+  assert.deepEqual(grid.weights, [1, 1, 1, 1]);
+  assert.equal(Layout.slotScope(3), 'stock.slot4');
+  // From D·W·M the three charts stay and a fourth follows the page.
+  const fromDwm = Layout.setKind(Layout.normalizeLayout({kind: 'dwm'}), '2x2');
+  assert.deepEqual(fromDwm.slots.map(slot => slot.interval), ['1d', '1wk', '1mo', '1d']);
+  assert.equal(Layout.setKind(fromDwm, '1+2').slots.length, 3);
+  // New charts add the intervals not on screen yet, or follow chart 1 while the interval link is on.
+  assert.deepEqual(Layout.setKind(Layout.normalizeLayout(null, '1wk'), '2x2').slots.map(slot => slot.interval), ['1wk', '1d', '1mo', '1d']);
+  assert.deepEqual(Layout.setKind(Layout.normalizeLayout(null), '1+2').slots.map(slot => slot.interval), ['1d', '1wk', '1mo']);
+  const linked = Layout.normalizeLayout({kind: '1', links: {interval: true}}, '1mo');
+  assert.deepEqual(Layout.setKind(linked, '2h').slots.map(slot => slot.interval), ['1mo', '1mo']);
+  const three = Layout.removeSlot(grid, 3);
+  assert.equal(three.kind, '1+2');
+  assert.equal(three.slots.length, 3);
+  assert.equal(Layout.removeSlot(three, 1).kind, '2h');
+  assert.equal(Layout.removeSlot(Layout.normalizeLayout({kind: '2v'}), 1).kind, '1');
+  // Phones show one at a time and tablets chart 1 with the picked chart, as for D·W·M.
+  assert.deepEqual(Layout.renderedSlots(grid, 390, 3), [3]);
+  assert.deepEqual(Layout.renderedSlots(grid, 800, 3), [0, 3]);
+  assert.deepEqual(Layout.renderedSlots(grid, 1440, 0), [0, 1, 2, 3]);
+});
+
+test('each layout has one arrangement on screen and a share of the chart height for chart 1', () => {
+  assert.equal(Layout.arrangement('2h', 1, 390), '1');
+  assert.equal(Layout.arrangement('dwm', 2, 800), '2h');
+  assert.equal(Layout.arrangement('2x2', 2, 800), '2h');
+  assert.equal(Layout.arrangement('2v', 2, 800), '2v');
+  assert.equal(Layout.arrangement('dwm', 3, 1200), 'dwm-columns');
+  assert.equal(Layout.arrangement('dwm', 3, 1199), 'dwm-rows');
+  // 1 + 2: chart 1 large on the left and two stacked beside it, or below it in a row when the area is narrower.
+  assert.equal(Layout.arrangement('1+2', 3, 1200), 'one-two-columns');
+  assert.equal(Layout.arrangement('1+2', 3, 1100), 'one-two-rows');
+  assert.equal(Layout.arrangement('2x2', 4, 1100), '2x2');
+  assert.deepEqual(['1', '2h', '2v', 'dwm-columns', 'dwm-rows', 'one-two-columns', 'one-two-rows', '2x2'].map(Layout.heightShare),
+    [1, 1, 0.5, 1, 1 / 3, 1, 0.5, 0.5]);
+});
+
 test('a layout draws at most 40 indicators and an inactive chart at most 12, hiding the rest without deleting', () => {
   assert.deepEqual(Layout.renderLimits([50]), [{count: 50, render: 50, inactiveHidden: 0, overCapHidden: 0}]);
   assert.deepEqual(Layout.renderLimits([10, 20], 0), [
@@ -125,7 +165,7 @@ test('phones render one chart at a time, tablets two, wider screens all', () => 
   assert.equal(Layout.viewport(700), 'tablet');
   assert.equal(Layout.viewport(1024), 'desktop');
   assert.deepEqual(Layout.kindsFor(390), ['1', '2h']);
-  assert.deepEqual(Layout.kindsFor(1280), ['1', '2h', '2v', 'dwm']);
+  assert.deepEqual(Layout.kindsFor(1280), ['1', '2h', '2v', 'dwm', '1+2', '2x2']);
   assert.deepEqual(Layout.renderedSlots(dwm, 390, 2), [2]);
   assert.deepEqual(Layout.renderedSlots(dwm, 390, 7), [0]);
   assert.deepEqual(Layout.renderedSlots(dwm, 800, 0), [0, 1]);

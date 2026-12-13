@@ -373,8 +373,15 @@
 }
 
 @media (min-width: 1000px) {
-    .shared-chart-slots[data-kind="2h"] {
+    .shared-chart-slots[data-kind="2h"],
+    .shared-chart-slots[data-kind="1+2"],
+    .shared-chart-slots[data-kind="2x2"] {
         grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+
+    /* 1 + 2: chart 1 across the top, the other two side by side under it. */
+    .shared-chart-slots[data-kind="1+2"] > :first-child {
+        grid-column: 1 / -1;
     }
 }
 

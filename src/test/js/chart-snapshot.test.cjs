@@ -149,4 +149,12 @@ test('a layout image puts the charts side by side or stacked, adds the credit on
   const columnDraws = column.context.calls.filter(call => call[0] === 'drawImage').map(call => [call[2], call[3]]);
   assert.deepEqual(columnDraws, [[0, 0], [0, 2016], [0, 4032]]);
   assert.ok(column.height <= 4096 && column.width * column.height <= 16000000, `${column.width}×${column.height} inside the limits`);
+
+  // A grid (1 + 2 or 2×2): each tile where its chart sits on screen.
+  const grid = [tile(1200, 800), tile(600, 380), tile(600, 380)];
+  const placed = Snapshot.composeLayout({document: fakeDocument, tiles: grid, places: [{x: 0, y: 0}, {x: 1212, y: 0}, {x: 1212, y: 420}],
+    ratio: 1, credit: '', background: '#fff', color: '#000'});
+  assert.deepEqual(placed.context.calls.filter(call => call[0] === 'drawImage').map(call => [call[2], call[3]]), [[0, 0], [1212, 0], [1212, 420]]);
+  assert.equal(placed.width, 1812);
+  assert.equal(placed.height, 800);
 });

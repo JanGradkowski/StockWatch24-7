@@ -47,6 +47,10 @@
       if (saveTimer) void save({keepalive: true});
     });
     const extras = new Map();
+    // Chart 1's head row (its stock and interval), shown like the other charts' heads while several are on screen.
+    const mainHead = header(0);
+    mainHead.hidden = true;
+    mainStage.before(mainHead);
 
     // ---- indicator limits (N5, R7): 40 per layout of several charts, 12 drawn on a chart that isn't active
 
@@ -309,7 +313,7 @@
     mainStage.addEventListener('focusin', () => activate(0));
     root.document.addEventListener('keydown', event => {
       if (!event.altKey || event.ctrlKey || event.metaKey || !Layout.isMulti(layout)) return;
-      const index = ['Digit1', 'Digit2', 'Digit3'].indexOf(event.code);
+      const index = ['Digit1', 'Digit2', 'Digit3', 'Digit4'].indexOf(event.code);
       if (index < 0 || index >= layout.slots.length) return;
       event.preventDefault();
       activate(index);
@@ -326,7 +330,7 @@
 
     function header(index) {
       const slot = layout.slots[index];
-      const head = element('div', 'chart-layout-slot-head');
+      const head = element('div', index === 0 ? 'chart-layout-slot-head chart-layout-main-head' : 'chart-layout-slot-head');
       // The stock this chart shows; its button opens a compare-style search (plan §5).
       const name = element('button', 'chart-layout-slot-symbol', {type: 'button', 'aria-haspopup': 'dialog',
         title: i18n().t('multi.changeSymbol')});
@@ -341,11 +345,19 @@
         button.addEventListener('click', () => changeInterval(index, interval));
         intervals.append(button);
       }
+      head.append(name, intervals);
+      if (index === 0) {
+        // Chart 1 stays; its head sits outside its stage, so it says which chart it belongs to and activates it.
+        head.setAttribute('role', 'group');
+        head.setAttribute('aria-label', slotLabel(0));
+        head.addEventListener('pointerdown', () => activate(0), true);
+        return head;
+      }
       const remove = element('button', 'chart-icon-button chart-layout-slot-remove', {type: 'button',
         'aria-label': i18n().t('multi.remove'), title: i18n().t('multi.remove')});
       remove.textContent = '×';
       remove.addEventListener('click', () => removeChart(index));
-      head.append(name, intervals, remove);
+      head.append(remove);
       return head;
     }
 
@@ -434,7 +446,9 @@
       return entry;
     }
 
+    /** Removes an extra chart; the promise settles once a pending save of its indicators has gone out. */
     function dispose(entry) {
+      let flushed = null;
       entry.controller?.abort();
       boxes?.unobserve(entry.container);
       boxes?.unobserve(entry.priceOnlyContainer);
@@ -449,7 +463,7 @@
       if (indicators) {
         if (indicators.saveTimer) {
           root.clearTimeout(indicators.saveTimer);
-          void indicators.saveLayout?.();
+          flushed = indicators.saveLayout?.() || null;
         }
         if (typeof indicators.snapshot === 'function') saved[Layout.slotScope(entry.index)] = JSON.parse(JSON.stringify(indicators.snapshot()));
       }
@@ -459,6 +473,7 @@
       entry.section.remove();
       entry.rail.remove();
       extras.delete(entry.index);
+      return flushed;
     }
 
     function showMessage(entry, text) {
@@ -618,14 +633,18 @@
       return beforeHistory;
     }
 
-    // Extra charts are as tall as chart 1, which the page sizes and the user can resize.
+    // Extra charts are as tall as chart 1, which the page sizes and the user can resize. Every chart has a head row,
+    // so side by side they start and end on the same lines; in 1 + 2 the two charts beside chart 1 share its height.
     const heights = new Set();
-    // Side by side, a chart's header counts towards its height, so both charts end on the same line.
     function slotHeight(stage) {
-      const main = mainStage.getBoundingClientRect().height || mainStage.offsetHeight;
-      if (!sideBySide()) return main;
-      const head = stage.parentElement?.querySelector('.chart-layout-slot-head');
-      return Math.max(160, main - (head ? head.offsetHeight + 4 : 0));
+      // On a phone showing another chart, chart 1's stage is hidden but keeps the height the page gave it.
+      const main = mainStage.getBoundingClientRect().height || mainStage.offsetHeight || parseFloat(mainStage.style.height) || 0;
+      if (body.dataset.chartGrid !== 'one-two-columns') return main;
+      const section = stage.parentElement;
+      const gap = node => parseFloat(root.getComputedStyle(node).rowGap) || 0;
+      const head = section?.querySelector('.chart-layout-slot-head')?.offsetHeight || 0;
+      const column = mainHead.offsetHeight + gap(body) + main - gap(extraHost);
+      return Math.max(120, Math.floor(column / 2 - head - (section ? gap(section) : 0)));
     }
 
     function sizeStages() {
@@ -652,24 +671,19 @@
       return Layout.renderedSlots(layout, root.innerWidth || 1280, phoneFocus);
     }
 
-    // How the charts sit: '2h', '2v', or D·W·M in three columns when the chart area is wide enough, else three rows.
+    // How the charts sit (Layout.arrangement): D·W·M and 1 + 2 use columns when the chart area is wide enough.
     function arrangement(shown) {
-      if (shown.length < 2) return '1';
-      if (layout.kind !== 'dwm') return layout.kind;
-      if (shown.length < 3) return '2h';
-      return Layout.dwmArrangement(body.clientWidth || root.innerWidth || 1280) === 'columns' ? 'dwm-columns' : 'dwm-rows';
-    }
-
-    function sideBySide() {
-      return ['2h', 'dwm-columns'].includes(body.dataset.chartGrid);
+      return Layout.arrangement(layout.kind, shown.length, body.clientWidth || root.innerWidth || 1280);
     }
 
     function paintPicker(multi) {
-      picker.hidden = !(multi && rendered().length < layout.slots.length);
+      const shown = rendered();
+      picker.hidden = !(multi && shown.length < layout.slots.length);
       if (picker.hidden) return;
+      // Pressed: the charts on screen (on a tablet, chart 1 and the one picked).
       picker.replaceChildren(...layout.slots.map((_, index) => {
-        const button = element('button', 'view-toggle', {type: 'button', 'aria-pressed': String(index === phoneFocus)});
-        button.classList.toggle('active', index === phoneFocus);
+        const button = element('button', 'view-toggle', {type: 'button', 'aria-pressed': String(shown.includes(index))});
+        button.classList.toggle('active', shown.includes(index));
         button.textContent = i18n().t('multi.chartN').replace('{0}', String(index + 1));
         button.addEventListener('click', () => {
           phoneFocus = index;
@@ -687,6 +701,7 @@
       // One chart on screen (a phone) uses the single-chart grid, so it gets the full width.
       body.dataset.chartGrid = arrangement(shown);
       extraHost.hidden = !shown.some(index => index > 0);
+      paintMainHead();
       paintPicker(multi);
       const wanted = new Set(shown.filter(index => index > 0));
       extras.forEach(entry => {
@@ -707,6 +722,7 @@
       paintMenu();
       paintActive();
       placeRail();
+      paintShownInterval();
     }
 
     let lastShare = 1;
@@ -718,13 +734,27 @@
       if (!Layout.isMulti(layout)) return null;
       const shown = rendered();
       if (shown.length < 2) return null;
-      const instances = shown.map(index => index === 0 ? chartView : extras.get(index)?.chart).filter(instance => instance?.chart);
-      if (instances.length < 2) return null;
-      const tiles = instances.map(instance => instance.imageCanvas({credit: false})).filter(Boolean);
+      const views = shown.map(index => (index === 0 ? {instance: chartView, stage: mainStage}
+        : {instance: extras.get(index)?.chart, stage: extras.get(index)?.stage})).filter(view => view.instance?.chart && view.stage);
+      if (views.length < 2) return null;
+      // Each chart's image goes where the chart sits on screen; its title band fits in the head row above the chart.
+      const ratio = root.devicePixelRatio || 1;
+      const boxes = views.map(view => view.stage.getBoundingClientRect());
+      const left = Math.min(...boxes.map(box => box.left));
+      const top = Math.min(...boxes.map(box => box.top));
+      const tiles = [];
+      const places = [];
+      views.forEach((view, at) => {
+        const tile = view.instance.imageCanvas({credit: false});
+        if (!tile) return;
+        tiles.push(tile);
+        places.push({x: Math.round((boxes[at].left - left) * ratio), y: Math.round((boxes[at].top - top) * ratio)});
+      });
+      const instances = views.map(view => view.instance);
       const light = root.StockWatchCharts?.isLight?.();
       const styles = root.getComputedStyle(root.document.body);
       const canvas = root.StockWatchChartSnapshot.composeLayout({
-        tiles, direction: sideBySide() ? 'row' : 'column', ratio: root.devicePixelRatio || 1,
+        tiles, places, ratio,
         credit: i18n().t('sw.snapshot.credit'), background: light ? '#ffffff' : '#0d1117',
         color: styles.color || (light ? '#182230' : '#e8edf3'), mutedColor: light ? '#5b6573' : '#9aa4b2'
       });
@@ -747,13 +777,9 @@
       };
     }
 
-    // Stacked charts split the chart height: two take half each, D·W·M in rows a third (each at least 260 px, CSS).
+    // Stacked charts split the chart height: two rows take half each, D·W·M in rows a third (each at least 260 px, CSS).
     function heightShare() {
-      if (!Layout.isMulti(layout)) return 1;
-      const grid = body.dataset.chartGrid;
-      if (grid === '2v') return 0.5;
-      if (grid === 'dwm-rows') return 1 / 3;
-      return 1;
+      return Layout.isMulti(layout) ? Layout.heightShare(body.dataset.chartGrid) : 1;
     }
 
     function paintMenu() {
@@ -833,11 +859,42 @@
       });
       paintMenu();
       paintActive();
+      paintMainHead();
+      paintShownInterval();
       scheduleSave();
     }
 
     function changeInterval(index, interval, fromPage = false) {
       applyLayout(Layout.changeInterval(layout, index, interval), fromPage);
+    }
+
+    // Chart 1's head row shows while several charts are on screen, with its interval pressed.
+    function paintMainHead() {
+      mainHead.hidden = !Layout.isMulti(layout) || body.dataset.chartGrid === '1';
+      mainHead.setAttribute('aria-label', slotLabel(0));
+      mainHead.querySelectorAll('.chart-layout-slot-intervals button').forEach((button, at) => {
+        const on = Layout.INTERVALS[at] === layout.slots[0].interval;
+        button.setAttribute('aria-pressed', String(on));
+        button.classList.toggle('active', on);
+      });
+    }
+
+    // The page's interval buttons act on the chart on screen: chart 1, or on a phone the chart picked to show.
+    function intervalTarget() {
+      const shown = Layout.isMulti(layout) ? rendered() : [0];
+      return shown.length === 1 ? shown[0] : 0;
+    }
+
+    function paintShownInterval() {
+      options.intervalShown?.(layout.slots[intervalTarget()]?.interval || options.interval());
+    }
+
+    /** An interval from the page's buttons for the chart on screen; false when that is chart 1 (the page's own). */
+    function changeShownInterval(interval) {
+      const index = intervalTarget();
+      if (index === 0) return false;
+      changeInterval(index, interval);
+      return true;
     }
 
     // ---- a chart's stock: a compare-style search; with the symbol link on, the page opens the stock instead
@@ -922,13 +979,33 @@
       symbolDialog.querySelectorAll('[data-chart-slot-symbol-close]').forEach(button => button.addEventListener('click', () => symbolDialog.close()));
     }
 
+    const EMPTY_LAYOUT = Object.freeze({version: 1, indicators: [], paneHeights: {}, extras: {}});
+
+    function putLayout(scope, payload) {
+      return fetch(`/api/chart-state/layouts/${scope}`, {method: 'PUT', credentials: 'same-origin', headers: options.headers(),
+        body: JSON.stringify(payload)}).then(response => response.ok, () => false);
+    }
+
     function removeChart(index) {
+      const count = layout.slots.length;
       layout = Layout.removeSlot(layout, index);
-      // Charts after the removed one move up a place; rebuild them with their new scopes.
-      [...extras.values()].forEach(dispose);
+      // Charts after the removed one move up a place and are built again with their new scopes. Each chart's
+      // indicators are saved under its place, so they move up with it and the place left free at the end is cleared,
+      // once any pending save has gone out.
+      const flushed = [...extras.values()].map(dispose);
+      const moved = [];
+      for (let at = index; at < count - 1; at++) {
+        saved[Layout.slotScope(at)] = saved[Layout.slotScope(at + 1)] || EMPTY_LAYOUT;
+        moved.push(Layout.slotScope(at));
+      }
+      if (moved.length) {
+        saved[Layout.slotScope(count - 1)] = EMPTY_LAYOUT;
+        moved.push(Layout.slotScope(count - 1));
+      }
       activeIndex = 0;
       render();
       scheduleSave();
+      void Promise.allSettled(flushed).then(() => Promise.all(moved.map(scope => putLayout(scope, saved[scope]))));
     }
 
     menu?.addEventListener('click', event => {
@@ -980,6 +1057,7 @@
       activate,
       setKind,
       pageIntervalChanged,
+      changeShownInterval,
       showDateRange,
       goToDate,
       handlesDates,
