@@ -13,7 +13,7 @@
   const choose = (...args) => window.StockWatchLists.choose(...args);
   const el = text.element;
   // Learning-mode explanations (js.learn.<key>) used on this page.
-  const LEARN_OPTIONS = { capacity: 'customAlerts.capacity', confirmed: 'customAlerts.confirmed', detected: 'customAlerts.detected', direction: 'customAlerts.direction', disclosureDate: 'customAlerts.disclosureDate', filingDate: 'customAlerts.filingDate', fromExtreme: 'customAlerts.fromExtreme', history: 'customAlerts.history', minPeople: 'customAlerts.minPeople', minScore: 'customAlerts.minScore', negate: 'customAlerts.negate', operator: 'customAlerts.operator', outcome: 'customAlerts.outcome', outlook: 'customAlerts.outlook', status: 'customAlerts.status', timeframe: 'customAlerts.timeframe', window: 'customAlerts.window', inOrder: 'customAlerts.inOrder', inARow: 'customAlerts.inARow', within: 'customAlerts.within', span: 'customAlerts.span', completed: 'customAlerts.completed', planStop: 'customAlerts.planStop' };
+  const LEARN_OPTIONS = { capacity: 'customAlerts.capacity', confirmed: 'customAlerts.confirmed', detected: 'customAlerts.detected', direction: 'customAlerts.direction', disclosureDate: 'customAlerts.disclosureDate', filingDate: 'customAlerts.filingDate', fromExtreme: 'customAlerts.fromExtreme', history: 'customAlerts.history', minPeople: 'customAlerts.minPeople', minScore: 'customAlerts.minScore', negate: 'customAlerts.negate', operator: 'customAlerts.operator', outcome: 'customAlerts.outcome', outlook: 'customAlerts.outlook', status: 'customAlerts.status', timeframe: 'customAlerts.timeframe', window: 'customAlerts.window', inOrder: 'customAlerts.inOrder', inARow: 'customAlerts.inARow', within: 'customAlerts.within', span: 'customAlerts.span', completed: 'customAlerts.completed', planStop: 'customAlerts.planStop', divergenceKinds: 'customAlerts.divergenceKinds', divergenceApart: 'customAlerts.divergenceApart', divergenceZone: 'customAlerts.divergenceZone', divergenceConfirm: 'customAlerts.divergenceConfirm', divergenceSwing: 'customAlerts.divergenceSwing' };
   const PRICE_FIELDS = ['CLOSE', 'OPEN', 'HIGH', 'LOW', 'VOLUME'];
   const SOURCES = ['close', 'open', 'high', 'low', 'hl2', 'hlc3', 'ohlc4', 'hlcc4'];
   const COMPARISONS = ['ABOVE', 'BELOW', 'CROSSES_ABOVE', 'CROSSES_BELOW'];
@@ -62,8 +62,9 @@
   const conditions = () => state.definition.groups.flatMap(group => group.conditions);
   const groupOf = condition => state.definition.groups.find(group => group.conditions.includes(condition));
   // Steps of a sequence ("in order" group) are read candle by candle: the outlook (latest candle only) and filings
-  // (calendar days) cannot be, and "no pattern on this candle" is true almost always.
-  const canBeStep = condition => (condition.kind === 'VALUE' || condition.kind === 'PATTERN') && !(condition.kind === 'PATTERN' && condition.negate);
+  // (calendar days) cannot be, and "no pattern (divergence) on this candle" is true almost always.
+  const oneCandleEvent = condition => condition.kind === 'PATTERN' || condition.kind === 'DIVERGENCE';
+  const canBeStep = condition => condition.kind === 'VALUE' || (oneCandleEvent(condition) && !condition.negate);
   // Per sequence: a note to show in it, its span input, and whether the user set the span (otherwise it follows the steps).
   const groupNotes = new WeakMap();
   const spanInputs = new WeakMap();
@@ -741,7 +742,7 @@
   const kindLabel = condition => i18n.t(`ca.kind.${condition.kind === 'VALUE' && condition.subject?.kind === 'PRICE' ? 'PRICE'
     : condition.kind === 'VALUE' ? 'INDICATOR' : condition.kind === 'PATTERN' ? condition.family : condition.kind}`);
   const tone = condition => condition.kind === 'VALUE' ? 'value' : condition.kind === 'PATTERN' ? 'pattern'
-    : condition.kind === 'OUTLOOK' ? 'outlook' : 'activity';
+    : condition.kind === 'DIVERGENCE' ? 'divergence' : condition.kind === 'OUTLOOK' ? 'outlook' : 'activity';
 
   /** The condition in words for its card's heading; a reversed one is led by a NOT badge. */
   function writeSentence(node, condition, ordered) {
@@ -783,8 +784,8 @@
     const groups = state.definition.groups;
     const all = conditions();
     const position = all.indexOf(condition);
-    // A pattern step cannot be reversed: "no pattern on this candle" holds almost always.
-    const reversible = !(ordered && condition.kind === 'PATTERN');
+    // A pattern or divergence step cannot be reversed: "none on this candle" holds almost always.
+    const reversible = !(ordered && oneCandleEvent(condition));
     const sequenceable = !ordered && canBeStep(condition);
     const remove = () => {
       const snapshotGroups = JSON.parse(JSON.stringify(state.definition));
@@ -897,6 +898,7 @@
     switch (condition.kind) {
       case 'VALUE': return valueEditor(condition, refresh, rebuild);
       case 'PATTERN': return patternEditor(condition, refresh, rebuild, groupOf(condition)?.match === 'THEN');
+      case 'DIVERGENCE': return divergenceEditor(condition, refresh, rebuild, groupOf(condition));
       case 'OUTLOOK': return outlookEditor(condition, refresh);
       default: return activityEditor(condition, refresh);
     }
@@ -1082,7 +1084,8 @@
    */
   function windowFields(condition, refresh, rebuild) {
     const span = condition.window || { mode: 'LATEST' };
-    const crossing = ['CROSSES_ABOVE', 'CROSSES_BELOW', 'NEW_HIGH', 'NEW_LOW'].includes(condition.operator);
+    // A cross, a new top and a divergence happen on one candle, so "on each of the last N" makes no sense for them.
+    const crossing = ['CROSSES_ABOVE', 'CROSSES_BELOW', 'NEW_HIGH', 'NEW_LOW'].includes(condition.operator) || condition.kind === 'DIVERGENCE';
     const options = [['LATEST', i18n.t('ca.window.label.LATEST')], ['ANY', i18n.t('ca.window.label.ANY')]];
     if (!crossing) options.push(['EVERY', i18n.t('ca.window.label.EVERY')]);
     const phrase = el('div', 'ca-phrase');
@@ -1330,6 +1333,272 @@
     return fields;
   }
 
+  // ------------------------------------------------------------------ divergence conditions
+
+  /** The kinds a divergence can be, in the order the server stores them. */
+  const DIVERGENCE_KINDS = ['REGULAR', 'HIDDEN', 'EXAGGERATED'];
+  /** The longest distance between the two lows (CustomAlertDefinition.MAX_DIVERGENCE_CANDLES). */
+  const MAX_DIVERGENCE_CANDLES = 120;
+
+  /**
+   * An RSI divergence: the RSI's length, the direction, the kinds (each with a drawing), how far apart the lows may be,
+   * the oversold start, the confirmation, when, and under "More settings" the swing size and the RSI's source.
+   */
+  function divergenceEditor(condition, refresh, rebuild, group) {
+    const step = group?.match === 'THEN';
+    const fields = [];
+    condition.indicator ||= { kind: 'INDICATOR', type: 'RSI', parameters: {}, output: 'value' };
+    const rsi = condition.indicator;
+    rsi.parameters ||= {};
+    const direction = condition.direction || 'BULLISH';
+    const kinds = condition.kinds?.length ? condition.kinds : ['REGULAR'];
+    const input = key => catalog.byType.get('RSI')?.inputs.find(item => item.key === key);
+    // A setting left at its default is not stored, so the rule stays short ("RSI (14)").
+    const setParameter = (key, value) => {
+      if (value == null || value === input(key)?.defaultValue) delete rsi.parameters[key]; else rsi.parameters[key] = value;
+    };
+    const parameter = (key, fallback) => rsi.parameters[key] ?? input(key)?.defaultValue ?? fallback;
+    // Redrawing the card replaces its controls; the keyboard goes back to the control that changed it.
+    const redraw = (node, selector) => {
+      const host = node.closest('.ca-condition-body');
+      rebuild();
+      host?.querySelector(selector)?.focus();
+    };
+
+    const directionSelect = select(['BULLISH', 'BEARISH', 'ANY'].map(value => [value, i18n.t(`ca.builder.divergence.direction.${value}`)]),
+      direction, value => { condition.direction = value; redraw(directionSelect, '[data-focus="direction"]'); });
+    directionSelect.dataset.focus = 'direction';
+    fields.push(field(i18n.t('ca.builder.direction'), directionSelect));
+
+    // "[5] to [60] candles apart": both numbers inside one phrase, kept on one line (the boxes narrow on a phone).
+    const apart = el('div', 'ca-phrase ca-phrase-tight');
+    const problem = el('p', 'ca-field-problem');
+    problem.setAttribute('role', 'status');
+    const checkApart = () => {
+      const wrong = (condition.minCandles ?? 5) >= (condition.maxCandles ?? 60);
+      problem.textContent = wrong ? i18n.t('ca.builder.divergence.apartOrder') : '';
+      problem.hidden = !wrong;
+      [from, to].forEach(item => item.setAttribute('aria-invalid', String(wrong)));
+    };
+    const from = restoreWhenBlank(numberInput(condition.minCandles ?? 5, { min: 2, max: MAX_DIVERGENCE_CANDLES - 1, step: 1 }, value => {
+      if (value == null) return;
+      condition.minCandles = value; checkApart(); refresh();
+    }), () => condition.minCandles ?? 5);
+    from.setAttribute('aria-label', i18n.t('ca.builder.divergence.apartFrom'));
+    const to = restoreWhenBlank(numberInput(condition.maxCandles ?? 60, { min: 3, max: MAX_DIVERGENCE_CANDLES, step: 1 }, value => {
+      if (value == null) return;
+      condition.maxCandles = value; checkApart(); refresh();
+    }), () => condition.maxCandles ?? 60);
+    to.setAttribute('aria-label', i18n.t('ca.builder.divergence.apartTo'));
+    apart.append(from, el('span', 'ca-phrase-unit', i18n.t('ca.builder.divergence.to')), to,
+      el('span', 'ca-phrase-unit', i18n.t('ca.builder.divergence.candlesApart')));
+    const apartBox = el('div', 'ca-value-with-hints');
+    apartBox.append(apart, problem);
+    checkApart();
+    const apartField = field(i18n.t(`ca.builder.divergence.apart.${direction}`), apartBox, LEARN_OPTIONS.divergenceApart);
+    apartField.classList.add('ca-field-wide');
+    fields.push(apartField);
+
+    // The kinds as tiles: a drawing of price and RSI at the two lows (highs) and what it suggests.
+    const tiles = el('div', 'ca-divergence-kinds');
+    DIVERGENCE_KINDS.forEach(kind => {
+      const tile = el('label', 'ca-divergence-kind');
+      const box = el('input');
+      box.type = 'checkbox';
+      box.checked = kinds.includes(kind);
+      const name = el('strong', null, i18n.t(`ca.builder.divergence.kindName.${kind}`));
+      const about = el('small', null, i18n.t(`ca.builder.divergence.kindText.${kind}.${direction}`));
+      // Named by the kind alone, described by what it suggests.
+      name.id = newId('ca-kind-name-');
+      about.id = newId('ca-kind-text-');
+      box.setAttribute('aria-labelledby', name.id);
+      box.setAttribute('aria-describedby', about.id);
+      box.addEventListener('change', () => {
+        const chosen = new Set(condition.kinds?.length ? condition.kinds : ['REGULAR']);
+        if (box.checked) chosen.add(kind); else chosen.delete(kind);
+        // At least one stays ticked: a divergence is always of some kind.
+        if (!chosen.size) { box.checked = true; return; }
+        condition.kinds = DIVERGENCE_KINDS.filter(item => chosen.has(item));
+        redraw(box, `[data-kind="${kind}"] input`);
+      });
+      tile.dataset.kind = kind;
+      tile.append(box, name, divergenceFigure(kind, direction !== 'BEARISH'), about);
+      tiles.append(tile);
+    });
+    const kindsField = field(i18n.t('ca.builder.divergence.kinds'), tiles, LEARN_OPTIONS.divergenceKinds);
+    kindsField.classList.add('ca-field-full');
+    fields.push(kindsField);
+
+    fields.push(divergenceZoneField(condition, group, direction, kinds, parameter, setParameter, refresh, redraw));
+
+    // "[Wait for the turn] within [10] candles", and what the chosen confirmation asks of the price.
+    const confirm = condition.confirm || 'TURN';
+    const confirmPhrase = el('div', 'ca-phrase');
+    const confirmSelect = select(['TURN', 'BREAKOUT', 'NONE'].map(value => [value, i18n.t(`ca.builder.divergence.confirm.${value}`)]), confirm,
+      value => { condition.confirm = value; redraw(confirmSelect, '[data-focus="confirm"]'); }, i18n.t('ca.builder.divergence.confirmation'));
+    confirmSelect.dataset.focus = 'confirm';
+    confirmPhrase.append(confirmSelect);
+    if (confirm !== 'NONE') {
+      const within = restoreWhenBlank(numberInput(condition.confirmWithin ?? 10, { min: 1, max: 30, step: 1 }, value => {
+        if (value == null) return;
+        condition.confirmWithin = value; refresh();
+      }), () => condition.confirmWithin ?? 10);
+      within.setAttribute('aria-label', i18n.t('ca.builder.divergence.confirmWithin'));
+      // "within [10] candles" wraps as one piece, never splitting the number from its words.
+      const withinGroup = el('span', 'ca-phrase-group');
+      withinGroup.append(el('span', 'ca-phrase-unit', i18n.t('ca.builder.divergence.within')), within, el('span', 'ca-phrase-unit', i18n.t('ca.builder.candlesUnit')));
+      confirmPhrase.append(withinGroup);
+    }
+    const confirmBox = el('div', 'ca-value-with-hints');
+    confirmBox.append(confirmPhrase, el('p', 'ca-field-hint ca-divergence-hint',
+      i18n.t(confirm === 'NONE' ? 'ca.builder.divergence.confirmNote.NONE' : `ca.builder.divergence.confirmNote.${confirm}.${direction}`)));
+    const confirmField = field(i18n.t('ca.builder.divergence.confirmation'), confirmBox, LEARN_OPTIONS.divergenceConfirm);
+    confirmField.classList.add('ca-field-wide');
+    fields.push(confirmField);
+
+    // A step counts on the one candle the divergence counts on, so it has no window of its own.
+    if (step) fields.push(el('p', 'wl-muted ca-field-note', i18n.t(confirm === 'NONE' ? 'ca.builder.divergence.step.NONE' : 'ca.builder.divergence.step.CONFIRMED')));
+    else fields.push(...windowFields(condition, refresh, rebuild));
+
+    // Settings few people change: the RSI's length (14 is the standard), the swing size and the price the RSI is computed from.
+    const more = el('details', 'ca-more-settings');
+    const moreSummary = el('summary', null, i18n.t('ca.builder.divergence.more'));
+    const moreBody = el('div', 'ca-more-settings-body');
+    const swing = el('div', 'ca-phrase ca-phrase-tight');
+    const swingInput = restoreWhenBlank(numberInput(condition.swing ?? 5, { min: 2, max: 10, step: 1 }, value => {
+      if (value == null) return;
+      condition.swing = value; refresh();
+    }), () => condition.swing ?? 5);
+    swingInput.setAttribute('aria-label', i18n.t('ca.builder.divergence.swing'));
+    swing.append(swingInput, el('span', 'ca-phrase-words', i18n.t('ca.builder.divergence.swingUnit')));
+    const period = input('period');
+    const length = restoreWhenBlank(numberInput(parameter('period', 14), { min: period?.min ?? 2, max: period?.max ?? 500, step: 1 }, value => {
+      if (value == null) return;
+      setParameter('period', value); refresh();
+    }), () => parameter('period', 14));
+    moreBody.append(field(i18n.t('ca.builder.divergence.length'), length),
+      field(i18n.t('ca.builder.divergence.swing'), swing, LEARN_OPTIONS.divergenceSwing),
+      field(text.inputLabel('RSI', 'source'), select(SOURCES.map(option => [option, text.choiceLabel('source', option)]), parameter('source', 'close'),
+        value => { setParameter('source', value); refresh(); })));
+    // Changed settings keep "More settings" open, so they are never hidden.
+    more.open = (condition.swing ?? 5) !== 5 || parameter('source', 'close') !== 'close' || Number(parameter('period', 14)) !== 14;
+    more.append(moreSummary, moreBody);
+    fields.push(more);
+    return fields;
+  }
+
+  /**
+   * "Start from oversold: first low's RSI at or below [30]". Hidden divergences happen in trends, where RSI seldom gets
+   * there, so they skip it; with only hidden ticked the field says so and offers a trend check instead.
+   */
+  function divergenceZoneField(condition, group, direction, kinds, parameter, setParameter, refresh, redraw) {
+    const box = el('div', 'ca-value-with-hints');
+    const onlyHidden = kinds.length === 1 && kinds[0] === 'HIDDEN';
+    const label = i18n.t('ca.builder.divergence.zone');
+    if (onlyHidden) {
+      box.append(el('p', 'ca-field-hint ca-divergence-hint', i18n.t('ca.builder.divergence.zoneHidden')));
+      const trend = trendCheck(condition, group, direction);
+      if (trend) box.append(trend);
+      return field(label, box, LEARN_OPTIONS.divergenceZone);
+    }
+    const on = condition.zone !== false;
+    const zoneCheck = check(i18n.t(`ca.builder.divergence.zoneOn.${direction}`), on, value => { condition.zone = value; redraw(zoneCheck, '[data-focus="zone"]'); });
+    zoneCheck.querySelector('input').dataset.focus = 'zone';
+    box.append(zoneCheck);
+    if (on) {
+      // "First low's RSI at or below [30]": the RSI's own lower (upper) line, which the chart draws too.
+      const level = (key, fallback, words, name) => {
+        const phrase = el('div', 'ca-phrase ca-phrase-tight');
+        const control = restoreWhenBlank(numberInput(parameter(key, fallback), { min: 0, max: 100, step: 1 }, value => {
+          if (value == null) return;
+          setParameter(key, value); refresh();
+        }), () => parameter(key, fallback));
+        control.setAttribute('aria-label', name);
+        phrase.append(el('span', 'ca-phrase-words', words), control);
+        return phrase;
+      };
+      if (direction !== 'BEARISH') box.append(level('lower', 30, i18n.t('ca.builder.divergence.lowAtOrBelow'), i18n.t('ca.builder.divergence.lowerLevel')));
+      if (direction !== 'BULLISH') box.append(level('upper', 70, i18n.t('ca.builder.divergence.highAtOrAbove'), i18n.t('ca.builder.divergence.upperLevel')));
+    }
+    if (kinds.includes('HIDDEN')) box.append(el('p', 'ca-field-hint ca-divergence-hint', i18n.t('ca.builder.divergence.zoneSkipsHidden')));
+    return field(label, box, LEARN_OPTIONS.divergenceZone);
+  }
+
+  /**
+   * For hidden divergences only: one click adds "Close is above SMA (200)" (below, for bearish) to the same "all" group,
+   * the trend a hidden divergence continues. Nothing when the group already has it, is a sequence or an "any" group.
+   */
+  function trendCheck(condition, group, direction) {
+    if (!group || group.match !== 'ALL' || direction === 'ANY') return null;
+    const operator = direction === 'BULLISH' ? 'ABOVE' : 'BELOW';
+    const has = group.conditions.some(item => item.kind === 'VALUE' && item.subject?.kind === 'PRICE' && item.operator === operator
+      && item.compare?.kind === 'INDICATOR' && item.compare.type === 'SMA');
+    if (has) return el('p', 'ca-field-hint', i18n.t('ca.builder.divergence.trendAdded'));
+    const button = el('button', 'ca-text-button ca-divergence-trend');
+    button.type = 'button';
+    button.append(text.icon('plus'), el('span', null, i18n.t(`ca.builder.divergence.addTrend.${direction}`)));
+    button.disabled = conditions().length >= catalog.maxConditions;
+    button.addEventListener('click', () => {
+      const added = { id: newId('c'), negate: false, kind: 'VALUE', subject: { kind: 'PRICE', field: 'CLOSE' }, operator,
+        compare: { kind: 'INDICATOR', type: 'SMA', parameters: { period: 200 }, output: 'value' }, window: { mode: 'LATEST' } };
+      group.conditions.splice(group.conditions.indexOf(condition) + 1, 0, added);
+      renderGroups(); changed();
+      nodes.groups.querySelector(`[data-condition-id="${CSS.escape(added.id)}"] .ca-condition-body select`)?.focus();
+    });
+    return button;
+  }
+
+  /** The drawing with its two panes named ("Price", "RSI") on the left, as on a chart. Decorative, like the drawing. */
+  function divergenceFigure(kind, bullish) {
+    const figure = el('span', 'ca-divergence-figure');
+    figure.setAttribute('aria-hidden', 'true');
+    figure.append(el('span', 'ca-divergence-pane', i18n.t('ca.builder.divergence.drawingPrice')),
+      el('span', 'ca-divergence-pane', i18n.t('ca.builder.divergence.drawingRsi')), divergenceDrawing(kind, bullish));
+    return figure;
+  }
+
+  /**
+   * A small drawing of a kind: price above, RSI below, the two lows (highs, when bearish) joined by a line. Decorative:
+   * the words beside it say the same.
+   */
+  function divergenceDrawing(kind, bullish) {
+    // Heights of the first and second low, price then RSI, for a bullish drawing (lower numbers are higher up).
+    const lows = { REGULAR: [[15, 21], [45, 40]], HIDDEN: [[21, 14], [40, 45]], EXAGGERATED: [[18, 18], [45, 39]] }[kind];
+    const ns = 'http://www.w3.org/2000/svg';
+    const svg = document.createElementNS(ns, 'svg');
+    svg.setAttribute('viewBox', '0 0 96 56');
+    svg.setAttribute('class', 'ca-divergence-drawing');
+    svg.setAttribute('aria-hidden', 'true');
+    svg.setAttribute('focusable', 'false');
+    // Bearish is the mirror image of bullish within each pane (price 3–24, RSI 32–53).
+    const flip = (y, pane) => bullish ? y : (pane ? 85 - y : 27 - y);
+    const draw = (pane, [first, second], peaks) => {
+      const points = [[4, peaks[0]], [26, first], [50, peaks[1]], [72, second], [92, peaks[2]]].map(([x, y]) => [x, flip(y, pane)]);
+      const path = document.createElementNS(ns, 'polyline');
+      path.setAttribute('points', points.map(point => point.join(',')).join(' '));
+      path.setAttribute('class', 'ca-divergence-path');
+      const join = document.createElementNS(ns, 'line');
+      [['x1', points[1][0]], ['y1', points[1][1]], ['x2', points[3][0]], ['y2', points[3][1]]].forEach(([key, value]) => join.setAttribute(key, String(value)));
+      join.setAttribute('class', 'ca-divergence-join');
+      svg.append(path, join);
+      [points[1], points[3]].forEach(([x, y]) => {
+        const dot = document.createElementNS(ns, 'circle');
+        dot.setAttribute('cx', String(x));
+        dot.setAttribute('cy', String(y));
+        dot.setAttribute('r', '2.4');
+        dot.setAttribute('class', 'ca-divergence-dot');
+        svg.append(dot);
+      });
+    };
+    const divider = document.createElementNS(ns, 'line');
+    [['x1', 0], ['y1', 28], ['x2', 96], ['y2', 28]].forEach(([key, value]) => divider.setAttribute(key, String(value)));
+    divider.setAttribute('class', 'ca-divergence-divider');
+    svg.append(divider);
+    draw(false, lows[0], [5, 7, 9]);
+    draw(true, lows[1], [34, 33, 35]);
+    return svg;
+  }
+
   function outlookEditor(condition, refresh) {
     return [
       field(i18n.t('ca.builder.direction'), select([['BUY', i18n.t('ca.outlookDirection.BUY')], ['SELL', i18n.t('ca.outlookDirection.SELL')]],
@@ -1371,6 +1640,9 @@
   const choices = () => [
     { key: 'rsi', make: () => ({ kind: 'VALUE', subject: { kind: 'INDICATOR', type: 'RSI', parameters: {}, output: 'value' }, operator: 'BELOW',
       compare: { kind: 'VALUE', value: 30 }, window: { mode: 'LATEST' } }) },
+    { key: 'divergence', make: () => ({ kind: 'DIVERGENCE', indicator: { kind: 'INDICATOR', type: 'RSI', parameters: {}, output: 'value' },
+      direction: 'BULLISH', kinds: ['REGULAR'], minCandles: 5, maxCandles: 60, swing: 5, zone: true, confirm: 'TURN', confirmWithin: 10,
+      window: { mode: 'LATEST' } }) },
     { key: 'maCross', make: () => ({ kind: 'VALUE', subject: { kind: 'INDICATOR', type: 'EMA', parameters: { period: 50 }, output: 'value' },
       operator: 'CROSSES_ABOVE', compare: { kind: 'INDICATOR', type: 'EMA', parameters: { period: 200 }, output: 'value' }, window: { mode: 'LATEST' } }) },
     { key: 'volume', make: () => ({ kind: 'VALUE', subject: { kind: 'INDICATOR', type: 'RELATIVE_VOLUME', parameters: {}, output: 'value' },
@@ -1539,12 +1811,12 @@
 
   /** The picker's choices by family, and the icon of each. */
   const PICKER_SECTIONS = [
-    { id: 'price', keys: ['rsi', 'maCross', 'volume', 'breakout', 'priceLevel', 'priceChange', 'fromTop', 'anyIndicator'] },
+    { id: 'price', keys: ['rsi', 'divergence', 'maCross', 'volume', 'breakout', 'priceLevel', 'priceChange', 'fromTop', 'anyIndicator'] },
     { id: 'patterns', keys: ['candlestick', 'elliott', 'harmonic'] },
     { id: 'filings', keys: ['insider', 'congress', 'outlook'] },
     { id: 'advanced', keys: ['sequence'] }
   ];
-  const PICKER_ICONS = { rsi: 'indicator', maCross: 'indicator', volume: 'indicator', breakout: 'price', priceLevel: 'price', priceChange: 'price', fromTop: 'price',
+  const PICKER_ICONS = { rsi: 'indicator', divergence: 'divergence', maCross: 'indicator', volume: 'indicator', breakout: 'price', priceLevel: 'price', priceChange: 'price', fromTop: 'price',
     anyIndicator: 'search', candlestick: 'pattern', elliott: 'pattern', harmonic: 'pattern', insider: 'insider', congress: 'congress',
     outlook: 'outlook', sequence: 'sequence' };
 
@@ -2100,12 +2372,33 @@
         text.number(Math.abs(facts.change)), text.number(facts.extreme));
     } else if (condition.kind === 'VALUE' && facts.value != null) detail = i18n.t('ca.readout.value', text.number(facts.value));
     else if (condition.kind === 'PATTERN' && facts.pattern) detail = i18n.plural('ca.readout.candlesAgo', facts.candlesAgo, facts.candlesAgo);
+    else if (condition.kind === 'DIVERGENCE') detail = divergenceReading(condition, facts);
     else if ((condition.kind === 'INSIDER' || condition.kind === 'CONGRESS') && facts.filings != null) {
       detail = i18n.plural('ca.readout.filings', facts.filings, facts.filings);
     } else if (condition.kind === 'OUTLOOK' && facts.classification) detail = facts.classification;
     const status = i18n.t(!found.applicable ? 'ca.readout.skipped' : found.passed ? 'ca.readout.met' : 'ca.readout.unmet');
     node.replaceChildren(el('strong', null, status), detail ? el('span', null, detail) : '');
     node.setAttribute('aria-label', `${preview.symbol}: ${status}${detail ? `, ${detail}` : ''}`);
+  }
+
+  /**
+   * A divergence on the test stock: "lows 3 Mar → 2 Apr, turn on 7 Apr" (with its direction and kind when the condition
+   * allows several), or, with none in the window, "last one 34 candles ago" or "none in the history checked".
+   */
+  function divergenceReading(condition, facts) {
+    if (!facts.first || !facts.second) {
+      return facts.lastCandlesAgo != null ? i18n.plural('ca.readout.divergenceLast', facts.lastCandlesAgo, facts.lastCandlesAgo)
+        : i18n.t('ca.readout.divergenceNone');
+    }
+    const parts = [];
+    const which = [];
+    if (condition.direction === 'ANY') which.push(i18n.t(facts.bullish ? 'ca.readout.bullish' : 'ca.readout.bearish'));
+    if ((condition.kinds || []).length > 1) which.push(i18n.t(`ca.divergence.kind.${facts.type}`));
+    if (which.length) parts.push(which.join(' '));
+    parts.push(i18n.t(facts.bullish ? 'ca.readout.lows' : 'ca.readout.highs', shortDay(facts.first.at), shortDay(facts.second.at)));
+    if (facts.confirmedAt) parts.push(i18n.t(`ca.readout.divergenceConfirm.${facts.confirm}`, shortDay(facts.confirmedAt)));
+    if (facts.candlesAgo) parts.push(i18n.plural('ca.readout.candlesAgo', facts.candlesAgo, facts.candlesAgo));
+    return parts.join(', ');
   }
 
   function renderReadouts() {

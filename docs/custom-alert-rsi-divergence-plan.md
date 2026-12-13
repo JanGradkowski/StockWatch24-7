@@ -2,7 +2,7 @@
 
 Date: 2026-12-13
 
-Status: draft, waiting for approval. Nothing is built yet.
+Status: approved 13 December 2026. PR 1 (server) merged as #107; PR 2 (builder) is open and goes out with PR 3.
 
 ## The idea in one paragraph
 
@@ -129,8 +129,9 @@ when later candles arrive, as for every other condition.
 | `messages.properties`, `messages_pl.properties`, `docs/i18n-glossary-pl.md` | English and Polish text. Glossary: regular = klasyczna, hidden = ukryta, exaggerated = przesadzona (to check against Polish trading sites when writing) |
 | Assistant (`custom-alerts/reference.md`, evals) | Short draft-format lines. The Polish prompts are within ~100 characters of the 64,000 budget, so I measure every page first and trim, and I ask you before raising the budget |
 
-Learn popovers get a small drawing of each kind (two lows on price above, two on RSI below), since the
-words alone are hard to picture.
+Each kind gets a small drawing (two lows on price above, two on RSI below), since the words alone are hard to
+picture. PR 2 puts the drawings in the kind tiles themselves rather than in the learn popovers: those are text-only
+and off by default, and the tiles are where the choice is made.
 
 **What does not change:** the RSI divergence bonus inside the candlestick and Elliott wave scores stays as
 it is, because changing it would shift every signal score and past backtest. No database migration is needed,
@@ -247,7 +248,7 @@ chart can't show the divergence yet.
 
 1. **Detection and rule (server):** detector, condition kind, evaluator, caching, notification text, tests,
    real-data check. The builder doesn't offer it yet.
-2. **Builder:** picker card, editor, learn drawings, live reading, client text, template, English and Polish.
+2. **Builder:** picker card, editor, kind drawings, live reading, client text, template, English and Polish.
 3. **Trigger page and assistant:** chart lines and markers, evidence panel, assistant reference and evals.
 
 ## Decisions I made that you can overrule

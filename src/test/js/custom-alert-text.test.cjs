@@ -2,7 +2,7 @@ const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const { JSDOM } = require('jsdom');
-const { StockWatchI18n } = require('./i18n-stub.cjs');
+const { StockWatchI18n, createI18n } = require('./i18n-stub.cjs');
 const source = fs.readFileSync('src/main/resources/static/js/custom-alert-text.js', 'utf8');
 
 const definitions = new Map([
@@ -189,5 +189,68 @@ test('a trade plan reads as a sentence after the rule and as a chip', () => {
   // Directional templates start with a plan on their side; the others without.
   assert.equal(text.fromTemplate('oversold-bounce').exitPlan.side, 'LONG');
   assert.equal(text.fromTemplate('golden-cross').exitPlan, null);
+  dom.window.close();
+});
+
+/** A divergence condition as the builder makes it, with {@code extra} on top. */
+const divergence = extra => ({ id: 'c1', kind: 'DIVERGENCE', negate: false, indicator: { kind: 'INDICATOR', type: 'RSI', parameters: {}, output: 'value' },
+  direction: 'BULLISH', kinds: ['REGULAR'], minCandles: 5, maxCandles: 60, swing: 5, zone: true, confirm: 'TURN', confirmWithin: 10,
+  window: { mode: 'LATEST' }, ...extra });
+
+test('a divergence reads as one sentence: kinds, distance, starting zone and confirmation in brackets, as the server says them', () => {
+  const { dom, text } = load();
+  assert.equal(text.describe(divergence({}), definitions),
+    'Bullish RSI (14) divergence (regular; lows 5–60 candles apart; first low at or below RSI 30; confirmed by the turn within 10 candles)');
+  assert.equal(text.describe(divergence({ indicator: { kind: 'INDICATOR', type: 'RSI', parameters: { period: 9, lower: 25, upper: 75 }, output: 'value' },
+    direction: 'ANY', kinds: ['REGULAR', 'HIDDEN'], minCandles: 3, maxCandles: 120, swing: 4, confirm: 'NONE', window: { mode: 'ANY', candles: 5 } }), definitions),
+  'RSI (9) divergence, bullish or bearish, in the last 5 candles (regular, hidden; lows or highs 3–120 candles apart; swings of 4 candles on each side; '
+    + 'first low at or below RSI 25, first high at or above RSI 75; without confirmation)');
+  assert.equal(text.describe(divergence({ direction: 'BEARISH', kinds: ['HIDDEN'], confirm: 'BREAKOUT', confirmWithin: 1 }), definitions),
+    'Bearish RSI (14) divergence (hidden; highs 5–60 candles apart; confirmed by a breakout within 1 candle)', 'hidden divergences skip the zone');
+  assert.equal(text.describe(divergence({ direction: 'BEARISH', zone: false, window: { mode: 'ANY', candles: 3 } }), definitions),
+    'Bearish RSI (14) divergence in the last 3 candles (regular; highs 5–60 candles apart; confirmed by the turn within 10 candles)');
+  assert.equal(text.describe({ id: 'c1', kind: 'DIVERGENCE', negate: true }, definitions),
+    'Not true: Bullish RSI (14) divergence (regular; lows 5–60 candles apart; first low at or below RSI 30; confirmed by the turn within 10 candles)',
+    'a rule written by hand with only the kind reads with the server\'s defaults');
+  assert.equal(text.conditionIcon(divergence({})), 'divergence');
+  dom.window.close();
+});
+
+test('a divergence in the summary, as a step and as a chip', () => {
+  const { dom, text } = load();
+  const alert = { intervals: ['DAILY'], triggerMode: 'BECOMES_TRUE', definition: { version: 1, match: 'ALL', groups: [{ id: 'g1', match: 'ALL',
+    conditions: [divergence({ window: { mode: 'ANY', candles: 5 } })] }] } };
+  assert.match(text.summary(alert, definitions), /^Checked after every daily candle\. Triggers when bullish RSI \(14\) divergence in the last 5 candles \(regular; /);
+  assert.equal(text.describeStep(divergence({ window: { mode: 'ANY', candles: 5 } }), definitions),
+    'Bullish RSI (14) divergence (regular; lows 5–60 candles apart; first low at or below RSI 30; confirmed by the turn within 10 candles)',
+    'a step counts on one candle, so its window is not named');
+  assert.equal(text.stepCandles(divergence({ step: { candles: 3 } })), 1);
+  const chip = text.chips(alert.definition, definitions).querySelector('.ca-chip');
+  assert.equal(chip.querySelector('.ca-chip-text').title, 'Bullish RSI (14) divergence (regular) · within last 5 candles');
+  assert.ok(chip.classList.contains('ca-chip-divergence'));
+  dom.window.close();
+});
+
+test('a bullish divergence suggests buying, a bearish one selling, either direction neither', () => {
+  const { dom, text } = load();
+  assert.equal(text.expectedMove(divergence({})), 'LONG');
+  assert.equal(text.expectedMove(divergence({ kinds: ['HIDDEN'] })), 'LONG', 'a hidden bullish divergence continues an uptrend');
+  assert.equal(text.expectedMove(divergence({ direction: 'BEARISH' })), 'SHORT');
+  assert.equal(text.expectedMove(divergence({ direction: 'ANY' })), 'MIXED');
+  assert.equal(text.expectedMove(divergence({ negate: true })), null);
+  assert.equal(text.fromTemplate('rsi-divergence').exitPlan.side, 'LONG', 'the template starts with a buy plan');
+  dom.window.close();
+});
+
+test('a divergence reads in Polish with the glossary terms', () => {
+  const dom = new JSDOM('<body></body>', { runScripts: 'outside-only', url: 'https://stockwatch.test/custom-alerts' });
+  dom.window.StockWatchI18n = createI18n('src/main/resources/messages_pl.properties');
+  dom.window.eval(source);
+  const text = dom.window.StockWatchCustomAlerts;
+  assert.equal(text.describe(divergence({ kinds: ['REGULAR', 'EXAGGERATED'] }), definitions),
+    'Dywergencja wzrostowa RSI (14) (klasyczna, przesadzona; dołki w odstępie 5–60 świec; pierwszy dołek przy RSI 30 lub niżej; potwierdzona zwrotem w ciągu 10 świec)');
+  assert.equal(text.describe(divergence({ direction: 'ANY', confirm: 'NONE', window: { mode: 'ANY', candles: 5 } }), definitions),
+    'Dywergencja RSI (14), wzrostowa lub spadkowa, w ostatnich 5 świecach (klasyczna; dołki lub szczyty w odstępie 5–60 świec; '
+    + 'pierwszy dołek przy RSI 30 lub niżej, pierwszy szczyt przy RSI 70 lub wyżej; bez potwierdzenia)');
   dom.window.close();
 });

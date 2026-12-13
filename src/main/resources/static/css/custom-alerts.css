@@ -1233,3 +1233,54 @@ th.ca-col-trade .ca-sort .ca-icon { position: absolute; top: 50%; left: 100%; ma
     .ca-hindsight-table td::before { content: attr(data-label); color: var(--text-soft); text-align: left; }
     .ca-hindsight-table td:last-child { justify-content: flex-end; }
 }
+/* ---- RSI divergence conditions (docs/custom-alert-rsi-divergence-plan.md) ---- */
+.ca-field-full { grid-column: 1 / -1; }
+/* The fields read in order (direction, distance, kinds, zone, confirmation), so no later field fills a gap further up. */
+.ca-condition-body:has(.ca-divergence-kinds) { grid-auto-flow: row; }
+/* The kinds as tiles: the name, a drawing of price above and RSI below at the two lows, and what it suggests. */
+.ca-divergence-kinds { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 8px; }
+.ca-divergence-kind { display: grid; grid-template-columns: auto minmax(0, 1fr); grid-template-areas: "check name" "drawing drawing" "text text";
+    align-items: center; align-content: start; column-gap: 8px; row-gap: 6px; padding: 10px 12px; border: 1px solid var(--glass-border); border-radius: var(--radius-sm);
+    background: var(--surface-soft); cursor: pointer; }
+.ca-divergence-kind > input { grid-area: check; width: 18px; height: 18px; margin: 0; accent-color: var(--primary-color); }
+.ca-divergence-kind > strong { grid-area: name; font-size: var(--fs-md); font-weight: 600; }
+.ca-divergence-kind > .ca-divergence-figure { grid-area: drawing; }
+.ca-divergence-kind > small { grid-area: text; align-self: start; color: var(--text-soft); font-size: var(--fs-sm); line-height: var(--lh-normal); }
+.ca-divergence-kind:hover { border-color: color-mix(in srgb, var(--primary-color) 40%, var(--glass-border)); }
+.ca-divergence-kind:has(input:checked) { border-color: var(--primary-color); background: color-mix(in srgb, var(--primary-color) 7%, var(--surface)); }
+.ca-divergence-kind:has(input:focus-visible) { outline: 2px solid var(--primary-color); outline-offset: 2px; }
+.ca-divergence-figure { display: grid; grid-template-columns: auto 96px; grid-template-rows: 28px 28px; column-gap: 8px; justify-content: start; }
+.ca-divergence-pane { grid-column: 1; align-self: center; color: var(--muted-text); font-size: var(--fs-xs); line-height: 1; }
+.ca-divergence-drawing { grid-column: 2; grid-row: 1 / 3; width: 96px; height: 56px; overflow: visible; }
+.ca-divergence-path { fill: none; stroke: var(--muted-text); stroke-width: 1.5; stroke-linejoin: round; stroke-linecap: round; }
+.ca-divergence-join { stroke: var(--primary-color); stroke-width: 1.8; stroke-linecap: round; }
+.ca-divergence-dot { fill: var(--primary-color); }
+.ca-divergence-divider { stroke: var(--glass-border); stroke-width: 1; stroke-dasharray: 2 3; }
+.ca-divergence-hint { margin: 0; }
+/* A phrase that stays on one line: the number boxes narrow before anything wraps, and long words wrap beside their box. */
+.ca-phrase-tight { flex-wrap: nowrap; min-width: 0; }
+.ca-phrase-tight input[type="number"] { flex: 0 1 76px; min-width: 52px; }
+.ca-phrase-words { flex: 0 1 auto; min-width: 0; color: var(--text-soft); font-size: var(--fs-md); line-height: var(--lh-tight); }
+.ca-phrase-group { display: inline-flex; align-items: center; gap: 8px; white-space: nowrap; }
+.ca-divergence-trend { justify-self: start; padding-left: 0; color: var(--primary-color); font-weight: 600; }
+.ca-field-problem { margin: 0; color: var(--warning); font-size: var(--fs-sm); font-weight: 600; }
+.ca-field-problem[hidden] { display: none; }
+.ca-builder input[aria-invalid="true"] { border-color: var(--warning); }
+/* Settings few people change, folded under "More settings". */
+.ca-more-settings { grid-column: 1 / -1; }
+.ca-more-settings > summary { display: inline-flex; align-items: center; gap: 8px; min-height: 32px; color: var(--text-soft); font-size: var(--fs-sm);
+    font-weight: 600; cursor: pointer; list-style: none; }
+.ca-more-settings > summary::-webkit-details-marker { display: none; }
+.ca-more-settings > summary::after { content: ''; width: 6px; height: 6px; margin-bottom: 3px; border-right: 1.8px solid currentColor;
+    border-bottom: 1.8px solid currentColor; transform: rotate(45deg); transition: transform .15s; }
+.ca-more-settings[open] > summary::after { transform: rotate(-135deg); margin-bottom: -3px; }
+.ca-more-settings > summary:hover { color: var(--text-color); }
+.ca-more-settings > summary:focus-visible { outline: 2px solid var(--primary-color); outline-offset: 2px; border-radius: 2px; }
+.ca-more-settings-body { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: var(--space-4); margin-top: var(--space-2); }
+@media (max-width: 768px) {
+    /* On a phone the kinds stack, each as on a computer: the box and name, the drawing, the words. */
+    .ca-divergence-kinds { grid-template-columns: minmax(0, 1fr); }
+    .ca-more-settings-body { grid-template-columns: minmax(0, 1fr); }
+}
+@media (pointer: coarse) { .ca-more-settings > summary { min-height: 44px; } }
+@media (prefers-reduced-motion: reduce) { .ca-more-settings > summary::after { transition: none; } }

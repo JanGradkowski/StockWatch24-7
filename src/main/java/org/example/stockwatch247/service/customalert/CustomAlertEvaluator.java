@@ -371,18 +371,25 @@ public final class CustomAlertEvaluator {
         return CustomAlertDivergences.find(high, low, close, aligned, condition.settings());
     }
 
-    /** The latest divergence counting on a candle of the window, with both lows and its confirmation as evidence. */
+    /**
+     * The latest divergence counting on a candle of the window, with both lows and its confirmation as evidence. Without
+     * one, how many candles ago the last earlier one counted (none when the loaded candles hold none), for the builder's reading.
+     */
     private static ConditionResult divergence(DivergenceCondition condition, Facts facts, int index) {
         int first = Math.max(0, index - condition.window().span() + 1);
         CustomAlertDivergences.Hit latest = null;
+        CustomAlertDivergences.Hit earlier = null;
         for (CustomAlertDivergences.Hit hit : facts.divergences(condition)) {
             if (hit.at() > index) break;
             if (hit.at() >= first) latest = hit;
+            else earlier = hit;
         }
         Map<String, Object> details = new LinkedHashMap<>();
         if (latest != null) {
             details.putAll(divergenceFacts(latest, facts.candles()));
             details.put("candlesAgo", index - latest.at());
+        } else if (earlier != null) {
+            details.put("lastCandlesAgo", index - earlier.at());
         }
         return new ConditionResult(condition.id(), condition.kind(), latest != null, true, details);
     }
