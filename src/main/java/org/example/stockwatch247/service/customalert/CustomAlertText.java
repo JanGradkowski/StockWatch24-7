@@ -6,6 +6,7 @@ import org.example.stockwatch247.service.chartindicator.ChartIndicatorCatalog;
 import org.example.stockwatch247.service.chartindicator.IndicatorDefinition;
 import org.example.stockwatch247.service.customalert.CustomAlertDefinition.ActivityCondition;
 import org.example.stockwatch247.service.customalert.CustomAlertDefinition.Condition;
+import org.example.stockwatch247.service.customalert.CustomAlertDefinition.DivergenceCondition;
 import org.example.stockwatch247.service.customalert.CustomAlertDefinition.Group;
 import org.example.stockwatch247.service.customalert.CustomAlertDefinition.Operand;
 import org.example.stockwatch247.service.customalert.CustomAlertDefinition.OutlookCondition;
@@ -65,6 +66,7 @@ public final class CustomAlertText {
     static String step(Condition condition, Step step, int index, ChartIndicatorCatalog catalog) {
         String text = switch (condition) {
             case PatternCondition pattern -> patternStep(pattern);
+            case DivergenceCondition divergence -> divergence(divergence, catalog, true);
             default -> describe(condition, catalog);
         };
         // "Not: … on each of" says the reversal holds candle by candle, not that the run as a whole did not happen.
@@ -84,10 +86,54 @@ public final class CustomAlertText {
         String text = switch (condition) {
             case ValueCondition value -> value(value, catalog);
             case PatternCondition pattern -> pattern(pattern);
+            case DivergenceCondition divergence -> divergence(divergence, catalog, false);
             case OutlookCondition outlook -> outlook(outlook);
             case ActivityCondition activity -> activity(activity);
         };
         return condition.negate() ? "Not: " + text : text;
+    }
+
+    /**
+     * "Bullish RSI (14) divergence. Kinds: regular, exaggerated. Lows between 5 and 60 candles apart. First low at or below RSI 30.
+     * Confirmed by the turn within 10 candles." As a step of a sequence it counts on one candle, so no window is named.
+     */
+    private static String divergence(DivergenceCondition condition, ChartIndicatorCatalog catalog, boolean step) {
+        String indicator = indicatorLabel(condition.indicator(), catalog);
+        int window = condition.window().span();
+        String lead = switch (condition.direction()) {
+            case "BULLISH" -> "Bullish " + indicator + " divergence";
+            case "BEARISH" -> "Bearish " + indicator + " divergence";
+            default -> indicator + " divergence, bullish or bearish";
+        };
+        List<String> sentences = new ArrayList<>();
+        sentences.add(!step && window > 1 ? lead + ("ANY".equals(condition.direction()) ? "," : "") + " in the last " + window + " candles."
+                : lead + ".");
+        sentences.add("Kinds: " + condition.kinds().stream().map(kind -> kind.toLowerCase(Locale.ROOT)).collect(Collectors.joining(", ")) + ".");
+        String extremes = switch (condition.direction()) {
+            case "BULLISH" -> "Lows";
+            case "BEARISH" -> "Highs";
+            default -> "Lows or highs";
+        };
+        sentences.add(extremes + " between " + condition.minCandles() + " and " + condition.maxCandles() + " candles apart.");
+        if (condition.swing() != CustomAlertDefinition.DEFAULT_DIVERGENCE_SWING) {
+            sentences.add("Swings: " + condition.swing() + " candles on each side.");
+        }
+        var settings = condition.settings();
+        if (condition.zone() && !List.of("HIDDEN").equals(condition.kinds()) && settings.lowerZone() != null) {
+            String low = number(settings.lowerZone());
+            String high = number(settings.upperZone());
+            sentences.add(switch (condition.direction()) {
+                case "BULLISH" -> "First low at or below RSI " + low + ".";
+                case "BEARISH" -> "First high at or above RSI " + high + ".";
+                default -> "First low at or below RSI " + low + ", first high at or above RSI " + high + ".";
+            });
+        }
+        sentences.add(switch (condition.confirm()) {
+            case "TURN" -> "Confirmed by the turn within " + condition.confirmWithin() + " candles.";
+            case "BREAKOUT" -> "Confirmed by a breakout within " + condition.confirmWithin() + " candles.";
+            default -> "Without confirmation.";
+        });
+        return String.join(" ", sentences);
     }
 
     private static String value(ValueCondition condition, ChartIndicatorCatalog catalog) {

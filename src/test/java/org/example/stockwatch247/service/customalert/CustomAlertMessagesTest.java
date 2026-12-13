@@ -52,4 +52,41 @@ class CustomAlertMessagesTest {
         assertThat(ServerMessages.translateLines("- Step 2, within 3 candles: Bullish candlestick pattern confirmed.", AppLanguage.PL.locale()))
                 .isEqualTo("- Krok 2, w ciągu 3 świec: Wzrostowa formacja świecowa potwierdzona.");
     }
+
+    @Test
+    void divergenceRulesAndTriggerLinesReadInPolish() {
+        var pl = AppLanguage.PL.locale();
+        assertThat(ServerMessages.translateLines("- Bullish RSI (14) divergence. Kinds: regular. Lows between 5 and 60 candles apart. "
+                + "First low at or below RSI 30. Confirmed by the turn within 10 candles.", pl))
+                .isEqualTo("- Dywergencja wzrostowa RSI (14). Rodzaje: klasyczna. Dołki w odstępie od 5 do 60 świec. "
+                        + "Pierwszy dołek przy RSI 30 lub niżej. Potwierdzona zwrotem w ciągu 10 świec.");
+        assertThat(ServerMessages.translateLines("- Not: RSI (9) divergence, bullish or bearish, in the last 5 candles. "
+                + "Kinds: regular, hidden, exaggerated. Lows or highs between 3 and 120 candles apart. Swings: 4 candles on each side. "
+                + "First low at or below RSI 25, first high at or above RSI 75. Without confirmation.", pl))
+                .isEqualTo("- Nie: Dywergencja RSI (9), wzrostowa lub spadkowa, w ostatnich 5 świecach. "
+                        + "Rodzaje: klasyczna, ukryta, przesadzona. Dołki lub szczyty w odstępie od 3 do 120 świec. Punkty zwrotne wyznaczane z 4 świec po każdej stronie. "
+                        + "Pierwszy dołek przy RSI 25 lub niżej, pierwszy szczyt przy RSI 75 lub wyżej. Bez potwierdzenia.");
+        for (String line : List.of("- Step 1: Bearish RSI (14) divergence. Kinds: hidden. Highs between 5 and 60 candles apart. "
+                        + "First high at or above RSI 70. Confirmed by a breakout within 10 candles.",
+                "- Bearish RSI (14) divergence in the last 3 candles. Kinds: exaggerated. Highs between 5 and 60 candles apart. Without confirmation.",
+                "- Bullish RSI (14) divergence in the last 3 candles. Kinds: regular. Lows between 5 and 60 candles apart. Without confirmation.",
+                "A divergence is read from the RSI.", "Choose at least one kind of divergence.",
+                "Choose regular, hidden or exaggerated divergences.", "The shortest distance between the lows must be below the longest.",
+                "Choose at most 120 candles between the two lows.", "Choose at least 2 candles between the two lows.",
+                "Choose a swing of 2 to 10 candles.", "Choose how the divergence is confirmed.", "Choose 1 to 30 candles for the confirmation.",
+                "A divergence reads the RSI of the alert's own candles.", "A divergence reads the RSI line itself, not its average.",
+                "A divergence step can't be reversed.")) {
+            String polish = ServerMessages.translateLines(line, pl);
+            assertThat(polish).as(line).isNotEqualTo(line).doesNotContain("divergence").doesNotContain("candles");
+        }
+        assertThat(ServerMessages.translateLines("""
+                Bearish hidden divergence
+                Highs: 182.5 on 3 Mar 2026, then 179.25 on 2 Apr 2026
+                RSI: 71.2, then 74.8
+                Confirmed on 7 Apr 2026: close below 175.1""", pl)).isEqualTo("""
+                Dywergencja spadkowa ukryta
+                Szczyty: 182,5 (3 mar 2026), potem 179,25 (2 kwi 2026)
+                RSI: 71,2, potem 74,8
+                Potwierdzenie 7 kwi 2026: zamknięcie poniżej 175,1""");
+    }
 }

@@ -234,6 +234,8 @@ public class CustomAlertFactsLoader {
         private final Map<String, List<ActivityHit>> activity = new HashMap<>();
         private final Map<Long, java.util.Optional<OutlookFact>> outlookByOwner = new HashMap<>();
         private final Map<Object, List<PatternHit>> patterns = new HashMap<>();
+        /** Divergences by RSI and settings, shared by every alert on the stock with the same ones. */
+        private final Map<List<Object>, List<CustomAlertDivergences.Hit>> divergences = new HashMap<>();
         /** How many recent candles candlestick detection covers: a scheduled check needs its windows, a preview its replay. */
         private int patternCandles = CustomAlertDefinition.MAX_WINDOW_CANDLES * 3;
         private boolean remember;
@@ -310,6 +312,7 @@ public class CustomAlertFactsLoader {
                         if (value.compare() != null && !"VALUE".equals(value.compare().kind())) series(value.compare());
                     }
                     case CustomAlertDefinition.PatternCondition pattern -> patterns(pattern.family(), owner);
+                    case CustomAlertDefinition.DivergenceCondition divergence -> divergences(divergence);
                     case CustomAlertDefinition.OutlookCondition ignored -> outlook(owner);
                     case CustomAlertDefinition.ActivityCondition activity -> activity(activity.source());
                     default -> { }
@@ -446,6 +449,21 @@ public class CustomAlertFactsLoader {
             });
         }
 
+        /** The divergences a condition finds in these candles, worked out once per RSI and settings. */
+        List<CustomAlertDivergences.Hit> divergences(CustomAlertDefinition.DivergenceCondition condition) {
+            List<Object> key = List.of(condition.indicator().seriesKey(), condition.settings());
+            List<CustomAlertDivergences.Hit> known = divergences.get(key);
+            if (known != null) return known;
+            // Not computed inside computeIfAbsent: reading the RSI may add to the series map.
+            double[] oscillator = series(condition.indicator());
+            List<CustomAlertDivergences.Hit> found;
+            try (var stage = org.example.stockwatch247.service.CheckTimings.enter("custom alerts: divergences")) {
+                found = CustomAlertEvaluator.divergences(series, oscillator, condition);
+            }
+            divergences.put(key, found);
+            return found;
+        }
+
         /** The highest high and lowest low stored before the first loaded candle, read once (see {@link #earlierRange}). */
         private double[] earlier;
 
@@ -503,6 +521,10 @@ public class CustomAlertFactsLoader {
 
                 @Override public List<PatternHit> patterns(PatternCondition condition) {
                     return data.patterns(condition.family(), owner);
+                }
+
+                @Override public List<CustomAlertDivergences.Hit> divergences(CustomAlertDefinition.DivergenceCondition condition) {
+                    return data.divergences(condition);
                 }
 
                 @Override public boolean stillValid(PatternHit hit, int index) {

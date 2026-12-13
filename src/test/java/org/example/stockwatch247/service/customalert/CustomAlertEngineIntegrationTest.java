@@ -505,4 +505,47 @@ class CustomAlertEngineIntegrationTest {
         assertThat(jdbc.queryForObject(revision, Integer.class, patterns))
                 .as("written as the builder writes it, so saving it unchanged is no change").isEqualTo(before + 1);
     }
+
+    @Test
+    void aStoredDivergenceRuleTriggersOnTheTurnAndKeepsBothLows() {
+        User owner = user();
+        String symbol = stock("EQUITY");
+        long list = watchlist(owner, "Divergences", symbol);
+        // A rise, a fast fall to 100 (RSI 26), a bounce, then a choppy slide to a lower 98 with a higher RSI (35).
+        List<Double> closes = new java.util.ArrayList<>();
+        for (int step = 0; step <= 30; step++) closes.add(100.0 + step);
+        for (int step = 1; step <= 6; step++) closes.add(130.0 - 5 * step);
+        for (int step = 1; step <= 6; step++) closes.add(100.0 + 2 * step);
+        double price = 112;
+        for (int step = 1; step <= 13; step++) {
+            closes.add(price -= 2);
+            if (step < 13) closes.add(price += 1);
+        }
+        candles(List.of(symbol), closes.stream().mapToDouble(Double::doubleValue).toArray());
+        LocalDate firstLow = LocalDate.of(2026, 1, 5).plusWeeks(7).plusDays(1);
+        String rule = """
+                {"version":1,"match":"ALL","groups":[{"id":"g1","match":"ALL","conditions":[{"id":"c1","kind":"DIVERGENCE"}]}]}
+                """;
+        var alert = alerts.create(owner, command("Bullish divergence", rule, "BECOMES_TRUE", 0, list, false));
+        engine.establishBaselines();
+        assertThat(alerts.states(owner, alert.id())).extracting(CustomAlertService.StockStateView::state).containsExactly("NOT_MATCHING");
+
+        candles(List.of(symbol), 101);
+        assertThat(engine.evaluate(symbol, TimeInterval.DAILY, null).triggered()).as("the close above the second low's high").isEqualTo(1);
+        candles(List.of(symbol), 102);
+        assertThat(engine.evaluate(symbol, TimeInterval.DAILY, null).triggered()).isZero();
+
+        long event = jdbc.queryForObject("select min(id) from custom_alert_events where alert_id = ?", Long.class, alert.id());
+        var trigger = alerts.trigger(owner, event);
+        var found = trigger.evidence().path("conditions").get(0).path("facts");
+        assertThat(found.path("type").asString()).isEqualTo("REGULAR");
+        assertThat(found.path("first").path("price").asDouble()).isEqualTo(99.0);
+        assertThat(found.path("first").path("at").asLong()).isEqualTo(firstLow.atStartOfDay(ZoneOffset.UTC).toEpochSecond());
+        assertThat(found.path("first").path("rsi").asDouble()).isBetween(26.0, 27.0);
+        assertThat(found.path("second").path("price").asDouble()).isEqualTo(97.0);
+        assertThat(found.path("second").path("rsi").asDouble()).isBetween(35.0, 36.0);
+        assertThat(found.path("level").asDouble()).isEqualTo(99.0);
+        assertThat(trigger.ruleText()).isEqualTo("- Bullish RSI (14) divergence. Kinds: regular. Lows between 5 and 60 candles apart. "
+                + "First low at or below RSI 30. Confirmed by the turn within 10 candles.");
+    }
 }

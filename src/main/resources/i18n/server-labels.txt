@@ -5829,6 +5829,100 @@ pl: Tylko potwierdzone formacje.
 en: Stop not breached.
 pl: Poziom stop loss nie został przekroczony.
 
+# Divergence conditions (CustomAlertText.divergence) and their lines in trigger emails (CustomAlertEngine.divergenceLines).
+en: Bullish {0} divergence.
+pl: Dywergencja wzrostowa {0}.
+
+en: Bearish {0} divergence.
+pl: Dywergencja spadkowa {0}.
+
+en: {0} divergence, bullish or bearish.
+pl: Dywergencja {0}, wzrostowa lub spadkowa.
+
+en: Bullish {0} divergence in the last {1} candles.
+pl: Dywergencja wzrostowa {0} w ostatnich {1} świecach.
+
+en: Bearish {0} divergence in the last {1} candles.
+pl: Dywergencja spadkowa {0} w ostatnich {1} świecach.
+
+en: {0} divergence, bullish or bearish, in the last {1} candles.
+pl: Dywergencja {0}, wzrostowa lub spadkowa, w ostatnich {1} świecach.
+
+en: Kinds: {0}.
+pl: Rodzaje: {0}.
+
+en: regular
+pl: klasyczna
+
+en: hidden
+pl: ukryta
+
+en: exaggerated
+pl: przesadzona
+
+en: Lows between {0} and {1} candles apart.
+pl: Dołki w odstępie od {0} do {1} świec.
+
+en: Highs between {0} and {1} candles apart.
+pl: Szczyty w odstępie od {0} do {1} świec.
+
+en: Lows or highs between {0} and {1} candles apart.
+pl: Dołki lub szczyty w odstępie od {0} do {1} świec.
+
+en: Swings: {0} candles on each side.
+pl: Punkty zwrotne wyznaczane z {0} świec po każdej stronie.
+
+en: First low at or below RSI {0}.
+pl: Pierwszy dołek przy RSI {0} lub niżej.
+
+en: First high at or above RSI {0}.
+pl: Pierwszy szczyt przy RSI {0} lub wyżej.
+
+en: First low at or below RSI {0}, first high at or above RSI {1}.
+pl: Pierwszy dołek przy RSI {0} lub niżej, pierwszy szczyt przy RSI {1} lub wyżej.
+
+en: Confirmed by the turn within {0} candles.
+pl: Potwierdzona zwrotem w ciągu {0} świec.
+
+en: Confirmed by a breakout within {0} candles.
+pl: Potwierdzona wybiciem w ciągu {0} świec.
+
+en: Without confirmation.
+pl: Bez potwierdzenia.
+
+en: Bullish regular divergence
+pl: Dywergencja wzrostowa klasyczna
+
+en: Bullish hidden divergence
+pl: Dywergencja wzrostowa ukryta
+
+en: Bullish exaggerated divergence
+pl: Dywergencja wzrostowa przesadzona
+
+en: Bearish regular divergence
+pl: Dywergencja spadkowa klasyczna
+
+en: Bearish hidden divergence
+pl: Dywergencja spadkowa ukryta
+
+en: Bearish exaggerated divergence
+pl: Dywergencja spadkowa przesadzona
+
+en: Lows: {0} on {1}, then {2} on {3}
+pl: Dołki: {0} ({1}), potem {2} ({3})
+
+en: Highs: {0} on {1}, then {2} on {3}
+pl: Szczyty: {0} ({1}), potem {2} ({3})
+
+en: RSI: {0}, then {1}
+pl: RSI: {0}, potem {1}
+
+en: Confirmed on {0}: close above {1}
+pl: Potwierdzenie {0}: zamknięcie powyżej {1}
+
+en: Confirmed on {0}: close below {1}
+pl: Potwierdzenie {0}: zamknięcie poniżej {1}
+
 en: Wave II end
 pl: Koniec fali II
 
