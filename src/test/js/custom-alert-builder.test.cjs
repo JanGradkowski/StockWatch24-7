@@ -374,3 +374,154 @@ test('the stop and target can be changed, and stops past the interval limit are 
     target: { kind: 'REWARD_RISK', multiple: 2 } });
   page.dom.window.close();
 });
+
+/** Adds a condition from the picker. */
+const pickCondition = (page, key) => {
+  page.doc.querySelector('[data-ca-add-condition]').click();
+  page.doc.querySelector(`dialog.ca-picker[open] .ca-picker-${key}`).click();
+};
+const choose = (page, select, value) => {
+  select.value = value;
+  select.dispatchEvent(new page.window.Event('change'));
+};
+const tick = (page, box, checked) => {
+  box.checked = checked;
+  box.dispatchEvent(new page.window.Event('change'));
+};
+
+test('RSI divergence starts with the agreed defaults and reads as a sentence', async () => {
+  const page = await builder('');
+  pickCondition(page, 'divergence');
+  const card = page.cards(page.groups()[0])[0];
+  assert.equal(card.querySelector('.ca-kind').textContent, 'RSI divergence');
+  assert.deepEqual(page.sentences(), [['Bullish RSI (14) divergence (regular; lows 5–60 candles apart; first low at or below RSI 30; '
+    + 'confirmed by the turn within 10 candles)']]);
+  assert.equal(page.field(card, 'RSI length').querySelector('input').value, '14');
+  assert.equal(page.field(card, 'Direction').querySelector('select').value, 'BULLISH');
+  const tiles = [...card.querySelectorAll('.ca-divergence-kind')];
+  assert.deepEqual(tiles.map(tile => [tile.querySelector('strong').textContent, tile.querySelector('input').checked]),
+    [['Regular', true], ['Hidden', false], ['Exaggerated', false]]);
+  assert.equal(tiles[0].querySelector('input').getAttribute('aria-describedby'), tiles[0].querySelector('small').id, 'the words describe the box');
+  assert.equal(tiles[0].querySelectorAll('svg circle').length, 4, 'two lows on price and two on RSI');
+  assert.deepEqual([...page.field(card, 'Distance between the lows').querySelectorAll('input')].map(input => input.value), ['5', '60']);
+  assert.equal(page.field(card, 'Starting zone').querySelector('input[type="checkbox"]').checked, true);
+  assert.equal(page.field(card, 'Starting zone').querySelector('input[type="number"]').value, '30');
+  const confirmation = page.field(card, 'Confirmation');
+  assert.equal(confirmation.querySelector('select').value, 'TURN');
+  assert.equal(confirmation.querySelector('input').value, '10');
+  assert.deepEqual([...page.field(card, 'When').querySelector('select').options].map(option => option.value), ['LATEST', 'ANY'],
+    'a divergence happens on one candle, so "on each of the last N" is not offered');
+  assert.equal(card.querySelector('.ca-more-settings').open, false);
+  assert.match(page.summary(), /Triggers when bullish RSI \(14\) divergence \(regular; /);
+  page.dom.window.close();
+});
+
+test('the last kind stays ticked; with only hidden the zone is skipped and a trend check can be added to the group', async () => {
+  const page = await builder('');
+  pickCondition(page, 'divergence');
+  const card = () => page.cards(page.groups()[0])[0];
+  const box = kind => card().querySelector(`[data-kind="${kind}"] input`);
+  tick(page, box('REGULAR'), false);
+  assert.equal(box('REGULAR').checked, true, 'a divergence is always of some kind');
+  tick(page, box('HIDDEN'), true);
+  assert.equal(page.doc.activeElement, box('HIDDEN'), 'the keyboard stays on the tile after the card is redrawn');
+  assert.match(page.field(card(), 'Starting zone').textContent, /Hidden divergences skip this check\./);
+  tick(page, box('REGULAR'), false);
+  assert.match(page.sentences()[0][0], /^Bullish RSI \(14\) divergence \(hidden; lows 5–60 candles apart; confirmed by the turn/);
+  const zone = page.field(card(), 'Starting zone');
+  assert.equal(zone.querySelector('input'), null, 'nothing to set for hidden divergences');
+  assert.match(zone.textContent, /happen in trends/);
+  page.button(zone, 'Add a trend check: close above SMA (200)').click();
+  assert.deepEqual(page.sentences()[0].length, 2);
+  assert.match(page.sentences()[0][1], /^Close price is above Simple Moving Average \(200\)$/, 'SMA (200) with the full catalog');
+  assert.equal(page.button(page.field(card(), 'Starting zone'), 'Add a trend check: close above SMA (200)'), undefined, 'offered once');
+  assert.match(page.field(card(), 'Starting zone').textContent, /already checks the trend/);
+  page.dom.window.close();
+});
+
+test('the direction turns the lows into highs; distances in the wrong order are flagged; "Don\'t wait" has no candles to wait', async () => {
+  const page = await builder('');
+  pickCondition(page, 'divergence');
+  const card = () => page.cards(page.groups()[0])[0];
+  const priceDots = () => [...card().querySelectorAll('[data-kind="REGULAR"] svg circle')].slice(0, 2).map(dot => Number(dot.getAttribute('cy')));
+  const [firstLow, secondLow] = priceDots();
+  assert.ok(secondLow > firstLow, 'bullish regular: a lower low on price');
+  choose(page, page.field(card(), 'Direction').querySelector('select'), 'BEARISH');
+  assert.equal(page.doc.activeElement, page.field(card(), 'Direction').querySelector('select'));
+  const [firstHigh, secondHigh] = priceDots();
+  assert.ok(secondHigh < firstHigh, 'bearish regular: a higher high on price');
+  assert.match(card().querySelector('[data-kind="REGULAR"] small').textContent, /^Price makes a higher high, RSI a lower high\./);
+  const level = page.field(card(), 'Starting zone').querySelector('input[type="number"]');
+  assert.deepEqual([level.getAttribute('aria-label'), level.value], ['Overbought level', '70']);
+  assert.match(page.sentences()[0][0], /^Bearish RSI \(14\) divergence \(regular; highs 5–60 candles apart; first high at or above RSI 70; /);
+
+  const [from, to] = page.field(card(), 'Distance between the highs').querySelectorAll('input');
+  page.type(from, 70);
+  const problem = card().querySelector('.ca-field-problem');
+  assert.deepEqual([problem.hidden, problem.textContent, to.getAttribute('aria-invalid')], [false, 'The first number must be below the second.', 'true']);
+  page.type(from, 10);
+  assert.equal(problem.hidden, true);
+
+  choose(page, page.field(card(), 'Confirmation').querySelector('select'), 'NONE');
+  assert.equal(page.field(card(), 'Confirmation').querySelector('input'), null);
+  assert.match(page.field(card(), 'Confirmation').textContent, /Triggers as soon as the candle of the second low or high closes/);
+  assert.match(page.sentences()[0][0], /; without confirmation\)$/);
+
+  page.type(page.field(card(), 'RSI length').querySelector('input'), 9);
+  assert.match(page.sentences()[0][0], /^Bearish RSI \(9\) divergence/);
+  page.type(page.field(card(), 'RSI length').querySelector('input'), 14);
+  assert.match(page.summary(), /bearish RSI \(14\) divergence/);
+  page.dom.window.close();
+});
+
+test('a divergence can be a step of a sequence, but not a reversed one', async () => {
+  const page = await builder('');
+  pickCondition(page, 'rsi');
+  pickCondition(page, 'divergence');
+  page.button(page.groups()[0].querySelector('.ca-group-header'), 'In order').click();
+  const step = page.cards(page.groups()[0])[1];
+  assert.match(page.sentences()[0][1], /^Bullish RSI \(14\) divergence \(regular;/);
+  assert.equal(page.field(step, 'When'), undefined, 'a step has no window of its own');
+  assert.match(step.textContent, /As a step, it counts on the candle that confirms it\./);
+  assert.equal(page.button(step, 'Reverse condition'), undefined);
+  assert.match(page.summary(), /then within 5 candles bullish RSI \(14\) divergence/);
+  page.dom.window.close();
+});
+
+test('the live reading names both lows and the turn, or when the last divergence was', async () => {
+  const page = await builder('');
+  const day = (month, date) => Date.UTC(2026, month - 1, date, 12) / 1000;
+  let facts = { bullish: true, type: 'REGULAR', first: { at: day(3, 3), price: 50, rsi: 27.4 }, second: { at: day(4, 2), price: 48.1, rsi: 34.9 },
+    at: day(4, 7), confirm: 'TURN', confirmedAt: day(4, 7), level: 49.2, candlesAgo: 2 };
+  const fetch = page.window.fetch;
+  page.window.fetch = async (url, options) => {
+    if (!url.includes('/preview')) return fetch(url, options);
+    const ids = JSON.parse(options.body).definition.groups.flatMap(group => group.conditions.map(condition => condition.id));
+    const value = { available: true, applicable: true, matched: Boolean(facts.first), symbol: 'AAPL', matchedConditions: 1, totalConditions: 1,
+      latestCandle: day(4, 9), latestClose: 52, history: [], replayedCandles: 500, coverage: null, groups: [],
+      conditions: ids.map(id => ({ id, kind: 'DIVERGENCE', passed: Boolean(facts.first), applicable: true, facts })) };
+    return { ok: true, status: 200, json: async () => JSON.parse(JSON.stringify(value)) };
+  };
+  pickCondition(page, 'divergence');
+  const reading = () => page.cards(page.groups()[0])[0].querySelector('.ca-readout');
+  const wait = () => new Promise(resolve => setTimeout(resolve, 700));
+  await wait();
+  assert.deepEqual([reading().querySelector('strong').textContent, reading().querySelector('span').textContent],
+    ['Met', 'lows Mar 3 → Apr 2, turn on Apr 7, 2 candles ago']);
+
+  const card = page.cards(page.groups()[0])[0];
+  choose(page, page.field(card, 'Direction').querySelector('select'), 'ANY');
+  facts = { ...facts, bullish: false, first: { ...facts.first }, second: { ...facts.second }, confirm: 'BREAKOUT', candlesAgo: 0 };
+  await wait();
+  assert.equal(reading().querySelector('span').textContent, 'bearish, highs Mar 3 → Apr 2, breakout on Apr 7', 'either direction: which one it was');
+
+  facts = { lastCandlesAgo: 34 };
+  page.type(page.field(page.cards(page.groups()[0])[0], 'RSI length').querySelector('input'), 9);
+  await wait();
+  assert.deepEqual([reading().querySelector('strong').textContent, reading().querySelector('span').textContent], ['Not met', 'last one 34 candles ago']);
+  facts = {};
+  page.type(page.field(page.cards(page.groups()[0])[0], 'RSI length').querySelector('input'), 10);
+  await wait();
+  assert.equal(reading().querySelector('span').textContent, 'none in the history checked');
+  page.dom.window.close();
+});

@@ -828,6 +828,9 @@ class CustomAlertEvaluatorTest {
         var recent = rule(single(divergence("\"window\":{\"mode\":\"ANY\",\"candles\":3}")));
         assertThat(matches(recent, facts)).containsExactly(W + 12, W + 13);
         assertThat(CustomAlertEvaluator.evaluate(recent, facts, W + 13).conditions().getFirst().facts()).containsEntry("candlesAgo", 1);
+        assertThat(CustomAlertEvaluator.evaluate(rule, facts, W + 13).conditions().getFirst().facts())
+                .as("unmet: only how long ago the last one was, for the builder's reading").isEqualTo(Map.of("lastCandlesAgo", 1));
+        assertThat(CustomAlertEvaluator.evaluate(rule, facts, W + 11).conditions().getFirst().facts()).as("none so far").isEmpty();
 
         var none = rule(single(divergence("\"negate\":true")));
         assertThat(CustomAlertEvaluator.evaluate(none, facts, W + 12).matched()).isFalse();

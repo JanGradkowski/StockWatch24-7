@@ -76,7 +76,9 @@
     grip: 'M9 6h.01M15 6h.01M9 12h.01M15 12h.01M9 18h.01M15 18h.01',
     edit: 'M4 20h4L19 9l-4-4L4 16zM14 6l4 4',
     undo: 'M9 14L4 9l5-5M4 9h10a6 6 0 0 1 0 12h-3',
-    info: 'M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM12 11v5M12 8h.01'
+    info: 'M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM12 11v5M12 8h.01',
+    // Price falling to a lower low above, the oscillator rising to a higher low below.
+    divergence: 'M3 3l5 5 4-3 5 5 4-2M3 14l5 5 4-3 5 2 4-3'
   };
   /** An inline SVG icon; decorative unless given a label. */
   function icon(name, className = 'ca-icon') {
@@ -90,9 +92,10 @@
     svg.append(path);
     return svg;
   }
-  /** The icon naming a condition's kind: an indicator or price line, a pattern, the outlook, insiders or Congress. */
+  /** The icon naming a condition's kind: an indicator or price line, a pattern, a divergence, the outlook, insiders or Congress. */
   const conditionIcon = condition => condition.kind === 'VALUE' ? (condition.subject?.kind === 'PRICE' ? 'price' : 'indicator')
-    : condition.kind === 'PATTERN' ? 'pattern' : condition.kind === 'OUTLOOK' ? 'outlook' : condition.kind === 'CONGRESS' ? 'congress' : 'insider';
+    : condition.kind === 'PATTERN' ? 'pattern' : condition.kind === 'DIVERGENCE' ? 'divergence' : condition.kind === 'OUTLOOK' ? 'outlook'
+      : condition.kind === 'CONGRESS' ? 'congress' : 'insider';
 
   function catalog() {
     if (!catalogRequest) {
@@ -225,6 +228,52 @@
     return details.length ? ` (${details.join('; ')})` : '';
   }
 
+  const RSI = { kind: 'INDICATOR', type: 'RSI', parameters: {}, output: 'value' };
+  /** The RSI a divergence is read from (RSI (14) of the close when the rule names none). */
+  const divergenceIndicator = condition => condition.indicator || RSI;
+
+  /** The RSI levels a divergence starts from: the indicator's own lower and upper settings, 30 and 70 by default. */
+  function divergenceZones(condition, definitions) {
+    const parameters = divergenceIndicator(condition).parameters || {};
+    const inputs = definitions?.get?.('RSI')?.inputs || [];
+    const fallback = (key, value) => inputs.find(input => input.key === key)?.defaultValue ?? value;
+    return { lower: parameters.lower ?? fallback('lower', 30), upper: parameters.upper ?? fallback('upper', 70) };
+  }
+
+  /** "Bullish RSI (14) divergence", "RSI (9) divergence, bullish or bearish". */
+  const divergenceLead = (condition, definitions) =>
+    i18n.t(`ca.divergence.lead.${condition.direction || 'BULLISH'}`, operandLabel(divergenceIndicator(condition), definitions));
+
+  /**
+   * The kinds, how far apart the lows are, the swing when changed, the starting zone (not for hidden divergences, which
+   * happen in trends) and the confirmation, in brackets after the divergence. The same parts as the server's rule text.
+   */
+  function divergenceDetails(condition, definitions) {
+    const direction = condition.direction || 'BULLISH';
+    const kinds = condition.kinds?.length ? condition.kinds : ['REGULAR'];
+    const details = [kinds.map(kind => i18n.t(`ca.divergence.kind.${kind}`)).join(', '),
+      i18n.t(`ca.divergence.apart.${direction}`, condition.minCandles ?? 5, condition.maxCandles ?? 60)];
+    if ((condition.swing ?? 5) !== 5) details.push(i18n.t('ca.divergence.swing', condition.swing));
+    if (condition.zone !== false && kinds.some(kind => kind !== 'HIDDEN')) {
+      const zones = divergenceZones(condition, definitions);
+      details.push(direction === 'BEARISH' ? i18n.t('ca.divergence.zone.BEARISH', number(zones.upper))
+        : i18n.t(`ca.divergence.zone.${direction}`, number(zones.lower), number(zones.upper)));
+    }
+    const confirm = condition.confirm || 'TURN';
+    const within = condition.confirmWithin ?? 10;
+    details.push(confirm === 'NONE' ? i18n.t('ca.divergence.confirm.NONE') : i18n.plural(`ca.divergence.confirm.${confirm}`, within, within));
+    return ` (${details.join('; ')})`;
+  }
+
+  /** A divergence as a sentence; a step of a sequence counts on one candle, so it has no window of its own. */
+  function divergenceSentence(condition, definitions, step = false) {
+    const lead = divergenceLead(condition, definitions);
+    const window = condition.window?.mode === 'ANY' ? condition.window.candles || 1 : 1;
+    const text = !step && window > 1
+      ? i18n.t(condition.direction === 'ANY' ? 'ca.divergence.recentAfterComma' : 'ca.divergence.recent', lead, window) : lead;
+    return text + divergenceDetails(condition, definitions);
+  }
+
   function activitySentence(condition) {
     return i18n.t(`ca.activity.${condition.kind}.${condition.transaction}`, condition.days) + activityDetails(condition);
   }
@@ -259,6 +308,10 @@
         const family = i18n.t(`ca.pattern.family.${condition.family}.${condition.direction || 'ANY'}`);
         return [family + patternDetails(condition), i18n.plural(confirmed ? 'ca.when.confirmed' : 'ca.when.within', candles, candles)];
       }
+      case 'DIVERGENCE': {
+        const kinds = (condition.kinds?.length ? condition.kinds : ['REGULAR']).map(kind => i18n.t(`ca.divergence.kind.${kind}`)).join(', ');
+        return [`${divergenceLead(condition, definitions)} (${kinds})`, window.mode === 'ANY' && candles > 1 ? i18n.plural('ca.when.within', candles, candles) : null];
+      }
       case 'INSIDER': case 'CONGRESS':
         return [i18n.t(`ca.activity.short.${condition.kind}.${condition.transaction}`) + activityDetails(condition), i18n.plural('ca.when.days', condition.days, condition.days)];
       default: return [describe(condition, definitions), null];
@@ -271,6 +324,7 @@
     switch (condition.kind) {
       case 'VALUE': text = valueSentence(condition, definitions); break;
       case 'PATTERN': text = patternSentence(condition); break;
+      case 'DIVERGENCE': text = divergenceSentence(condition, definitions); break;
       case 'OUTLOOK': text = i18n.t(`ca.outlook.${condition.direction}.${condition.strength}`); break;
       case 'INSIDER': case 'CONGRESS': text = activitySentence(condition); break;
       default: text = '';
@@ -280,7 +334,9 @@
 
   /** The condition of a sequence step, read on one candle (the step's own timing is said elsewhere). */
   function stepCondition(condition, definitions) {
-    return condition.kind === 'PATTERN' ? patternSentence(condition, true) : describe({ ...condition, window: { mode: 'LATEST' } }, definitions);
+    return condition.kind === 'PATTERN' ? patternSentence(condition, true)
+      : condition.kind === 'DIVERGENCE' ? divergenceSentence(condition, definitions, true)
+        : describe({ ...condition, window: { mode: 'LATEST' } }, definitions);
   }
 
   /** How many candles in a row a step must hold: only indicator and price tests that do not count candles themselves. */
@@ -614,8 +670,8 @@
     return control;
   }
 
-  const toneOf = condition =>condition.kind === 'VALUE' ? 'value' : condition.kind === 'PATTERN' ? 'pattern'
-    : condition.kind === 'OUTLOOK' ? 'outlook' : 'activity';
+  const toneOf = condition => condition.kind === 'VALUE' ? 'value' : condition.kind === 'PATTERN' ? 'pattern'
+    : condition.kind === 'DIVERGENCE' ? 'divergence' : condition.kind === 'OUTLOOK' ? 'outlook' : 'activity';
 
   /** A sequence step as a chip: "RSI (14) is below 30 · 5 in a row", "RSI (14) is above 30 · within 3". */
   function stepChip(condition, index, definitions) {
@@ -713,6 +769,8 @@
     window: { mode: 'LATEST' } });
   const recovered = id => condition(id, { kind: 'VALUE', subject: indicator('RSI', { period: 14 }, 'value'), operator: 'ABOVE', compare: value(30),
     window: { mode: 'LATEST' } });
+  const bullishDivergence = id => condition(id, { kind: 'DIVERGENCE', indicator: indicator('RSI', { period: 14 }, 'value'), direction: 'BULLISH',
+    kinds: ['REGULAR'], minCandles: 5, maxCandles: 60, swing: 5, zone: true, confirm: 'TURN', confirmWithin: 10, window: { mode: 'LATEST' } });
   const bullishCandle = (id, candles) => condition(id, { kind: 'PATTERN', family: 'CANDLESTICK', status: 'CONFIRMED', direction: 'BULLISH',
     patterns: [], window: { mode: 'ANY', candles } });
 
@@ -723,6 +781,8 @@
         window: { mode: 'ANY', candles: 5 } }),
       condition('c2', { kind: 'PATTERN', family: 'CANDLESTICK', status: 'CONFIRMED', direction: 'BULLISH', patterns: [],
         window: { mode: 'ANY', candles: 5 } })) },
+    // Price makes a lower low from oversold while RSI makes a higher low, and a candle then closes above the second low's high.
+    { id: 'rsi-divergence', intervals: ['DAILY'], triggerMode: 'BECOMES_TRUE', definition: rule(bullishDivergence('c1')) },
     { id: 'golden-cross', intervals: ['DAILY'], triggerMode: 'BECOMES_TRUE', definition: rule(
       condition('c1', { kind: 'VALUE', subject: indicator('EMA', { period: 50 }, 'value'), operator: 'CROSSES_ABOVE',
         compare: indicator('EMA', { period: 200 }, 'value'), window: { mode: 'ANY', candles: 3 } }),
@@ -767,7 +827,7 @@
    * Templates that look for a move in one direction start with a trade plan on that side: a stop 2 × ATR away and no
    * target (the trade closes at the end of the follow-up window). The user can switch it off.
    */
-  const TEMPLATE_SIDES = { 'oversold-bounce': 'LONG', 'elliott-wave-three': 'LONG', 'harmonic-reversal': 'LONG', 'breakout-volume': 'LONG' };
+  const TEMPLATE_SIDES = { 'oversold-bounce': 'LONG', 'rsi-divergence': 'LONG', 'elliott-wave-three': 'LONG', 'harmonic-reversal': 'LONG', 'breakout-volume': 'LONG' };
 
   function fromTemplate(id) {
     const template = templates.find(item => item.id === id);
@@ -794,10 +854,12 @@
    * The move a condition looks for: LONG, SHORT, null when it has no direction (indicators, prices, filings, a negated
    * condition), or MIXED when it allows both (either direction, all Elliott stages, stages expecting different moves).
    * For Elliott it is the move the detector expects after the stage, not the cycle: a bullish Wave III end expects a fall.
+   * A bullish divergence of every kind expects a rise: regular and exaggerated a reversal, hidden the uptrend going on.
    */
   function expectedMove(condition) {
     if (!condition || condition.negate) return null;
     if (condition.kind === 'OUTLOOK') return condition.direction === 'SELL' ? 'SHORT' : 'LONG';
+    if (condition.kind === 'DIVERGENCE') return condition.direction === 'ANY' ? 'MIXED' : condition.direction === 'BEARISH' ? 'SHORT' : 'LONG';
     if (condition.kind !== 'PATTERN') return null;
     if (condition.direction !== 'BULLISH' && condition.direction !== 'BEARISH') return 'MIXED';
     const up = condition.direction === 'BULLISH';
@@ -848,7 +910,7 @@
   }
 
   window.StockWatchCustomAlerts = Object.freeze({
-    catalog, describe, describeStep, stepCandles, defaultSpan, progressText, stateLabel, summary, chips, chip, operandLabel, patternName, patternTerm, indicatorName, indicatorShort,
+    catalog, describe, describeStep, stepCandles, divergenceZones, defaultSpan, progressText, stateLabel, summary, chips, chip, operandLabel, patternName, patternTerm, indicatorName, indicatorShort,
     inputLabel, outputLabel, choiceLabel, intervalLabel, intervalsLabel, number, money, signed, date, dateTime, relativeDay, icon, conditionIcon,
     menu, toggleSwitch, askButton, templates, fromTemplate, element, shortcuts, escapeClears, modalOpen,
     defaultPlan, expectedMove, suggestedSide, planSentence, planLabel
