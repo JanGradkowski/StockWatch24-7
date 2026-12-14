@@ -239,7 +239,23 @@ the same 21,816 hits on 6 stocks across all intervals and settings. On the 1,000
 the slowest settings take about 6 ms per stock.
 
 The scheduled-check benchmark can now swap two of its 25 alerts for divergence alerts on every interval
-(`-DbenchmarkDivergences=true`). Its timed run needs mains power.
+(`-DbenchmarkDivergences=true`). One keeps the defaults. The other uses the slowest settings: every kind, both
+directions, lows 2 to 120 candles apart, swing 2, no zone, and a breakout within 30 candles.
+
+On 14 December 2026 I ran it twice back to back on main (5d022ac), on mains power and without interruptions.
+Each run replays the same 80 real checks on 7 stocks, across daily, weekly and monthly candles:
+
+| | Usual 25 alerts | 2 of them divergence alerts |
+|---|---|---|
+| All 80 checks | 188 s | 184 s |
+| Slowest daily check | 3.57 s | 3.66 s |
+| Slowest weekly check | 5.26 s | 4.56 s |
+| Slowest monthly check | 3.51 s | 3.84 s |
+| Checks over the 5 s limit | 1 | 0 |
+
+Finding divergences took 124 ms over all 80 checks, under 0.1% of the time: 1 to 2 ms in a typical check, and
+18 ms at most, in a monthly check. The one check over 5 s came from the run without divergences (AAPL weekly,
+almost all of it Elliott wave counting). The other differences between the two runs are normal run-to-run noise.
 
 ## Delivery
 
