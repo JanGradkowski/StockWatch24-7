@@ -2383,11 +2383,13 @@
 
   /**
    * A divergence on the test stock: "lows 3 Mar → 2 Apr, turn on 7 Apr" (with its direction and kind when the condition
-   * allows several), or, with none in the window, "last one 34 candles ago" or "none in the history checked".
+   * allows several), or, with none in the window, "last one 34 candles ago" or "none in the last 1,000 candles".
    */
   function divergenceReading(condition, facts) {
     if (!facts.first || !facts.second) {
-      return facts.lastCandlesAgo != null ? i18n.plural('ca.readout.divergenceLast', facts.lastCandlesAgo, facts.lastCandlesAgo)
+      if (facts.lastCandlesAgo != null) return i18n.plural('ca.readout.divergenceLast', facts.lastCandlesAgo, facts.lastCandlesAgo);
+      return facts.searchedCandles != null
+        ? i18n.plural('ca.readout.divergenceNoneIn', facts.searchedCandles, text.number(facts.searchedCandles))
         : i18n.t('ca.readout.divergenceNone');
     }
     const parts = [];

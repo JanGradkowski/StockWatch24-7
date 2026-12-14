@@ -523,5 +523,9 @@ test('the live reading names both lows and the turn, or when the last divergence
   page.type(page.field(page.cards(page.groups()[0])[0], 'RSI length').querySelector('input'), 10);
   await wait();
   assert.equal(reading().querySelector('span').textContent, 'none in the history checked');
+  facts = { searchedCandles: 1000 };
+  page.type(page.field(page.cards(page.groups()[0])[0], 'RSI length').querySelector('input'), 11);
+  await wait();
+  assert.equal(reading().querySelector('span').textContent, 'none in the last 1000 candles', 'how much history was searched');
   page.dom.window.close();
 });
