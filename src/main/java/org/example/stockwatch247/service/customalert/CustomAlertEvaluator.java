@@ -373,7 +373,8 @@ public final class CustomAlertEvaluator {
 
     /**
      * The latest divergence counting on a candle of the window, with both lows and its confirmation as evidence. Without
-     * one, how many candles ago the last earlier one counted (none when the loaded candles hold none), for the builder's reading.
+     * one, how many candles ago the last earlier one counted or, when the loaded candles hold none, how many were searched,
+     * for the builder's reading.
      */
     private static ConditionResult divergence(DivergenceCondition condition, Facts facts, int index) {
         int first = Math.max(0, index - condition.window().span() + 1);
@@ -390,6 +391,8 @@ public final class CustomAlertEvaluator {
             details.put("candlesAgo", index - latest.at());
         } else if (earlier != null) {
             details.put("lastCandlesAgo", index - earlier.at());
+        } else {
+            details.put("searchedCandles", index + 1);
         }
         return new ConditionResult(condition.id(), condition.kind(), latest != null, true, details);
     }

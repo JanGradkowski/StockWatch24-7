@@ -811,7 +811,13 @@
       // A candle or two after the second low, that side holds the "2", so the name goes to the other side.
       const second = index(facts.second.at);
       const crowded = second >= 0 && Math.abs(confirmed - second) <= 2;
-      addMarker(candles, { time: times[confirmed], position: bullish !== crowded ? 'belowBar' : 'aboveBar', color: layer.color,
+      // Under the lowest of the nearby candles (over the highest, above), so its name, wider than a candle, clears them. On
+      // the trigger candle it stays by the candle, where the library stacks it with the trigger's arrow.
+      const below = bullish !== crowded;
+      const near = bars.slice(Math.max(0, confirmed - 4), confirmed + 5);
+      const place = confirmed === trigger ? { position: below ? 'belowBar' : 'aboveBar' }
+        : { position: below ? 'atPriceBottom' : 'atPriceTop', price: below ? Math.min(...near.map(bar => bar.low)) : Math.max(...near.map(bar => bar.high)) };
+      addMarker(candles, { time: times[confirmed], ...place, color: layer.color,
         // On a phone the candles are too narrow for its name; the legend names it.
         shape: 'square', size: 0.8, text: small ? '' : i18n.t(`ca.chart.divergenceConfirm.${facts.confirm}`) }, layer);
       if (facts.confirm === 'BREAKOUT' && facts.level != null && second >= 0 && confirmed > second) {
