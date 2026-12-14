@@ -34,8 +34,11 @@ import static org.assertj.core.api.Assertions.assertThat;
  * fast. A new page or a renamed message key fails here instead of making the assistant wrong.
  */
 class AssistantKnowledgeTest {
-    /** About 16,000 tokens at four characters a token; Polish runs a little longer than English. */
-    static final int PROMPT_BUDGET_CHARACTERS = 64_000;
+    /**
+     * About 16,000 tokens at four characters a token; Polish runs a little longer than English. Raised from 64,000 for
+     * RSI divergences (December 2026), when the Polish custom-alert page was already within 40 characters of it.
+     */
+    static final int PROMPT_BUDGET_CHARACTERS = 65_000;
     private static AssistantKnowledge knowledge;
 
     @BeforeAll

@@ -163,3 +163,16 @@ test('the stop and the target run from the trigger to the latest candle, the ent
   assert.deepEqual(pieces({ start: 5, from: 20, to: 30, entry: 100, stop: 95 }), []);
   dom.window.close();
 });
+
+test('a divergence draws its RSI in the pane an RSI level test of the same settings uses', () => {
+  const { dom, chart } = load();
+  const rsi = { kind: 'INDICATOR', type: 'RSI', parameters: { period: 14 }, output: 'value' };
+  const conditions = [
+    { id: 'a', kind: 'DIVERGENCE', indicator: rsi, direction: 'BULLISH' },
+    { id: 'b', kind: 'VALUE', subject: rsi, operator: 'BELOW', compare: { kind: 'VALUE', value: 40 } }
+  ];
+  const plan = chart.panePlan(conditions, { a: { subject: 's0' }, b: { subject: 's0' } }, new Map([['s0', { id: 's0', placement: 'PANEL' }]]));
+  assert.equal(plan.paneOf.get('s0'), 1, 'the RSI pane right under the price');
+  assert.equal(plan.panes.length, 2);
+  dom.window.close();
+});

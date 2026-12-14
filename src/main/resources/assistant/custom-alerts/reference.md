@@ -241,6 +241,10 @@ parentheses):
   "BEARISH" | "ANY", "patterns": [names, or empty for any], "window": {"mode": "ANY", "candles": 1–60}`;
   candlesticks also `"status": "CONFIRMED" | "DETECTED"`; optional `"minScore": 0–100`; harmonics optional
   `"stillValid": true`.
+- `DIVERGENCE` (RSI divergence): `"direction"` as `PATTERN` (default `BULLISH`), `"kinds"` of `REGULAR` (default),
+  `HIDDEN`, `EXAGGERATED`, `"minCandles"`/`"maxCandles"` between the lows (5/60, 2–120), `"zone": true` (first
+  low at or below RSI 30), `"confirm": "TURN"` (or `BREAKOUT`, `NONE`) within `"confirmWithin": 10` (1–30), window
+  as `PATTERN`. Omit defaults.
 - `OUTLOOK`: `"direction": "BUY" | "SELL", "strength": "SLIGHT" | "MODERATE" | "STRONG"`.
 - `INSIDER`: `"transaction": "PURCHASE" | "SALE", "days": 1–730, "minCount": 1–20`, optional
   `"minTotal": dollars`, `"roles": [] or some of "OFFICER", "DIRECTOR", "OWNER"`.

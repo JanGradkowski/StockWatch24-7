@@ -78,5 +78,12 @@
   {"id": "pl-weekly", "page": "/custom-alerts/new", "language": "PL", "question": "Na świecach tygodniowych: zamknięcie powyżej średniej SMA 40.",
    "draft": true, "interval": "WEEKLY", "conditions": [{"kind": "VALUE", "indicator": "SMA"}]},
   {"id": "pl-drop-from-top", "page": "/custom-alerts/new", "language": "PL", "question": "Powiadom mnie, gdy akcja spadnie o 25% od swojego szczytu.",
-   "draft": true, "conditions": [{"kind": "VALUE", "operator": ["DOWN_FROM_HIGH"]}]}
+   "draft": true, "conditions": [{"kind": "VALUE", "operator": ["DOWN_FROM_HIGH"]}]},
+  {"id": "rsi-divergence", "page": "/custom-alerts/new", "language": "EN", "question": "Alert me on a bullish RSI divergence on the daily chart.",
+   "draft": true, "conditions": [{"kind": "DIVERGENCE"}]},
+  {"id": "hidden-bearish-divergence", "page": "/custom-alerts/new", "language": "EN",
+   "question": "Tell me about hidden bearish RSI divergences, without waiting for a confirmation.",
+   "draft": true, "conditions": [{"kind": "DIVERGENCE", "direction": "BEARISH"}]},
+  {"id": "pl-rsi-divergence", "page": "/custom-alerts/new", "language": "PL", "question": "Powiadom mnie o wzrostowej dywergencji RSI.",
+   "draft": true, "conditions": [{"kind": "DIVERGENCE"}]}
 ]

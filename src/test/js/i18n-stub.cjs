@@ -8,7 +8,9 @@ function load(path) {
     if (!raw || /^\s*[#!]/.test(raw) || !raw.includes('=')) continue;
     const index = raw.indexOf('=');
     const key = raw.slice(0, index).trim();
-    if (key.startsWith('js.')) messages[key.slice(3)] = raw.slice(index + 1).replace(/\\(.)/g, '$1');
+    if (key.startsWith('js.')) messages[key.slice(3)] = raw.slice(index + 1)
+      // As Java reads a properties file: \uXXXX is a character, any other escaped character stands for itself.
+      .replace(/\\u([0-9a-fA-F]{4})|\\(.)/g, (match, code, other) => code ? String.fromCharCode(parseInt(code, 16)) : other);
   }
   return messages;
 }
