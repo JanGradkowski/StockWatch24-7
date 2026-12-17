@@ -2415,6 +2415,26 @@ internal
 en: The push secret is not 16 bytes.
 internal
 
+# --- Custom alert example catalog: startup failures of custom-alerts/examples.json, never shown ---------
+
+en: Bad or repeated example id '{0}'
+internal
+
+en: Example {0} has no interval
+internal
+
+en: Example {0} has side {1}
+internal
+
+en: Example {0} has trigger mode {1}
+internal
+
+en: Example {0} is not a valid {1} rule: {2}
+internal
+
+en: {0} must be an array
+internal
+
 # --- Market screener ----------------------------------------------------------------------------------
 
 en: Screens can't use all-time highs and lows or insider and congressional filings.
