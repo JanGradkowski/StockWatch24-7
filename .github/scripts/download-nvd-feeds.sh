@@ -12,7 +12,9 @@
 # are about 170 bytes each and always downloaded. Of the feeds themselves, dependency-check only reads the
 # "modified" feed (the last 8 days of changes) when its database was updated within the last 7 days and
 # already holds every required year. Otherwise it also reads every yearly feed that changed, so without a
-# recent database all of them are downloaded (about 255 MB).
+# recent database all of them are downloaded (about 255 MB). "Updated" means the date of the modified feed it last
+# loaded, not the day the database was saved; when the NVD has not regenerated that feed for a week, the workflow
+# retries with every yearly feed (see security.yml).
 set -euo pipefail
 
 target=$1
