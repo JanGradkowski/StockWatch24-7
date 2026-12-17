@@ -70,7 +70,7 @@ function load({ routes = {}, url = 'https://stockwatch.test/screener', data = ''
     const route = routes[key] || {
       'GET /api/screens/catalog': () => ({ status: 200, body: CATALOG }),
       'GET /api/custom-alerts/catalog': () => ({ status: 200, body: { indicators: INDICATORS, examples: EXAMPLES } }),
-      'GET /api/screens/runs': () => ({ status: 200, body: [] })
+      'GET /api/screens/runs': () => ({ status: 200, body: { runs: [] } })
     }[key];
     if (!route) return { ok: false, status: 404, redirected: false, url: String(path), json: async () => ({ error: 'Not found' }) };
     const { status, body } = route(options);
@@ -274,4 +274,26 @@ test('an empty result says so on the data day and suggests what to try', async (
   assert.equal(document.querySelector('.sc-table'), null);
   assert.ok(document.querySelector('[data-sc-not-checked]').hidden);
   dom.window.close();
+});
+
+test('the Recent menu lists the screens of the last 7 days and opens one', async () => {
+  const run = doneRun();
+  const recent = { id: run.id, status: 'DONE', createdAt: '2026-12-15T09:30:00Z', universe: { kind: 'WATCHLIST', id: 7, name: 'Tech', members: 0 },
+    dataDay: '2026-12-14', presetId: CATALOG.presets[0].id, sort: 'change,desc', matched: 2, checked: 38, definition: run.definition };
+  const { window, document, requests } = load({ routes: {
+    'GET /api/screens/runs': () => ({ status: 200, body: { runs: [recent] } }),
+    [`GET /api/screens/runs/${run.id}`]: () => ({ status: 200, body: run })
+  } });
+  await ready(window);
+  await settle(window);
+  const menu = document.querySelector('.sc-recent');
+  assert.ok(menu, 'the menu shows once there is a recent screen');
+  const item = menu.querySelector('.sc-recent-item');
+  assert.match(item.textContent, /^Tech · /);
+  assert.match(item.textContent, /2 matches/);
+  item.click();
+  for (let i = 0; i < 5; i++) await settle(window);
+  assert.ok(requests.some(request => request.key === `GET /api/screens/runs/${run.id}`), 'choosing it reads that run');
+  assert.equal(document.querySelector('[data-sc-results]').hidden, false);
+  assert.equal(document.querySelectorAll('.sc-table tbody tr').length, 2);
 });

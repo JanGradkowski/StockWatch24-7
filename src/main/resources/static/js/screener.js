@@ -722,7 +722,7 @@
   async function refreshRecent() {
     let runs;
     try {
-      ({ body: runs } = await api('/api/screens/runs'));
+      runs = (await api('/api/screens/runs')).body.runs || [];
     } catch {
       return;
     }
