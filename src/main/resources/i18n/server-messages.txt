@@ -2415,6 +2415,11 @@ internal
 en: The push secret is not 16 bytes.
 internal
 
+# --- Market screener ----------------------------------------------------------------------------------
+
+en: Screens can't use all-time highs and lows or insider and congressional filings.
+pl: Skany nie mogą korzystać z historycznych maksimów i minimów ani zgłoszeń transakcji insiderów i członków Kongresu USA.
+
 # --- Shared charts ----------------------------------------------------------------------------------
 
 en: Only US-listed stocks and ETFs can be shared for now.

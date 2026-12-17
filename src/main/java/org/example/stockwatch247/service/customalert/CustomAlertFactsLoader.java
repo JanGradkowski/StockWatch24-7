@@ -188,12 +188,55 @@ public class CustomAlertFactsLoader {
         String symbol = asset.getTickerSymbol();
         long boundary = completion.firstIncompleteCandleTimestamp(interval);
         long limit = before == null ? boundary : Math.min(boundary, before);
-        List<Candle> loaded = new ArrayList<>(candles.findBySymbolAndTimeIntervalAndTimestampLessThanOrderByTimestampDesc(
-                symbol, apiInterval(interval), limit, PageRequest.of(0, HISTORY_CANDLES)));
-        loaded.removeIf(candle -> candle.getClosePrice() == null || !Double.isFinite(candle.getClosePrice())
-                || candle.getTimestamp() == null);
-        loaded.sort(Comparator.comparing(Candle::getTimestamp));
-        return new StockData(asset, interval, List.copyOf(loaded), limit, checkCandles == null ? null : List.copyOf(checkCandles));
+        List<Candle> loaded = candles.findBySymbolAndTimeIntervalAndTimestampLessThanOrderByTimestampDesc(
+                symbol, apiInterval(interval), limit, PageRequest.of(0, HISTORY_CANDLES));
+        return new StockData(asset, interval, ruleSeries(loaded), limit, checkCandles == null ? null : List.copyOf(checkCandles),
+                null);
+    }
+
+    /**
+     * The candles rules read, from a stock's newest stored rows: the latest {@link #HISTORY_CANDLES} rows, without
+     * those that have no usable close, oldest first. Checks and screens both build it here, so the shared store's
+     * fingerprints of their candles match.
+     */
+    static List<Candle> ruleSeries(List<Candle> rows) {
+        List<Candle> sorted = rows.stream().filter(candle -> candle.getTimestamp() != null)
+                .sorted(Comparator.comparing(Candle::getTimestamp)).toList();
+        return sorted.subList(Math.max(0, sorted.size() - HISTORY_CANDLES), sorted.size()).stream()
+                .filter(candle -> candle.getClosePrice() != null && Double.isFinite(candle.getClosePrice())).toList();
+    }
+
+    /**
+     * How many stored rows wave counts and harmonic formations read on {@code interval}: the latest
+     * {@link #HISTORY_CANDLES} and the indicator warm-up before them (1,199 on daily candles).
+     */
+    public int patternInputCandles(TimeInterval interval) {
+        return enrichment == null ? HISTORY_CANDLES : enrichment.requiredElliottInputCandles(ElliottAlertInputs.PARENT_CANDLES, interval);
+    }
+
+    /**
+     * What a market screen supplies when it reads a stock. A screen reads stored data only: indicators are computed
+     * on {@code rows}, pattern scans are read from the shared store and never computed, and the outlook is the one
+     * prepared for the screen's day (null: none).
+     */
+    public interface ScreenReads {
+        /** Comparison symbols and higher timeframes, from storage only. */
+        org.example.stockwatch247.service.ChartTechnicalIndicatorService.StoredCandles stored();
+
+        /** The prepared outlook of the screen's day for this stock; null when none was prepared. */
+        OutlookFact outlook();
+    }
+
+    /**
+     * A stock's data for a market screen. {@code rows} are its newest stored daily rows before {@code boundary}
+     * (where the first candle after the screen's day begins), oldest first, as many as
+     * {@link #patternInputCandles} says, so wave counts and formations are keyed exactly as the checks key them.
+     */
+    public StockData forScreen(StockAsset asset, List<Candle> rows, long boundary, ScreenReads reads) {
+        StockData data = new StockData(asset, TimeInterval.DAILY, ruleSeries(rows), boundary, List.copyOf(rows),
+                java.util.Objects.requireNonNull(reads, "reads"));
+        data.evaluatesLatestOnly(true);
+        return data;
     }
 
     /**
@@ -261,13 +304,36 @@ public class CustomAlertFactsLoader {
         private List<Candle> patternInput;
         private String patternInputFingerprint;
         private final Map<String, ElliottInputs> elliottInputs = new HashMap<>();
+        /** Set for a market screen (see {@link #forScreen}); null for checks and previews. */
+        private final ScreenReads screen;
+        /** Pattern families a screen found no stored scan for. */
+        private final java.util.Set<String> notPrepared = new java.util.LinkedHashSet<>();
+        /** Indicator series ({@link Operand#seriesKey()}) that reported an error. */
+        private final java.util.Set<String> failedIndicators = new java.util.LinkedHashSet<>();
 
-        StockData(StockAsset asset, TimeInterval interval, List<Candle> series, long boundary, List<Candle> patternInput) {
+        StockData(StockAsset asset, TimeInterval interval, List<Candle> series, long boundary, List<Candle> patternInput,
+                  ScreenReads screen) {
             this.asset = asset;
             this.interval = interval;
             this.series = series;
             this.boundary = boundary;
             this.patternInput = patternInput;
+            this.screen = screen;
+        }
+
+        /** For a screen: pattern families with no stored scan of these candles (the stock is not prepared for them). */
+        public java.util.Set<String> notPreparedFamilies() {
+            return java.util.Collections.unmodifiableSet(notPrepared);
+        }
+
+        /** Indicator series that could not be calculated, by {@link Operand#seriesKey()}. */
+        public java.util.Set<String> failedIndicators() {
+            return java.util.Collections.unmodifiableSet(failedIndicators);
+        }
+
+        /** The rows wave counts and harmonic formations read (see {@link #patternInput}). */
+        public List<Candle> patternRows() {
+            return patternInput();
         }
 
         /** See {@link #patternInput}: loaded as the scheduled check loads its candles, when no check passed them. */
@@ -411,13 +477,16 @@ public class CustomAlertFactsLoader {
             List<IndicatorConfiguration> all = List.copyOf(configurations.values());
             int from = Math.max(0, series.size() - lookback - 2);
             for (int start = 0; start < all.size(); start += 32) {
-                var batch = indicators.calculate(asset.getTickerSymbol(), apiInterval(interval), new IndicatorBatchRequest(
-                        series.get(from).getTimestamp(), series.getLast().getTimestamp(),
-                        all.subList(start, Math.min(all.size(), start + 32))));
+                IndicatorBatchRequest request = new IndicatorBatchRequest(series.get(from).getTimestamp(), series.getLast().getTimestamp(),
+                        all.subList(start, Math.min(all.size(), start + 32)));
+                var batch = screen == null ? indicators.calculate(asset.getTickerSymbol(), apiInterval(interval), request)
+                        : indicators.calculateForScan(asset.getTickerSymbol(), apiInterval(interval), patternInput(), request, screen.stored());
                 for (Operand operand : missing) {
                     String id = configurationOf.get(operand.type() + ":" + new java.util.TreeMap<>(operand.parameters()));
+                    if (batch.indicators().stream().noneMatch(view -> view.id().equals(id))) failedIndicators.add(operand.seriesKey());
                     batch.indicators().stream().filter(view -> view.id().equals(id)).findFirst().ifPresent(view -> {
                         double[] aligned = filled();
+                        if (view.error() != null) failedIndicators.add(operand.seriesKey());
                         if (view.error() == null) {
                             Map<Long, Integer> index = indexByTime();
                             view.series().stream().filter(item -> item.key().equals(operand.output())).findFirst()
@@ -485,13 +554,14 @@ public class CustomAlertFactsLoader {
 
         private double earlier(boolean highest) {
             if (earlier == null) {
-                earlier = series.isEmpty() ? new double[]{Double.NaN, Double.NaN}
+                earlier = series.isEmpty() || screen != null ? new double[]{Double.NaN, Double.NaN}
                         : earlierRange(asset.getTickerSymbol(), interval, series.getFirst().getTimestamp());
             }
             return earlier[highest ? 0 : 1];
         }
 
         List<ActivityHit> activity(String source) {
+            if (screen != null) return List.of();
             // From the first loaded candle back by the longest window, so a replay of old candles sees their filings too.
             java.time.LocalDate first = series.isEmpty() ? java.time.LocalDate.now(java.time.ZoneOffset.UTC)
                     : java.time.Instant.ofEpochSecond(series.getFirst().getTimestamp()).atZone(java.time.ZoneOffset.UTC).toLocalDate();
@@ -575,6 +645,10 @@ public class CustomAlertFactsLoader {
                     }
                     return found;
                 } catch (RuntimeException failure) {
+                    if (screen != null) {
+                        if (org.example.stockwatch247.service.InfrastructureRecovery.isDatabaseUnavailable(failure)) throw failure;
+                        notPrepared.add(family);
+                    }
                     log.warn("Custom alert {} patterns unavailable for {} {}", family, asset.getTickerSymbol(), interval, failure);
                     return List.of();
                 }
@@ -653,6 +727,11 @@ public class CustomAlertFactsLoader {
          * Previews (which replay) and catch-ups (which need the candle that first showed each wave) compute directly.
          */
         private List<PatternHit> shared(String family, User owner, java.util.function.Supplier<List<PatternHit>> compute) {
+            if (screen != null && (store == null || series.isEmpty()
+                    || "ELLIOTT_WAVE".equals(family) && (elliott == null || series.size() < 30))) {
+                notPrepared.add(family);
+                return List.of();
+            }
             if (store == null || series.isEmpty() || replayFrom > 0) return compute.get();
             String symbol = asset.getTickerSymbol();
             org.example.stockwatch247.service.HistoricalSignalCacheService.Family stored;
@@ -663,7 +742,7 @@ public class CustomAlertFactsLoader {
                 case "ELLIOTT_WAVE" -> {
                     if (!latestOnly || elliott == null || series.size() < 30) return compute.get();
                     // The child candles are refreshed first, so the fingerprint describes what the count will read.
-                    if (refreshLowerDegree && !lowerDegreeRefreshed) {
+                    if (refreshLowerDegree && !lowerDegreeRefreshed && screen == null) {
                         ElliottAlertInputs.refreshLowerDegree(candles, marketData, symbol, interval, java.time.Instant.now());
                         lowerDegreeRefreshed = true;
                     }
@@ -688,6 +767,12 @@ public class CustomAlertFactsLoader {
                     settings = List.of(harmonicView(owner).rules(), harmonicView(owner).patternRules());
                     inputs = patternInputFingerprint();
                 }
+            }
+            if (screen != null) {
+                java.util.Optional<StoredHits> found = store.find(stored, symbol, apiInterval(interval), version, settings, inputs,
+                        StoredHits.class);
+                if (found.isEmpty()) notPrepared.add(family);
+                return found.map(StoredHits::toHits).orElse(List.of());
             }
             var fresh = new java.util.concurrent.atomic.AtomicReference<List<PatternHit>>();
             try {
@@ -962,6 +1047,7 @@ public class CustomAlertFactsLoader {
 
         /** The owner's outlook of the latest candle, read once per owner and check. */
         private OutlookFact outlook(User owner) {
+            if (screen != null) return screen.outlook();
             if (outlooks == null || owner == null || series.isEmpty()) return null;
             return outlookByOwner.computeIfAbsent(owner.getId(), id -> java.util.Optional.ofNullable(loadOutlook(owner))).orElse(null);
         }
