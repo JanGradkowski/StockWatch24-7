@@ -12,16 +12,19 @@ import java.util.List;
 @Repository
 public class CandleBatchStore {
     private static final int BATCH_SIZE = 100;
+    // The source is the provider of the row's last write (V112); callers decide which rows may be rewritten.
     private static final String UPSERT = """
             insert into candles
-                (symbol, time_interval, timestamp, open_price, high_price, low_price, close_price, volume, updated_at)
-            values (?, ?, ?, ?, ?, ?, ?, ?, current_timestamp)
+                (symbol, time_interval, timestamp, open_price, high_price, low_price, close_price, volume, source,
+                 updated_at)
+            values (?, ?, ?, ?, ?, ?, ?, ?, ?, current_timestamp)
             on conflict (symbol, time_interval, timestamp) do update set
                 open_price = excluded.open_price,
                 high_price = excluded.high_price,
                 low_price = excluded.low_price,
                 close_price = excluded.close_price,
                 volume = excluded.volume,
+                source = excluded.source,
                 updated_at = current_timestamp
             """;
 
@@ -47,5 +50,7 @@ public class CandleBatchStore {
         statement.setDouble(7, candle.getClosePrice());
         if (candle.getVolume() == null) statement.setNull(8, java.sql.Types.BIGINT);
         else statement.setLong(8, candle.getVolume());
+        if (candle.getSource() == null) statement.setNull(9, java.sql.Types.VARCHAR);
+        else statement.setString(9, candle.getSource().name());
     }
 }

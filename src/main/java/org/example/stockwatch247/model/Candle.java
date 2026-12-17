@@ -1,5 +1,6 @@
 package org.example.stockwatch247.model;
 import jakarta.persistence.*;
+import org.example.stockwatch247.model.enums.MarketDataProvider;
 
 import java.time.Instant;
 
@@ -29,6 +30,11 @@ public class Candle {
 
     @Column(name = "updated_at", nullable = false)
     private Instant updatedAt;
+
+    /** The provider of the row's last write; null for rows stored before sources were recorded (V112). */
+    @Enumerated(EnumType.STRING)
+    @Column(name = "source", length = 16)
+    private MarketDataProvider source;
 
     public Candle(){}
 
@@ -109,6 +115,14 @@ public class Candle {
 
     public void setTimestamp(Long timestamp) {
         this.timestamp = timestamp;
+    }
+
+    public MarketDataProvider getSource() {
+        return source;
+    }
+
+    public void setSource(MarketDataProvider source) {
+        this.source = source;
     }
 
     @PrePersist

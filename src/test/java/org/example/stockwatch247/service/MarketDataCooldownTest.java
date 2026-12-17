@@ -236,8 +236,9 @@ class MarketDataCooldownTest {
         return new MarketDataBar("AAPL", day * 86_400L, open, high, low, close, 1_000L);
     }
 
+    /** A row an earlier Twelve Data sync stored: the same prices from Twelve Data again are unchanged. */
     private Candle candle(MarketDataBar bar) {
-        return new Candle(
+        Candle candle = new Candle(
                 "AAPL",
                 "1d",
                 bar.timestamp(),
@@ -246,6 +247,8 @@ class MarketDataCooldownTest {
                 bar.low(),
                 bar.close(),
                 bar.volume());
+        candle.setSource(org.example.stockwatch247.model.enums.MarketDataProvider.TWELVE_DATA);
+        return candle;
     }
 
     private record TestContext(MarketDataService service,

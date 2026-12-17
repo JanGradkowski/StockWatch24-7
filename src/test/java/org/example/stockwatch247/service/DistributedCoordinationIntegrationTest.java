@@ -93,6 +93,37 @@ class DistributedCoordinationIntegrationTest {
     }
 
     @Test
+    @Transactional(propagation = org.springframework.transaction.annotation.Propagation.NOT_SUPPORTED)
+    void grantedRequestsAreCountedPerDayAndRefusedOnesAreNot() {
+        jdbcTemplate.update("delete from market_data_provider_usage where provider like 'TWELVE_DATA%'");
+        jdbcTemplate.update("delete from market_data_provider_daily_usage where provider like 'TWELVE_DATA%'");
+        // A row older than the 30 days kept is removed by the first reservation of the day.
+        jdbcTemplate.update("""
+                insert into market_data_provider_daily_usage (provider, usage_day, request_count)
+                values ('TWELVE_DATA', date '2025-12-01', 5)
+                """);
+        MarketDataProviderRequestBudget providerRequestBudget = budgetWithinOneMinute();
+
+        for (int request = 0; request < 3; request++) {
+            providerRequestBudget.reserveTwelveDataRequest();
+        }
+        org.assertj.core.api.Assertions.assertThatThrownBy(providerRequestBudget::reserveTwelveDataRequest)
+                .isInstanceOf(MarketDataProviderRequestBudget.BudgetUnavailableException.class);
+        try (var ignored = MarketDataProviderRequestBudget.background()) {
+            providerRequestBudget.reserveTwelveDataRequest();
+        }
+
+        assertThat(providerRequestBudget.dailyUse(7)).containsExactly(
+                new MarketDataProviderRequestBudget.DailyUse("TWELVE_DATA", java.time.LocalDate.of(2026, 1, 5), 4),
+                new MarketDataProviderRequestBudget.DailyUse("TWELVE_DATA_INTERACTIVE",
+                        java.time.LocalDate.of(2026, 1, 5), 3));
+        assertThat(jdbcTemplate.queryForObject("""
+                select count(*) from market_data_provider_daily_usage where usage_day < date '2025-12-06'
+                """, Integer.class)).isZero();
+        jdbcTemplate.update("delete from market_data_provider_daily_usage where provider like 'TWELVE_DATA%'");
+    }
+
+    @Test
     void marketDataLeaseIsNonBlockingAndSuccessfulSyncStartsSharedCooldown() {
         String symbol = "T" + UUID.randomUUID().toString().replace("-", "").substring(0, 8).toUpperCase();
         MarketDataSyncCoordinator.Claim first = syncCoordinator.tryClaim(symbol, "1d", 600, 60);
