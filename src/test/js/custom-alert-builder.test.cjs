@@ -11,7 +11,9 @@ const CATALOG = {
     { key: 'upper', kind: 'DECIMAL', defaultValue: 70 }, { key: 'lower', kind: 'DECIMAL', defaultValue: 30 }], outputs: ['value'],
     zones: { upperInput: 'upper', lowerInput: 'lower' } }],
   patterns: { CANDLESTICK: ['BULLISH_ENGULFING', 'HAMMER'], ELLIOTT_WAVE: ['WAVE_II_END'], HARMONIC_FORMATION: ['GARTLEY'] },
-  maxConditions: 12, maxGroups: 4, maxIndicators: 8, maxWindow: 60, maximumActive: 25, maxSteps: 4, maxSpan: 120
+  maxConditions: 12, maxGroups: 4, maxIndicators: 8, maxWindow: 60, maximumActive: 25, maxSteps: 4, maxSpan: 120,
+  // The shared example catalog the server sends with it.
+  examples: JSON.parse(fs.readFileSync('src/main/resources/custom-alerts/examples.json', 'utf8'))
 };
 
 const PAGE = `<body><main class="ca-builder-page" data-start-template="TEMPLATE"><form data-ca-builder>

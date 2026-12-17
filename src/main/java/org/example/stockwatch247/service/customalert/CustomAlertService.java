@@ -51,6 +51,7 @@ public class CustomAlertService {
     private final JdbcTemplate db;
     private final ObjectMapper json;
     private final ChartIndicatorCatalog catalog;
+    private final CustomAlertExamples examples;
     private final WatchlistService watchlists;
     private final StockAssetRepository assets;
     private final CustomAlertFactsLoader facts;
@@ -58,11 +59,12 @@ public class CustomAlertService {
     private TrackedInstrumentGuard guard;
 
     public CustomAlertService(JdbcTemplate db, ObjectMapper json, ChartIndicatorCatalog catalog, WatchlistService watchlists,
-                              StockAssetRepository assets, CustomAlertFactsLoader facts,
+                              StockAssetRepository assets, CustomAlertFactsLoader facts, CustomAlertExamples examples,
                               @Value("${custom-alerts.max-active-per-user:25}") int maximumActive) {
         this.db = db;
         this.json = json;
         this.catalog = catalog;
+        this.examples = examples;
         this.watchlists = watchlists;
         this.assets = assets;
         this.facts = facts;
@@ -1037,9 +1039,10 @@ public class CustomAlertService {
                                   List<String> outputs, IndicatorDefinition.Zones zones) { }
 
     public record Catalog(List<IndicatorOption> indicators, Map<String, List<String>> patterns, int maxConditions, int maxGroups,
-                          int maxIndicators, int maxWindow, int maximumActive, int maxSteps, int maxSpan) { }
+                          int maxIndicators, int maxWindow, int maximumActive, int maxSteps, int maxSpan,
+                          List<CustomAlertExamples.Example> examples) { }
 
-    /** What the builder offers: alertable indicators with their lines, and the pattern names of each family. */
+    /** What the builder offers: alertable indicators with their lines, the pattern names of each family, and the examples. */
     public Catalog catalog() {
         List<IndicatorOption> indicators = catalog.all().stream().filter(CustomAlertIndicators::alertable)
                 .map(definition -> new IndicatorOption(definition.type(), definition.shortName(), definition.category().name(),
@@ -1057,7 +1060,7 @@ public class CustomAlertService {
         }
         return new Catalog(indicators, patterns, CustomAlertDefinition.MAX_CONDITIONS, CustomAlertDefinition.MAX_GROUPS,
                 CustomAlertDefinition.MAX_INDICATORS, CustomAlertDefinition.MAX_WINDOW_CANDLES, maximumActive,
-                CustomAlertDefinition.MAX_STEPS, CustomAlertDefinition.MAX_SPAN_CANDLES);
+                CustomAlertDefinition.MAX_STEPS, CustomAlertDefinition.MAX_SPAN_CANDLES, examples.all());
     }
 
     // ------------------------------------------------------------------ helpers

@@ -808,7 +808,7 @@ After B2, C and F: screenshots light, dark, phone; then the design critique loop
 
 | Item | PR | Detail |
 |---|---|---|
-| Shared example catalog | Cat (before B2) | `src/main/resources/custom-alerts/examples.json`: id, definition, intervals, trigger mode, `sides`, `screenable`, `kinds`. Served by `GET /api/custom-alerts/catalog` and `/api/screens/catalog`; `custom-alert-text.js` keeps its `templates` export (778–824) and `TEMPLATE_SIDES` (830) but fills them from the catalog. Ids stay, so the home page links (`home.html:548–550`) and the assistant reference (`assistant/custom-alerts/reference.md:265–270`) keep working; a test checks every id they name |
+| Shared example catalog | Cat (before B2) | `src/main/resources/custom-alerts/examples.json`: id, definition, intervals, trigger mode, `side`, `screenable`; `kinds` is worked out from the definition (`CustomAlertExamples`, which parses every example at startup). Served by `GET /api/custom-alerts/catalog` (built in Cat) and `/api/screens/catalog` (B1); `custom-alert-text.js` keeps its `templates` export but fills it from the catalog response, and each example's `side` replaces `TEMPLATE_SIDES`. Ids stay, so the home page links (`home.html:548–550`) and the assistant reference (`assistant/custom-alerts/reference.md:265–270`) keep working; a test checks every id they name |
 | Screenable examples | Cat | 8 of 11: all but `insider-cluster`, `congress-trend` (activity) and `uptrend-pullback` (weekly) |
 | Screen-only presets | B2 / C | "Bearish RSI divergence", "Confirmed bullish candlestick today" (B2); "Strong buy outlook" (C, shown with a READY index day) |
 | Recent runs | B2 | 7 days |

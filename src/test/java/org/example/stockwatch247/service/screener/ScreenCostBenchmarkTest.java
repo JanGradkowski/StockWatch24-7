@@ -42,7 +42,7 @@ import static org.mockito.Mockito.verifyNoInteractions;
  * with a candle on that day, copied into this test's schema as Twelve Data rows. Providers are mocked; any provider call or detector run fails it.
  * <p>
  * The shared store is first filled as the background job fills it (factory settings, latest candles). Each rule then
- * runs once to warm up and three times measured; the report gives milliseconds per stock (p50, p95, max), rows read,
+ * (the measured rules and every screenable example of the shared catalog) runs once to warm up and three times measured; the report gives milliseconds per stock (p50, p95, max), rows read,
  * the run's total and that total scaled to the 518 stocks of the three indexes. Pattern rules must read every family
  * of every evaluated stock from the store (hits = evaluated x families, no misses). Finally 20 stocks are compared
  * with the alert preview's answer on their latest candle.
@@ -67,6 +67,7 @@ class ScreenCostBenchmarkTest {
     @Autowired private ScreenEvaluator screens;
     @Autowired private CustomAlertFactsLoader facts;
     @Autowired private ChartIndicatorCatalog catalog;
+    @Autowired private org.example.stockwatch247.service.customalert.CustomAlertExamples examples;
     @Autowired private StockAssetRepository assets;
     @Autowired private JdbcTemplate jdbc;
 
@@ -106,6 +107,8 @@ class ScreenCostBenchmarkTest {
                 "kind":"PATTERN","family":"ELLIOTT_WAVE","direction":"ANY","patterns":[],"window":{"mode":"ANY","candles":3}"""));
         Map<String, ScreenRules.ScreenRule> rules = new LinkedHashMap<>();
         json.forEach((name, body) -> rules.put(name, ScreenRules.parse(ScreenRulesTest.rule(body), catalog)));
+        // The screener's presets: every screenable example of the shared catalog.
+        examples.screenable().forEach(example -> rules.put("Example " + example.id(), ScreenRules.parse(example.definition(), catalog)));
         return rules;
     }
 
@@ -136,13 +139,13 @@ class ScreenCostBenchmarkTest {
             micros.sort(Long::compare);
             ScreenEvaluator.Stats stats = last.stats();
             double perRun = totalMillis / 3.0;
-            line("%-24s p50 %6.1f ms  p95 %6.1f ms  max %7.1f ms | run %7.0f ms, %d rows | x%d stocks: %6.1f s | checked %d/%d, matched %d, store %d hits %d misses",
+            line("%-36s p50 %6.1f ms  p95 %6.1f ms  max %7.1f ms | run %7.0f ms, %d rows | x%d stocks: %6.1f s | checked %d/%d, matched %d, store %d hits %d misses",
                     entry.getKey(), percentile(micros, 50) / 1000.0, percentile(micros, 95) / 1000.0, micros.getLast() / 1000.0,
                     perRun, stats.rowsRead(), INDEX_STOCKS, perRun / stats.members() * INDEX_STOCKS / 1000.0,
                     stats.checked(), stats.members(), stats.matched(), stats.storeHits(), stats.storeMisses());
             Map<ScreenEvaluator.MemberStatus, Long> statuses = new java.util.EnumMap<>(ScreenEvaluator.MemberStatus.class);
             last.members().forEach(member -> statuses.merge(member.status(), 1L, Long::sum));
-            line("%-24s %s; examples: %s", "", statuses, last.members().stream().filter(member -> !member.checked()).limit(3)
+            line("%-36s %s; examples: %s", "", statuses, last.members().stream().filter(member -> !member.checked()).limit(3)
                     .map(member -> member.symbol() + " " + member.status() + " " + member.lastData() + " " + member.details()).toList());
             if (rule.usesPatterns()) {
                 assertThat(stats.storeMisses()).as(entry.getKey() + " store misses").isZero();
