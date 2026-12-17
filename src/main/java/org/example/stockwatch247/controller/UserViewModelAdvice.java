@@ -14,6 +14,8 @@ public class UserViewModelAdvice {
     public UserViewModelAdvice(UserRepository users) { this.users = users; }
     @org.springframework.beans.factory.annotation.Value("${pwa.enabled:true}")
     private boolean pwaEnabled = true;
+    @org.springframework.beans.factory.annotation.Value("${screener.enabled:false}")
+    private boolean screenerEnabled;
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private org.example.stockwatch247.service.channel.ChannelSettingsService alertChannels;
     @org.springframework.beans.factory.annotation.Autowired(required = false)
@@ -38,6 +40,7 @@ public class UserViewModelAdvice {
         User user = principal == null ? null : org.example.stockwatch247.security.CurrentAccount.find(users, principal.getName()).orElse(null);
         model.addAttribute("showAppNavigation", user != null);
         model.addAttribute("pwaEnabled", pwaEnabled);
+        model.addAttribute("screenerEnabled", screenerEnabled);
         // Multi-chart layouts and shared chart links, each with its own switch.
         model.addAttribute("chartFeatures", chartFeatures == null
                 ? new org.example.stockwatch247.config.ChartFeatures(false, false) : chartFeatures);
@@ -78,6 +81,7 @@ public class UserViewModelAdvice {
 
     static String navigationSection(String path) {
         if (path.equals("/watchlists") || path.startsWith("/watchlists/")) return "lists";
+        if (path.equals("/screener") || path.startsWith("/screener/")) return "screener";
         if (path.equals("/custom-alerts") || path.startsWith("/custom-alerts/")) return "custom";
         if (path.equals("/technical-watchlist") || path.startsWith("/technical-outlook/changes/")
                 || path.matches("/stock/[^/]+/technical-outlook")) return "watchlist";

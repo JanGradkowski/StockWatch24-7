@@ -14,7 +14,6 @@ import org.example.stockwatch247.service.HistoricalSignalCacheService;
 import org.example.stockwatch247.service.TrackedInstrumentGuard;
 import org.example.stockwatch247.service.UserInputException;
 import org.example.stockwatch247.service.chartindicator.ChartIndicatorCatalog;
-import org.example.stockwatch247.service.customalert.CustomAlertExamples;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.info.BuildProperties;
@@ -65,7 +64,7 @@ public class ScreenRunService {
     private final JdbcTemplate jdbc;
     private final ScreenUniverses universes;
     private final ChartIndicatorCatalog catalog;
-    private final CustomAlertExamples examples;
+    private final ScreenPresets presets;
     private final TrackedInstrumentGuard tracked;
     private final ScreenRunExecutor executor;
     private final ObjectMapper json;
@@ -76,7 +75,7 @@ public class ScreenRunService {
     private final int maxComputedPerDay;
     private final int maxQueued;
 
-    public ScreenRunService(JdbcTemplate jdbc, ScreenUniverses universes, ChartIndicatorCatalog catalog, CustomAlertExamples examples,
+    public ScreenRunService(JdbcTemplate jdbc, ScreenUniverses universes, ChartIndicatorCatalog catalog, ScreenPresets presets,
                             TrackedInstrumentGuard tracked, ScreenRunExecutor executor, ObjectMapper json,
                             ObjectProvider<BuildProperties> build,
                             @Value("${screener.enabled:false}") boolean enabled,
@@ -87,7 +86,7 @@ public class ScreenRunService {
         this.jdbc = jdbc;
         this.universes = universes;
         this.catalog = catalog;
-        this.examples = examples;
+        this.presets = presets;
         this.tracked = tracked;
         this.executor = executor;
         this.json = json;
@@ -124,7 +123,7 @@ public class ScreenRunService {
     public record RunView(UUID id, String status, boolean computed, Progress progress, Integer queueAhead, Integer pollAfterMs,
                           LocalDate dataDay, String settings, String sort, String presetId, UniverseView universe, Integer checked,
                           Integer matched, Integer listed, Integer newerData, Integer preparing, NotChecked notChecked,
-                          int page, int pages, List<Map<String, Object>> rows, String error, boolean expired) {
+                          int page, int pages, List<Map<String, Object>> rows, String error, boolean expired, JsonNode definition) {
         public boolean finished() {
             return !"QUEUED".equals(status) && !"RUNNING".equals(status);
         }
@@ -137,22 +136,21 @@ public class ScreenRunService {
 
     public record Quota(int computedLeft, int runsLeft, OffsetDateTime resetsAt) { }
 
-    public record Limits(int members, int listed, int pageSize) { }
-
-    public record PresetView(String id, List<String> kinds, String side, JsonNode definition) { }
+    public record Limits(int members, int listed, int pageSize, int computedPerDay, int runsPerDay) { }
 
     public record CatalogView(List<ScreenUniverses.IndexUniverse> indexes, List<ScreenUniverses.WatchlistUniverse> watchlists,
-                              List<PresetView> presets, List<String> kinds, Limits limits, Quota quota, String settings) { }
+                              List<ScreenPresets.Preset> presets, List<String> kinds, Limits limits, Quota quota, String settings) { }
 
     // ------------------------------------------------------------------ catalog
 
     public CatalogView catalog(User user) {
-        List<PresetView> presets = examples.screenable().stream()
-                .map(example -> new PresetView(example.id(), example.kinds(), example.side(), example.definition())).toList();
         List<String> kinds = universes.readyIndexDay().isPresent()
                 ? List.of("VALUE", "DIVERGENCE", "PATTERN", "OUTLOOK") : List.of("VALUE", "DIVERGENCE", "PATTERN");
-        return new CatalogView(universes.indexUniverses(), universes.watchlistUniverses(user.getId()), presets, kinds,
-                new Limits(ScreenUniverses.MAX_MEMBERS, LISTED, PAGE_SIZE), quota(user.getId()), "FACTORY");
+        // Outlook presets wait for a READY index day (PR C), as outlook conditions do.
+        List<ScreenPresets.Preset> offered = presets.all().stream()
+                .filter(preset -> kinds.contains("OUTLOOK") || !preset.kinds().contains("OUTLOOK")).toList();
+        return new CatalogView(universes.indexUniverses(), universes.watchlistUniverses(user.getId()), offered, kinds,
+                new Limits(ScreenUniverses.MAX_MEMBERS, LISTED, PAGE_SIZE, computedPerDay, runsPerDay), quota(user.getId()), "FACTORY");
     }
 
     private Quota quota(long userId) {
@@ -206,7 +204,7 @@ public class ScreenRunService {
         LocalDate dataDay = universes.dataDay(list, rule.usesPatterns())
                 .orElseThrow(() -> new UserInputException("None of this list's US stocks has daily candles yet."));
         String presetId = request.presetId() != null && PRESET.matcher(request.presetId()).matches()
-                && examples.find(request.presetId()).isPresent() ? request.presetId() : null;
+                && presets.find(request.presetId()).isPresent() ? request.presetId() : null;
         String universeKey = list.key();
         String cacheKey = cacheKey(universeKey, dataDay, rule.canonicalJson());
 
@@ -359,7 +357,7 @@ public class ScreenRunService {
             Integer poll = active ? pollAfter(run.createdAt()) : null;
             String error = run.error() == null ? null : ServerMessages.translate(run.error());
             return new RunView(id, run.status(), run.computed(), progress, queueAhead, poll, run.dataDay(), "FACTORY", run.sort(),
-                    run.presetId(), universe, null, null, null, null, null, null, 0, 0, List.of(), error, false);
+                    run.presetId(), universe, null, null, null, null, null, null, 0, 0, List.of(), error, false, run.definition());
         }
         Map<String, Object> set = jdbc.queryForList("""
                 select member_count, checked_count, matched_count, not_checked_count, preparing_count, newer_count
@@ -367,7 +365,7 @@ public class ScreenRunService {
                 """, run.cacheKey()).stream().findFirst().orElse(null);
         if (set == null) {
             return new RunView(id, run.status(), run.computed(), progress, null, null, run.dataDay(), "FACTORY", run.sort(), run.presetId(),
-                    universe, null, null, null, null, null, null, 0, 0, List.of(), null, true);
+                    universe, null, null, null, null, null, null, 0, 0, List.of(), null, true, run.definition());
         }
         int matched = number(set, "matched_count");
         int listed = Math.min(matched, LISTED);
@@ -380,7 +378,7 @@ public class ScreenRunService {
         return new RunView(id, run.status(), run.computed(), new Progress(run.total(), run.total()), null, null, run.dataDay(), "FACTORY",
                 run.sort(), run.presetId(), sized, number(set, "checked_count"), matched, listed, number(set, "newer_count"),
                 number(set, "preparing_count"), new NotChecked(number(set, "not_checked_count"), byReason), page, pages,
-                listedRows(user, run.cacheKey(), run.sort(), page, listed), null, false);
+                listedRows(user, run.cacheKey(), run.sort(), page, listed), null, false, run.definition());
     }
 
     private static int number(Map<String, Object> row, String column) {

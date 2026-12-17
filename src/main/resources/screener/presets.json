@@ -1,0 +1,26 @@
+[
+  {
+    "id": "bearish-rsi-divergence",
+    "side": "SHORT",
+    "definition": {
+      "version": 1, "match": "ALL",
+      "groups": [{"id": "g1", "match": "ALL", "conditions": [
+        {"id": "c1", "negate": false, "kind": "DIVERGENCE",
+         "indicator": {"kind": "INDICATOR", "type": "RSI", "parameters": {"period": 14}, "output": "value"},
+         "direction": "BEARISH", "kinds": ["REGULAR"], "minCandles": 5, "maxCandles": 60, "swing": 5, "zone": true,
+         "confirm": "TURN", "confirmWithin": 10, "window": {"mode": "LATEST"}}
+      ]}]
+    }
+  },
+  {
+    "id": "confirmed-bullish-candlestick",
+    "side": "LONG",
+    "definition": {
+      "version": 1, "match": "ALL",
+      "groups": [{"id": "g1", "match": "ALL", "conditions": [
+        {"id": "c1", "negate": false, "kind": "PATTERN", "family": "CANDLESTICK", "status": "CONFIRMED", "direction": "BULLISH",
+         "patterns": [], "window": {"mode": "LATEST"}}
+      ]}]
+    }
+  }
+]

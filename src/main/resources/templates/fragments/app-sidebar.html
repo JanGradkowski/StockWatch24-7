@@ -37,6 +37,9 @@
 
       <div class="app-sidebar-group" role="group" aria-labelledby="sidebarGroupSignals">
         <p id="sidebarGroupSignals" class="app-sidebar-group-label" th:text="#{sidebar.group.signals}">Signals</p>
+        <a th:if="${screenerEnabled}" th:href="@{/screener}" data-nav-section="screener" th:attr="aria-current=${navigationSection == 'screener' ? 'page' : null}" title="Screener: find stocks in your lists that match a rule" aria-label="Screener" th:title="#{sidebar.screener.title}" th:aria-label="#{sidebar.screener}">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 5h18l-7 8v6l-4 2v-8z"/></svg><span th:text="#{sidebar.screener}">Screener</span>
+        </a>
         <a th:href="@{/signals}" data-nav-section="signals" th:attr="aria-current=${navigationSection == 'signals' ? 'page' : null}" title="Technical signals: chart patterns found for stocks you follow" aria-label="Technical signals" th:title="#{sidebar.signals.title}" th:aria-label="${navigationUnread != null and navigationUnread.signals() > 0 ? #messages.msg('sidebar.withUnread', #messages.msg('sidebar.signals'), navigationUnread.signals()) : #messages.msg('sidebar.signals')}">
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 3v3m0 8v7M12 3v8m0 7v3M19 3v2m0 7v9"/><rect x="3" y="6" width="4" height="8" rx="1"/><rect x="10" y="11" width="4" height="7" rx="1"/><rect x="17" y="5" width="4" height="7" rx="1"/></svg><span th:text="#{sidebar.signals}">Technical signals</span>
           <b th:replace="~{fragments/app-sidebar :: unreadBadge(${navigationUnread?.signals()})}"></b>

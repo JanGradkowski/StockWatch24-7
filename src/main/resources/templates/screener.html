@@ -1,0 +1,137 @@
+<!DOCTYPE html>
+<html lang="en" th:lang="${#locale.language}" xmlns:th="http://www.thymeleaf.org" th:attr="data-account-theme=${accountTheme},data-learning-mode=${learningMode == true ? 'on' : null}">
+<head>
+  <meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title th:text="#{screener.pageTitle}">Screener — StockWatch 24/7</title>
+  <script th:src="@{/i18n/messages.js(lang=${#locale.language},v=${T(org.example.stockwatch247.i18n.I18nScriptController).VERSION})}"></script><script th:src="@{/js/theme.js}"></script><th:block th:replace="~{fragments/pwa :: head}"></th:block>
+  <link rel="stylesheet" th:href="@{/css/tokens.css}"><link rel="stylesheet" th:href="@{/css/style.css}"><link rel="stylesheet" th:href="@{/css/design.css}">
+  <link rel="stylesheet" th:href="@{/css/custom-alerts.css}">
+  <link rel="stylesheet" th:href="@{/css/screener.css}">
+  <link rel="stylesheet" th:href="@{/css/refresh.css}">
+  <link rel="stylesheet" th:href="@{/css/app.css}">
+  <script th:src="@{/js/design-ui.js}" defer></script>
+  <script th:src="@{/js/custom-alert-text.js}" defer></script>
+  <script th:src="@{/js/screener.js}" defer></script>
+</head>
+<body class="ui-refresh">
+<div th:replace="~{fragments/navbar :: navbar}"></div>
+<main class="dashboard-container sc-page" data-screener th:attr="data-watchlist=${selectedWatchlist},data-run=${openedRun}">
+  <header class="sc-header">
+    <div class="sc-title">
+      <h1 th:text="#{screener.heading}">Screener</h1>
+      <p class="sc-lead" th:text="#{screener.lead}">Find the stocks in one of your watchlists that match a rule on the latest daily close.</p>
+      <p class="sc-disclaimer" th:text="#{screener.disclaimer}">Screens are filters to learn from, not recommendations.</p>
+    </div>
+    <div class="sc-header-actions" data-sc-recent-slot></div>
+  </header>
+
+  <section class="sc-setup" data-sc-setup aria-labelledby="sc-setup-heading">
+    <h2 id="sc-setup-heading" class="visually-hidden" th:text="#{screener.setupHeading}">What to screen</h2>
+    <div class="sc-folded" data-sc-folded hidden>
+      <p class="sc-folded-text" data-sc-folded-text></p>
+      <button type="button" class="btn-secondary" data-sc-unfold th:text="#{screener.edit}">Edit</button>
+    </div>
+    <div class="sc-setup-body" data-sc-setup-body>
+      <div class="sc-row">
+        <label class="sc-row-label" for="sc-universe" th:text="#{screener.universe}">List</label>
+        <div class="sc-row-body">
+          <select id="sc-universe" class="sc-select" data-sc-universe aria-describedby="sc-universe-note" disabled>
+            <option th:text="#{screener.loading}">Loading…</option>
+          </select>
+          <p id="sc-universe-note" class="sc-note" data-sc-universe-note></p>
+        </div>
+      </div>
+
+      <div class="sc-row">
+        <p class="sc-row-label" id="sc-filter-label" th:text="#{screener.filter}">Rule</p>
+        <div class="sc-row-body">
+          <div class="ca-segmented sc-tabs" role="tablist" aria-labelledby="sc-filter-label">
+            <button type="button" role="tab" id="sc-tab-presets" aria-controls="sc-panel-presets" aria-selected="true" data-sc-tab="presets" th:text="#{screener.tab.presets}">Examples</button>
+            <button type="button" role="tab" id="sc-tab-quick" aria-controls="sc-panel-quick" aria-selected="false" tabindex="-1" data-sc-tab="quick" th:text="#{screener.tab.quick}">Quick filter</button>
+            <button type="button" role="tab" id="sc-tab-alert" aria-controls="sc-panel-alert" aria-selected="false" tabindex="-1" data-sc-tab="alert" th:text="#{screener.tab.alert}">Rule of my alert</button>
+          </div>
+
+          <div id="sc-panel-presets" class="sc-panel" role="tabpanel" aria-labelledby="sc-tab-presets" data-sc-panel="presets">
+            <p class="sc-note" th:text="#{screener.presets.note}">Examples to learn from and adjust, not recommendations.</p>
+            <div class="sc-presets" role="radiogroup" th:aria-label="#{screener.tab.presets}" aria-label="Examples" data-sc-presets></div>
+          </div>
+
+          <div id="sc-panel-quick" class="sc-panel" role="tabpanel" aria-labelledby="sc-tab-quick" data-sc-panel="quick" hidden>
+            <div class="sc-quick">
+              <label class="sc-field"><span th:text="#{screener.quick.what}">Look for</span>
+                <select class="sc-select" data-sc-quick="kind">
+                  <option value="CANDLESTICK" th:text="#{screener.quick.kind.CANDLESTICK}">Candlestick pattern, confirmed</option>
+                  <option value="HARMONIC_FORMATION" th:text="#{screener.quick.kind.HARMONIC_FORMATION}">Harmonic pattern, stop not hit</option>
+                  <option value="ELLIOTT_WAVE" th:text="#{screener.quick.kind.ELLIOTT_WAVE}">Elliott Wave signal</option>
+                  <option value="DIVERGENCE" th:text="#{screener.quick.kind.DIVERGENCE}">RSI divergence</option>
+                  <option value="AVERAGE" th:text="#{screener.quick.kind.AVERAGE}">Close against a moving average</option>
+                </select></label>
+              <label class="sc-field" data-sc-quick-for="pattern"><span th:text="#{screener.quick.direction}">Direction</span>
+                <select class="sc-select" data-sc-quick="direction">
+                  <option value="BULLISH" th:text="#{screener.quick.direction.BULLISH}">Bullish</option>
+                  <option value="BEARISH" th:text="#{screener.quick.direction.BEARISH}">Bearish</option>
+                </select></label>
+              <label class="sc-field" data-sc-quick-for="pattern"><span th:text="#{screener.quick.within}">When</span>
+                <select class="sc-select" data-sc-quick="candles">
+                  <option value="1" th:text="#{screener.quick.within.1}">On the latest candle</option>
+                  <option value="3" selected th:text="#{screener.quick.within.3}">In the last 3 candles</option>
+                  <option value="5" th:text="#{screener.quick.within.5}">In the last 5 candles</option>
+                </select></label>
+              <label class="sc-field" data-sc-quick-for="average" hidden><span th:text="#{screener.quick.side}">Close is</span>
+                <select class="sc-select" data-sc-quick="side">
+                  <option value="ABOVE" th:text="#{screener.quick.side.ABOVE}">Above</option>
+                  <option value="BELOW" th:text="#{screener.quick.side.BELOW}">Below</option>
+                </select></label>
+              <label class="sc-field" data-sc-quick-for="average" hidden><span th:text="#{screener.quick.average}">Average</span>
+                <select class="sc-select" data-sc-quick="average">
+                  <option value="50" th:text="#{screener.quick.average.50}">50-day simple average</option>
+                  <option value="200" selected th:text="#{screener.quick.average.200}">200-day simple average</option>
+                </select></label>
+            </div>
+          </div>
+
+          <div id="sc-panel-alert" class="sc-panel" role="tabpanel" aria-labelledby="sc-tab-alert" data-sc-panel="alert" hidden>
+            <label class="sc-field sc-field-wide"><span th:text="#{screener.alert.choose}">Use the rule of</span>
+              <select class="sc-select" data-sc-alert disabled><option th:text="#{screener.loading}">Loading…</option></select></label>
+            <p class="sc-note" data-sc-alert-note></p>
+            <p class="sc-note"><span th:text="#{screener.alert.builderHint}">Need another rule? Build it as a custom alert, then pick it here.</span>
+              <a th:href="@{/custom-alerts/new}" th:text="#{screener.alert.builderLink}">Open the rule builder</a></p>
+          </div>
+
+          <div class="sc-rule" data-sc-rule aria-live="off"></div>
+        </div>
+      </div>
+
+      <div class="sc-run-row">
+        <button type="button" class="btn-accent sc-run" data-sc-run disabled th:text="#{screener.run}">Run screen</button>
+        <p class="sc-quota" data-sc-quota></p>
+      </div>
+    </div>
+  </section>
+
+  <!-- Refusals and errors show here; progress and results are announced once, in the hidden region. -->
+  <p class="sc-status" data-sc-status role="status"></p>
+  <p class="visually-hidden" data-sc-announce role="status"></p>
+
+  <section class="sc-results" data-sc-results aria-labelledby="sc-results-heading" hidden>
+    <div class="sc-results-head">
+      <h2 id="sc-results-heading" tabindex="-1" th:text="#{screener.results}">Results</h2>
+      <p class="sc-data-line" data-sc-data-line></p>
+    </div>
+    <div class="sc-progress" data-sc-progress hidden>
+      <progress data-sc-progress-bar max="1" value="0"></progress>
+      <span data-sc-progress-text></span>
+      <button type="button" class="btn-secondary" data-sc-cancel th:text="#{screener.cancel}">Cancel</button>
+    </div>
+    <div class="sc-notices" data-sc-notices></div>
+    <p class="sc-summary" data-sc-summary></p>
+    <div class="sc-table-wrap" data-sc-table></div>
+    <nav class="sc-pager" data-sc-pager th:aria-label="#{screener.pagesAria}" aria-label="Result pages" hidden></nav>
+    <details class="sc-not-checked" data-sc-not-checked hidden>
+      <summary data-sc-not-checked-summary></summary>
+      <div class="sc-not-checked-body" data-sc-not-checked-body></div>
+    </details>
+  </section>
+</main>
+</body>
+</html>

@@ -848,6 +848,34 @@ transitions, blur or animated skeletons on rows; polling changes only status tex
 
 After B2, C and F: screenshots light, dark, phone; then the design critique loop.
 
+#### B2 as built (2026-12-17)
+
+- **Tab names.** The tabs are "Examples" ("Przykłady"), "Quick filter" and "Rule of my alert". "Examples" matches the
+  builder's catalog and its note. Four example cards show, then "Show all 10 examples". The chosen card stays in view.
+  With all ten open, Run screen sat about five screens down on a 390 px phone.
+- **Quick filter.** It offers:
+  - a confirmed candlestick pattern;
+  - a harmonic pattern whose stop isn't hit;
+  - an Elliott Wave signal;
+  - RSI divergence (regular, from the zone, confirmed by a turn);
+  - the close above or below the 50- or 200-day SMA.
+
+  Each pattern choice takes a direction and the latest 1, 3 or 5 candles.
+- **Rule of my alert.** Alerts that check only weekly or monthly closes are listed but disabled, with the reason.
+  So are alerts that use insider or Congress trades, and alerts that use the outlook (until a READY index day exists).
+- **Row actions.** The row menu has "Open" and "Add to watchlist…". "Create alert for this stock" moves to PR E,
+  together with the screen draft (§8), so the builder opens with the rule rather than empty.
+- **Sorting.** "Why it matched" sorts by conditions met only for rules that can match in part (an ANY group or ANY
+  rule). For all-conditions rules every row has the same count.
+- **Announcements.** Progress and results go to a visually hidden status region, at most once every 3 s. The visible
+  status line holds only refusals and errors, so the summary isn't shown twice.
+- **Preparing patterns on servers without the analysis store.** Without the store (`analysis-store.enabled`, which
+  follows the background and schedule switches), a "Preparing patterns" member stays unprepared. Production runs the
+  store; review servers with schedules off don't.
+- **Design critique (self-run, `design:design-critique`).** Three fixes were made: the folded examples, consistent
+  table header sizes, and the conditions sort. Still open for G: on one-condition rules the "Why it matched" chip
+  repeats the rule on every row. Showing the measured values (close against the average) would say more.
+
 ---
 
 ## 7. Saved screens and presets

@@ -12,7 +12,7 @@
 <body class="ui-refresh">
 <div th:replace="~{fragments/navbar :: navbar}"></div>
 <!-- All watchlists as cards, or one list's own page (watchlists.js fills the list's actions and content). -->
-<main class="dashboard-container wl-page" th:classappend="${selectedWatchlistId != null} ? 'wl-page-list' : 'wl-page-index'">
+<main class="dashboard-container wl-page" th:classappend="${selectedWatchlistId != null} ? 'wl-page-list' : 'wl-page-index'" th:attr="data-screener=${screenerEnabled ? 'on' : null}">
   <header class="app-hero wl-page-header">
     <div class="app-hero-copy">
       <nav th:if="${selectedWatchlistId != null}" class="wl-breadcrumb" aria-label="Breadcrumb" th:aria-label="#{watchlists.breadcrumbAria}">
