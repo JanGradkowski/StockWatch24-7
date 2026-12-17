@@ -159,6 +159,35 @@ class RateLimitFilterTest {
         }
     }
 
+    /**
+     * Market screener buckets (docs/market-screener-plan.md §9.3): starting a screen is counted per account in the
+     * database; polling, paging, re-sorting and cancelling locally, 120 a minute; the rule preview locally, 60 a minute.
+     */
+    @Test
+    void screensCountStartsPerAccountAndReadsAndRuleProbesLocally() throws Exception {
+        RequestRateLimiter limiter = mock(RequestRateLimiter.class);
+        when(limiter.tryAcquire(org.mockito.ArgumentMatchers.anyString(), org.mockito.ArgumentMatchers.anyInt(),
+                org.mockito.ArgumentMatchers.any())).thenReturn(true);
+        RateLimitFilter filter = new RateLimitFilter(limiter);
+        SecurityContextHolder.getContext().setAuthentication(
+                UsernamePasswordAuthenticationToken.authenticated("Screens@Example.com", null, java.util.List.of()));
+        try {
+            MockHttpServletRequest start = new MockHttpServletRequest("POST", "/api/screens/runs");
+            filter.doFilter(start, new MockHttpServletResponse(), new MockFilterChain());
+            verify(limiter).tryAcquire(eq("screen-run:user:screens@example.com"), eq(10), eq(java.time.Duration.ofMinutes(1)));
+
+            assertThat(statusAfter(filter, "/api/screens/runs/6f0c", 60)).isEqualTo(200);
+            assertThat(statusAfter(filter, "POST", "/api/screens/runs/6f0c/sort", 40)).isEqualTo(200);
+            assertThat(statusAfter(filter, "/api/screens/catalog", 20)).isEqualTo(200);
+            assertThat(statusAfter(filter, "/api/screens/runs", 1)).as("the 121st read in a minute").isEqualTo(429);
+            assertThat(statusAfter(filter, "POST", "/api/custom-alerts/preview", 60)).isEqualTo(200);
+            assertThat(statusAfter(filter, "POST", "/api/custom-alerts/preview", 1)).isEqualTo(429);
+            org.mockito.Mockito.verifyNoMoreInteractions(limiter);
+        } finally {
+            SecurityContextHolder.clearContext();
+        }
+    }
+
     /** The status of the last of {@code count} GET requests from one address. */
     private static int statusAfter(RateLimitFilter filter, String path, int count) throws Exception {
         return statusAfter(filter, "GET", path, count);

@@ -36,10 +36,14 @@ import java.util.UUID;
 @Component
 public class SharedAnalysisStore {
     private static final Logger log = LoggerFactory.getLogger(SharedAnalysisStore.class);
-    /** Priorities: followed stocks first; stocks several people opened; stocks opened once. */
+    /**
+     * Priorities: followed stocks first; stocks several people opened; stocks opened once; stocks of a screened list
+     * whose patterns are not prepared (docs/market-screener-plan.md §2.11), which have their own cap and budget.
+     */
     public static final int FOLLOWED = 0;
     public static final int POPULAR = 2;
     public static final int VIEWED = 3;
+    public static final int SCREENED = 4;
     /** Elliott history priorities (V92 coverage): previews 0, popular stocks 2, followed stocks 3. */
     static final int HISTORY_POPULAR = 2;
     static final int HISTORY_FOLLOWED = 3;
@@ -56,13 +60,16 @@ public class SharedAnalysisStore {
     private final boolean followedHistories;
     private final int lookupsPerUserHour;
     private final int maxPending;
+    private final int maxScreenedPending;
     private final long viewedBudgetNanos;
+    private final long screenedBudgetNanos;
     private final int popularViewers;
     private final long sliceMillis;
     private final String owner = "analysis-store-" + UUID.randomUUID();
     private BackgroundJobDispatcher dispatcher;
     private long budgetHour = -1;
     private long budgetUsedNanos;
+    private long screenedUsedNanos;
 
     public SharedAnalysisStore(JdbcTemplate db, CustomAlertFactsLoader facts, StockAssetRepository assets, ElliottHistoryStore histories,
                                @Value("${analysis-store.enabled:${custom-alerts.background-enabled:${alerts.schedule.enabled:true}}}") boolean enabled,
@@ -71,7 +78,9 @@ public class SharedAnalysisStore {
                                @Value("${analysis-store.followed-histories:true}") boolean followedHistories,
                                @Value("${analysis-store.lookups-per-user-hour:30}") int lookupsPerUserHour,
                                @Value("${analysis-store.max-pending:500}") int maxPending,
+                               @Value("${analysis-store.max-screened-pending:3000}") int maxScreenedPending,
                                @Value("${analysis-store.viewed-budget-seconds-per-hour:300}") long viewedBudgetSeconds,
+                               @Value("${analysis-store.screened-budget-seconds-per-hour:600}") long screenedBudgetSeconds,
                                @Value("${analysis-store.popular-viewers:2}") int popularViewers,
                                @Value("${analysis-store.slice-ms:20000}") long sliceMillis) {
         this.db = db;
@@ -84,7 +93,9 @@ public class SharedAnalysisStore {
         this.followedHistories = followedHistories;
         this.lookupsPerUserHour = Math.max(0, lookupsPerUserHour);
         this.maxPending = Math.max(1, maxPending);
+        this.maxScreenedPending = Math.max(1, maxScreenedPending);
         this.viewedBudgetNanos = Math.max(0, viewedBudgetSeconds) * 1_000_000_000L;
+        this.screenedBudgetNanos = Math.max(0, screenedBudgetSeconds) * 1_000_000_000L;
         this.popularViewers = Math.max(1, popularViewers);
         this.sliceMillis = Math.max(1000, sliceMillis);
     }
@@ -108,15 +119,22 @@ public class SharedAnalysisStore {
 
     /**
      * Keeps the queue of stocks nobody follows within its cap: the lowest-priority, oldest requests go first.
-     * Followed stocks are never dropped (their number is bounded by the follow limits).
+     * Followed stocks are never dropped (their number is bounded by the follow limits). Screened stocks have their
+     * own cap, so a busy screener cannot push out stocks people opened, nor the reverse; the oldest go first.
      */
     private void trim() {
         db.update("""
                 delete from analysis_requests r using (
-                    select stock_asset_id, interval from analysis_requests where priority <> ? and lease_owner is null
+                    select stock_asset_id, interval from analysis_requests where priority not in (?, ?) and lease_owner is null
                     order by priority, requested_at desc offset ?) dropped
                 where r.stock_asset_id = dropped.stock_asset_id and r.interval = dropped.interval
-                """, FOLLOWED, maxPending);
+                """, FOLLOWED, SCREENED, maxPending);
+        db.update("""
+                delete from analysis_requests r using (
+                    select stock_asset_id, interval from analysis_requests where priority = ? and lease_owner is null
+                    order by requested_at desc offset ?) dropped
+                where r.stock_asset_id = dropped.stock_asset_id and r.interval = dropped.interval
+                """, SCREENED, maxScreenedPending);
     }
 
     /**
@@ -191,14 +209,15 @@ public class SharedAnalysisStore {
 
     /**
      * One time slice of queued snapshots, best priority first. Pauses while scheduled alert checks are waiting or
-     * running; stocks nobody follows wait once the hour's budget is spent. Returns how many were handled.
+     * running; stocks nobody follows wait once the hour's budget is spent, and screened stocks once theirs is.
+     * Returns how many were handled.
      */
     public int work() {
         if (checksRunning()) return 0;
         long deadline = System.nanoTime() + sliceMillis * 1_000_000L;
         int handled = 0;
         while (System.nanoTime() < deadline) {
-            Optional<Request> next = claimNext(budgetLeft());
+            Optional<Request> next = claimNext(budgetLeft(), screenedBudgetLeft());
             if (next.isEmpty()) break;
             Request request = next.get();
             long started = System.nanoTime();
@@ -214,7 +233,8 @@ public class SharedAnalysisStore {
                         where stock_asset_id = ? and interval = ? and lease_owner = ?
                         """, failure.getClass().getSimpleName(), request.stockAssetId(), request.interval().name(), owner);
             }
-            if (request.priority() != FOLLOWED) spend(System.nanoTime() - started);
+            if (request.priority() == SCREENED) spendScreened(System.nanoTime() - started);
+            else if (request.priority() != FOLLOWED) spend(System.nanoTime() - started);
             handled++;
         }
         return handled;
@@ -236,29 +256,48 @@ public class SharedAnalysisStore {
 
     record Request(long stockAssetId, TimeInterval interval, int priority) { }
 
-    /** Claims the best waiting request (or one whose worker stopped); only followed stocks once the budget is spent. */
-    private Optional<Request> claimNext(boolean budgetLeft) {
+    /**
+     * Claims the best waiting request (or one whose worker stopped). Once the hour's budget for stocks nobody follows
+     * is spent only followed and screened stocks are claimed; screened ones only while their own budget lasts.
+     */
+    private Optional<Request> claimNext(boolean budgetLeft, boolean screenedBudgetLeft) {
         return db.query("""
                 update analysis_requests r set lease_owner = ?, lease_until = ?, attempts = r.attempts + 1
                 from (select stock_asset_id, interval from analysis_requests
-                      where (lease_owner is null or lease_until < current_timestamp) and attempts < 3 and (? or priority = ?)
+                      where (lease_owner is null or lease_until < current_timestamp) and attempts < 3
+                        and (priority = ? or (priority = ? and ?) or (priority not in (?, ?) and ?))
                       order by priority, requested_at limit 1 for update skip locked) next
                 where r.stock_asset_id = next.stock_asset_id and r.interval = next.interval
                 returning r.stock_asset_id, r.interval, r.priority
                 """, (row, index) -> new Request(row.getLong(1), TimeInterval.valueOf(row.getString(2)), row.getInt(3)),
-                owner, Timestamp.from(Instant.now().plus(LEASE)), budgetLeft, FOLLOWED).stream().findFirst();
+                owner, Timestamp.from(Instant.now().plus(LEASE)), FOLLOWED, SCREENED, screenedBudgetLeft, FOLLOWED, SCREENED,
+                budgetLeft).stream().findFirst();
     }
 
-    private synchronized boolean budgetLeft() {
+    private synchronized void newHour() {
         long hour = System.currentTimeMillis() / 3_600_000L;
         if (hour != budgetHour) {
             budgetHour = hour;
             budgetUsedNanos = 0;
+            screenedUsedNanos = 0;
         }
+    }
+
+    private synchronized boolean budgetLeft() {
+        newHour();
         return budgetUsedNanos < viewedBudgetNanos;
+    }
+
+    private synchronized boolean screenedBudgetLeft() {
+        newHour();
+        return screenedUsedNanos < screenedBudgetNanos;
     }
 
     private synchronized void spend(long nanos) {
         budgetUsedNanos += nanos;
+    }
+
+    private synchronized void spendScreened(long nanos) {
+        screenedUsedNanos += nanos;
     }
 }

@@ -87,11 +87,12 @@ public class ScreenEvaluator {
 
     /**
      * One stock's outcome. {@code details} names what the status is about: failing dates, missing families,
-     * unavailable conditions or the candles needed. {@code result} is set for CHECKED stocks; {@code micros} is the
-     * time its evaluation took, its rows already loaded.
+     * unavailable conditions or the candles needed. {@code result}, {@code close} and {@code changePercent} (the
+     * screen day's close and its change from the close before) are set for CHECKED stocks; {@code micros} is the time
+     * its evaluation took, its rows already loaded.
      */
     public record MemberResult(String symbol, MemberStatus status, boolean matched, LocalDate lastData, List<String> details,
-                               CustomAlertEvaluator.Result result, long micros) {
+                               CustomAlertEvaluator.Result result, Double close, Double changePercent, long micros) {
         public MemberResult {
             details = List.copyOf(details);
         }
@@ -101,7 +102,7 @@ public class ScreenEvaluator {
         }
 
         MemberResult timed(long micros) {
-            return new MemberResult(symbol, status, matched, lastData, details, result, micros);
+            return new MemberResult(symbol, status, matched, lastData, details, result, close, changePercent, micros);
         }
     }
 
@@ -197,11 +198,14 @@ public class ScreenEvaluator {
             if (Boolean.TRUE.equals(condition.facts().get("unavailable"))) unavailable.add(condition.id());
         }
         if (!unavailable.isEmpty()) return result(symbol, MemberStatus.UNAVAILABLE, lastData, unavailable);
-        return new MemberResult(symbol, MemberStatus.CHECKED, evaluated.matched(), lastData, List.of(), evaluated, 0);
+        Double close = series.getLast().getClosePrice();
+        Double previous = series.size() < 2 ? null : series.get(series.size() - 2).getClosePrice();
+        Double change = close == null || previous == null || previous == 0 ? null : (close / previous - 1) * 100;
+        return new MemberResult(symbol, MemberStatus.CHECKED, evaluated.matched(), lastData, List.of(), evaluated, close, change, 0);
     }
 
     private static MemberResult result(String symbol, MemberStatus status, LocalDate lastData, List<String> details) {
-        return new MemberResult(symbol, status, false, lastData, details, null, 0);
+        return new MemberResult(symbol, status, false, lastData, details, null, null, null, 0);
     }
 
     /** Days of {@code rows} from {@code from} on and before {@code before} whose source the universe does not accept. */

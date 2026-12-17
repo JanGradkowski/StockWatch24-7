@@ -539,6 +539,11 @@ create table market_data_provider_daily_usage (
 
 ### V114 `screen_runs.sql` (B1)
 
+As built in B1. Besides the first draft: `member_count`, `newer_count` and `computed_at` on sets (the header's counts,
+and whether a set ever completed, so a cancelled recomputation falls back to its last results); `universe_key` and
+`free_rerun` on runs (the set's universe, and a re-run within the hour of one that queued preparations, which does not
+count toward the 30).
+
 ```sql
 create table screen_result_sets (
     cache_key char(64) primary key,
@@ -548,11 +553,14 @@ create table screen_result_sets (
     status varchar(16) not null check (status in ('COMPUTING', 'READY', 'FAILED')),
     lease_owner varchar(64),
     lease_until timestamptz,
+    member_count integer not null default 0,
     checked_count integer not null default 0,
     matched_count integer not null default 0,
     not_checked_count integer not null default 0,
     preparing_count integer not null default 0,
+    newer_count integer not null default 0,
     created_at timestamptz not null default current_timestamp,
+    computed_at timestamptz,
     reusable_until timestamptz not null,
     keep_until timestamptz not null
 );
@@ -579,6 +587,7 @@ create table screen_runs (
     saved_screen_id bigint,
     universe_kind varchar(16) not null check (universe_kind in ('INDEX', 'WATCHLIST')),
     universe_id varchar(40),
+    universe_key varchar(120) not null,
     watchlist_id bigint references watchlists (id) on delete set null,
     interval varchar(16) not null check (interval in ('DAILY')),
     data_day date not null,
@@ -588,6 +597,7 @@ create table screen_runs (
     cache_key char(64) not null,
     status varchar(16) not null check (status in ('QUEUED', 'RUNNING', 'DONE', 'FAILED', 'CANCELLED')),
     computed boolean not null default false,
+    free_rerun boolean not null default false,
     progress_done integer not null default 0,
     progress_total integer not null default 0,
     error varchar(300),
@@ -600,6 +610,9 @@ create table screen_runs (
 create index screen_runs_owner on screen_runs (user_id, created_at desc);
 create index screen_runs_queue on screen_runs (created_at) where status in ('QUEUED', 'RUNNING');
 create index screen_runs_watchlist on screen_runs (watchlist_id, created_at) where watchlist_id is not null;
+create index screen_runs_key on screen_runs (cache_key);
+-- The daily cap on computed runs across all accounts counts these.
+create index screen_runs_computed on screen_runs (created_at) where computed;
 create unique index screen_runs_one_active on screen_runs (user_id) where status in ('QUEUED', 'RUNNING');
 ```
 
