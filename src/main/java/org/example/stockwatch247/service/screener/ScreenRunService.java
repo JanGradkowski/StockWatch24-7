@@ -149,9 +149,9 @@ public class ScreenRunService {
     // ------------------------------------------------------------------ catalog
 
     public CatalogView catalog(User user) {
-        List<String> kinds = universes.readyIndexDay().isPresent()
+        List<String> kinds = universes.outlookDay().isPresent()
                 ? List.of("VALUE", "DIVERGENCE", "PATTERN", "OUTLOOK") : List.of("VALUE", "DIVERGENCE", "PATTERN");
-        // Outlook presets wait for a READY index day (PR C), as outlook conditions do.
+        // Outlook presets wait for prepared outlooks (PR C2), as outlook conditions do.
         List<ScreenPresets.Preset> offered = presets.all().stream()
                 .filter(preset -> kinds.contains("OUTLOOK") || !preset.kinds().contains("OUTLOOK")).toList();
         return new CatalogView(universes.indexUniverses(), universes.watchlistUniverses(user.getId()), offered, kinds,
@@ -190,7 +190,7 @@ public class ScreenRunService {
         }
         String sort = sort(request.sort());
         ScreenRules.ScreenRule rule = ScreenRules.parse(request.definition(), catalog);
-        if (rule.usesOutlook() && universes.readyIndexDay().isEmpty()) {
+        if (rule.usesOutlook() && universes.outlookDay().isEmpty()) {
             throw new UserInputException("Outlook conditions need the nightly index data, which is off here.");
         }
         UniverseRequest universe = request.universe();

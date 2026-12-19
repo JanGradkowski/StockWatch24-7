@@ -437,6 +437,69 @@ What it means for B1/B2:
 
 ---
 
+### 2.12 C1 as built (2026-12-18)
+
+C is built as two PRs:
+- **C1** prepares the data: membership, the probe, downloads inside the headroom, member status and facts, and
+  READY or PARTIAL days.
+- **C2** builds screens on that data: index runs, picker states, the factory outlook with the `^GSPC` check, outlook
+  presets and column, the split hook, and decision 8's screened lists.
+
+**Queue**
+- The opening (00:15 and 05:00 UTC) writes one PENDING `screen_member_facts` row per member for D.
+- If Twelve Data answers for fewer than two of the three probe stocks (no key, an outage, no credits), the night is
+  not opened. Stored rows would only say what was downloaded before, not which day the provider has. A development
+  run without a key otherwise closed an old day "READY 0/30".
+- Slices run on a new dispatcher queue, `universe-day`: one 20-second slice every 20 seconds. Each slice claims rows
+  with a 5-minute lease (`for update skip locked`), so any instance can work them.
+- A slice pauses while checks run. When the screener's minute is used up it returns without sleeping, and the next
+  dispatch after that minute continues.
+
+**Patterns**
+- Each fresh member gets a SCREENED request in the shared analysis store. The snapshot CPU runs in the store's own
+  slices and hourly budget, not in the job.
+- So the job needs neither `screener.refresh.lanes` nor a non-waiting `getOrCompute`. C2 revisits this if snapshot
+  waits show up.
+
+**Downloads**
+- One credit buys up to 5,000 bars. A member gets 1,200 bars when its window:
+  - fails the source rule;
+  - is more than 25 sessions behind;
+  - or is shorter than 1,199 rows and had no 1,200-bar download this month (`whole_download_on`; after one, a short
+    window means a young listing).
+- Otherwise it gets the newest 30 bars.
+- Hourly rows that fail the rule get one 5,000-bar download. If they still fail, they wait 30 days
+  (`hourly_retry_on`).
+
+**Credits**
+- Each slice measures the allowance again and spends at most `ScreenRefreshBudget.measure().allowed()`.
+- It also spends at most 60 % of the global minute limit, through the `TWELVE_DATA_SCREENER` day and minute windows.
+  `TWELVE_DATA_SCREENER_MINUTE_REQUEST_LIMIT` and `TWELVE_DATA_SCREENER_DAILY_REQUEST_LIMIT` can lower that share.
+- The probe's three requests come before the allowance check.
+
+**Day states**
+- READY: no PENDING member is left.
+- A 00:15 pass that runs out of credits leaves the day PREPARING.
+- The 05:00 pass retries STALE, MISSING and SOURCE members, except those waiting for a retry date. If credits run out,
+  it marks the rest SKIPPED and ends the day PARTIAL.
+- `readyIndexDay()` reads READY **and** PARTIAL days: the provider had that day either way, and a watchlist value rule
+  should read it.
+- Outlook conditions and presets depend on `outlookDay()`, which stays empty until C2 computes outlooks. Before this,
+  they depended on `readyIndexDay()`, so a READY index day would have offered outlook screens with nothing behind them.
+  Index screens still answer 400 in C1.
+
+**Membership** is rebuilt from the JSON at each opening rather than at startup, so a deploy with a new snapshot applies
+from the next night.
+
+**Dead tickers**
+- A member STALE for more than 10 sessions is retried weekly (R18).
+- A member still SOURCE after a 1,200-bar download becomes `SOURCE_PERSISTENT` and is retried in 30 days.
+
+**Development subset on the free plan:** `SCREENER_REFRESH_ENABLED=true`, `SCREENER_REFRESH_UNIVERSES=dow`,
+`SCREENER_REFRESH_RESERVE=600`.
+- The first night costs about 33 credits: the probe plus a 1,200-bar window for each member without one.
+- Later nights cost about 30: the probe, and one 30-bar delta per member the probe didn't cover.
+
 ## 3. Cost of one scan
 
 ### 3.1 Measured numbers
@@ -1130,7 +1193,7 @@ Integration tests get an empty schema and copy what they need (project notes).
 | B2 | **Screener page (watchlists)** | Page, nav, data-age line, presets and quick filter without outlook, "rule of my alert", results with the 100 cap, preparing message, not-checked, row actions, i18n, assistant page file, JS and browser checks, design critique | `screener.enabled` | L | Medium |
 | E | **Screen → alert and list** | `alert-room`, list from listed matches, builder `from=screen` with the N12 details, settings note | `screener.enabled` | M | Medium: builder |
 | D | **Saved screens** | V115; CRUD, pin, panel, account export | `screener.enabled` | M | Low |
-| C | **Prepared days (indexes, screened lists)** | V116; `PreparedDayJob` (probe, measured reserve, Twelve-Data-only path with 1,200-bar re-download, hourly re-download, `SOURCE_PERSISTENT`, slices without sleeping, analysis-pool lanes, skipped leased keys, dead tickers), decision 8 refresh, factory outlook with the benchmark rule, outlook presets and column, picker states, `^GSPC` check, dev subset, split hook | `screener.refresh.enabled=false`, `screener.refresh.screened-lists.enabled=false`, `screener.refresh.universes` | L | High: budget and night load; only the Dow subset runs before launch |
+| C | **Prepared days (indexes, screened lists)**, built as C1 (data) and C2 (screens), §2.12 | V116; `PreparedDayJob` (probe, measured reserve, Twelve-Data-only path with 1,200-bar re-download, hourly re-download, `SOURCE_PERSISTENT`, slices without sleeping, analysis-pool lanes, skipped leased keys, dead tickers), decision 8 refresh, factory outlook with the benchmark rule, outlook presets and column, picker states, `^GSPC` check, dev subset, split hook | `screener.refresh.enabled=false`, `screener.refresh.screened-lists.enabled=false`, `screener.refresh.universes` | L | High: budget and night load; only the Dow subset runs before launch |
 | F | **Rule editor on the page** | Builder rule-only mode embedded; "Find stocks that match now" from builder and alert page | `screener.enabled` | L | Medium: 2,801-line builder |
 | G | **Measured extras** | Signal-age sort, optional sparkline, nightly preset warm-up, weekly universes if approved | `screener.enabled` | M | Low–medium |
 

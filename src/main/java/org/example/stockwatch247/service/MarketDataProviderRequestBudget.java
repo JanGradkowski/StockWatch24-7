@@ -20,7 +20,11 @@ import java.util.concurrent.atomic.AtomicReference;
 public class MarketDataProviderRequestBudget {
     private static final String TWELVE_DATA = "TWELVE_DATA";
     private static final String TWELVE_DATA_INTERACTIVE = "TWELVE_DATA_INTERACTIVE";
+    /** The screener's nightly refresh (docs/market-screener-plan.md §2.4): its own day and minute windows. */
+    public static final String TWELVE_DATA_SCREENER = "TWELVE_DATA_SCREENER";
+    public static final String TWELVE_DATA_GLOBAL = TWELVE_DATA;
     private static final ThreadLocal<Boolean> BACKGROUND = ThreadLocal.withInitial(() -> false);
+    private static final ThreadLocal<Boolean> SCREENER = ThreadLocal.withInitial(() -> false);
     private static final int DAILY_USE_RETENTION_DAYS = 30;
     private final AtomicReference<LocalDate> lastDailyCleanup = new AtomicReference<>();
 
@@ -29,6 +33,8 @@ public class MarketDataProviderRequestBudget {
     private final int twelveDataDailyLimit;
     private final int interactiveMinuteLimit;
     private final int interactiveDailyLimit;
+    private int screenerMinuteLimit;
+    private int screenerDailyLimit;
     private final Clock clock;
 
     @Autowired
@@ -37,9 +43,22 @@ public class MarketDataProviderRequestBudget {
             @Value("${market-data.twelve-data.minute-request-limit:7}") int twelveDataMinuteLimit,
             @Value("${market-data.twelve-data.daily-request-limit:760}") int twelveDataDailyLimit,
             @Value("${market-data.twelve-data.interactive-minute-request-limit:3}") int interactiveMinuteLimit,
-            @Value("${market-data.twelve-data.interactive-daily-request-limit:250}") int interactiveDailyLimit) {
+            @Value("${market-data.twelve-data.interactive-daily-request-limit:250}") int interactiveDailyLimit,
+            @Value("${market-data.twelve-data.screener-minute-request-limit:0}") int screenerMinuteLimit,
+            @Value("${market-data.twelve-data.screener-daily-request-limit:0}") int screenerDailyLimit) {
         this(jdbcTemplate, twelveDataMinuteLimit, twelveDataDailyLimit, interactiveMinuteLimit,
                 interactiveDailyLimit, Clock.systemUTC());
+        screenerLimits(screenerMinuteLimit, screenerDailyLimit);
+    }
+
+    /**
+     * The screener's share (plan §2.4): at most 60 % of the global minute limit, and by default the whole daily limit,
+     * which the job lowers further to the measured headroom. Zero means the default.
+     */
+    final void screenerLimits(int minute, int daily) {
+        int share = Math.max(1, (int) Math.floor(twelveDataMinuteLimit * 0.6));
+        this.screenerMinuteLimit = minute > 0 ? Math.min(minute, share) : share;
+        this.screenerDailyLimit = daily > 0 ? Math.min(daily, twelveDataDailyLimit) : twelveDataDailyLimit;
     }
 
     MarketDataProviderRequestBudget(
@@ -64,6 +83,7 @@ public class MarketDataProviderRequestBudget {
         this.interactiveMinuteLimit = Math.clamp(interactiveMinuteLimit, 1, this.twelveDataMinuteLimit);
         this.interactiveDailyLimit = Math.clamp(interactiveDailyLimit, 1, this.twelveDataDailyLimit);
         this.clock = clock;
+        screenerLimits(0, 0);
     }
 
     /**
@@ -74,6 +94,21 @@ public class MarketDataProviderRequestBudget {
         boolean previous = BACKGROUND.get();
         BACKGROUND.set(true);
         return () -> BACKGROUND.set(previous);
+    }
+
+    /**
+     * Marks the current thread as the screener's nightly refresh: background work that also spends the screener's own
+     * windows, so it can never take more than its share of a minute.
+     */
+    public static Scope screener() {
+        boolean previousBackground = BACKGROUND.get();
+        boolean previousScreener = SCREENER.get();
+        BACKGROUND.set(true);
+        SCREENER.set(true);
+        return () -> {
+            BACKGROUND.set(previousBackground);
+            SCREENER.set(previousScreener);
+        };
     }
 
     public interface Scope extends AutoCloseable {
@@ -92,6 +127,11 @@ public class MarketDataProviderRequestBudget {
                 .truncatedTo(ChronoUnit.DAYS).toInstant();
         Instant minuteStart = now.truncatedTo(ChronoUnit.MINUTES);
         boolean interactive = !BACKGROUND.get();
+        boolean screener = SCREENER.get();
+        if (screener) {
+            consumeWindow(TWELVE_DATA_SCREENER, "DAY", dayStart, screenerDailyLimit);
+            consumeWindow(TWELVE_DATA_SCREENER, "MINUTE", minuteStart, screenerMinuteLimit);
+        }
         if (interactive) {
             consumeWindow(TWELVE_DATA_INTERACTIVE, "DAY", dayStart, interactiveDailyLimit);
             consumeWindow(TWELVE_DATA_INTERACTIVE, "MINUTE", minuteStart, interactiveMinuteLimit);
@@ -102,6 +142,7 @@ public class MarketDataProviderRequestBudget {
         LocalDate day = dayStart.atOffset(ZoneOffset.UTC).toLocalDate();
         countDailyUse(TWELVE_DATA, day);
         if (interactive) countDailyUse(TWELVE_DATA_INTERACTIVE, day);
+        if (screener) countDailyUse(TWELVE_DATA_SCREENER, day);
         forgetOldDailyUse(day);
     }
 
@@ -122,6 +163,22 @@ public class MarketDataProviderRequestBudget {
     }
 
     public record DailyUse(String provider, LocalDate day, int requests) {
+    }
+
+    public int dailyLimit() {
+        return twelveDataDailyLimit;
+    }
+
+    public int minuteLimit() {
+        return twelveDataMinuteLimit;
+    }
+
+    public int screenerDailyLimit() {
+        return screenerDailyLimit;
+    }
+
+    public LocalDate today() {
+        return clock.instant().atOffset(ZoneOffset.UTC).toLocalDate();
     }
 
     private void countDailyUse(String provider, LocalDate day) {
@@ -184,7 +241,7 @@ public class MarketDataProviderRequestBudget {
         if (counts.isEmpty()) {
             throw new BudgetUnavailableException(
                     "The local Twelve Data " + windowKind.toLowerCase(Locale.ROOT)
-                            + " request budget is exhausted; using fallback data.");
+                            + " request budget is exhausted; using fallback data.", windowKind);
         }
     }
 
@@ -204,8 +261,21 @@ public class MarketDataProviderRequestBudget {
     }
 
     public static class BudgetUnavailableException extends RuntimeException {
+        private final String windowKind;
+
+        public BudgetUnavailableException(String message, String windowKind) {
+            super(message);
+            this.windowKind = windowKind;
+        }
+
+        /** A minute window refused: the next minute has room again. */
+        public boolean minuteWindow() {
+            return "MINUTE".equals(windowKind);
+        }
+
         public BudgetUnavailableException(String message) {
             super(message);
+            this.windowKind = null;
         }
     }
 }

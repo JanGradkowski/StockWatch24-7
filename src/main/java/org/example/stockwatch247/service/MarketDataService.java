@@ -443,6 +443,53 @@ public class MarketDataService {
         }
     }
 
+    /**
+     * The screener's nightly refresh (docs/market-screener-plan.md §2.5): Twelve Data only, never Yahoo, inside the
+     * screener's request windows. {@code outputSize} goes up to 1,200 daily bars, so one credit replaces a whole
+     * 1,199-row window whose rows came from elsewhere, and up to 5,000 intraday bars. With {@code respectCooldown}, a stock another worker synced recently is
+     * read from the database instead (the probe). A refused reservation is thrown, so the job can stop its slice.
+     */
+    public CandleSyncResult refreshForScreens(String rawSymbol, String rawInterval, int outputSize, boolean respectCooldown) {
+        String symbol = SecurityInputValidator.requireMarketSymbol(rawSymbol);
+        String interval = SecurityInputValidator.requireInterval(rawInterval);
+        int size = Math.max(1, Math.min(interval.endsWith("min") ? SCREEN_REFRESH_MAX_INTRADAY_BARS : SCREEN_REFRESH_MAX_BARS, outputSize));
+        MarketDataSyncCoordinator.Claim claim = syncCoordinator.tryClaim(
+                symbol, interval, respectCooldown ? getProviderCooldownSeconds(interval) : 0L, syncLeaseSeconds);
+        if (!claim.acquired()) {
+            return new CandleSyncResult(claim.status() == MarketDataSyncCoordinator.ClaimStatus.IN_PROGRESS
+                    ? CandleSource.CACHE_REFRESH_IN_PROGRESS : CandleSource.CACHE, 0, null);
+        }
+        boolean successful = false;
+        try (MarketDataProviderRequestBudget.Scope ignored = MarketDataProviderRequestBudget.screener()) {
+            List<MarketDataBar> bars;
+            try {
+                bars = twelveDataService.getTimeSeries(symbol, toTwelveDataInterval(interval), size);
+            } catch (MarketDataProviderRequestBudget.BudgetUnavailableException refused) {
+                throw refused;
+            } catch (Exception failure) {
+                return new CandleSyncResult(CandleSource.NONE, 0, "Twelve Data: " + failureMessage(failure));
+            }
+            if (bars.isEmpty()) return new CandleSyncResult(CandleSource.NONE, 0, "Twelve Data returned no candles.");
+            ensureAsset(symbol);
+            Persisted persisted = persistChangedCandles(symbol, interval, bars, CandleSource.TWELVE_DATA, false);
+            syncCoordinator.markSuccessful(claim);
+            successful = true;
+            if (persisted.changed() > 0 && eventPublisher != null) {
+                eventPublisher.publishEvent(new CandleDataChangedEvent(symbol, interval, persisted.changed()));
+            }
+            log.info("Screen refresh symbol={} interval={} requested={} returned={} persisted={} relabelled={}",
+                    symbol, interval, size, bars.size(), persisted.changed(), persisted.relabelled());
+            return new CandleSyncResult(CandleSource.TWELVE_DATA, persisted.changed(), null);
+        } finally {
+            if (!successful) syncCoordinator.release(claim);
+        }
+    }
+
+    /** One more bar than a screen reads (1,199), so a re-download replaces the whole window. */
+    public static final int SCREEN_REFRESH_MAX_BARS = 1_200;
+    /** Hourly rows behind an Elliott key: Twelve Data's most per request. */
+    public static final int SCREEN_REFRESH_MAX_INTRADAY_BARS = 5_000;
+
     public CandlePage loadCandlePage(String rawSymbol, String rawInterval, Long beforeTimestamp, int requestedLimit) {
         return loadCandlePage(rawSymbol, rawInterval, beforeTimestamp, requestedLimit, false);
     }
