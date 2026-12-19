@@ -208,7 +208,13 @@ class SharedAnalysisStoreIntegrationTest {
     }
 
     private SharedAnalysisStore limited(int perUserHour, int maxPending, long viewedBudgetSeconds) {
-        return new SharedAnalysisStore(jdbc, facts, assets, histories, true, true, true, true, perUserHour, maxPending, viewedBudgetSeconds, 2, 20_000);
+        return limited(perUserHour, maxPending, viewedBudgetSeconds, 3_000, 600);
+    }
+
+    private SharedAnalysisStore limited(int perUserHour, int maxPending, long viewedBudgetSeconds, int maxScreenedPending,
+                                        long screenedBudgetSeconds) {
+        return new SharedAnalysisStore(jdbc, facts, assets, histories, true, true, true, true, perUserHour, maxPending,
+                maxScreenedPending, viewedBudgetSeconds, screenedBudgetSeconds, 2, 20_000);
     }
 
     private Map<Long, Integer> requests() {
@@ -250,6 +256,46 @@ class SharedAnalysisStoreIntegrationTest {
                 .containsEntry(stocks.get(1).getId(), SharedAnalysisStore.POPULAR);
         assertThat(jdbc.queryForObject("select count(*) from analysis_lookups where stock_asset_id = ?", Integer.class, tooShort.getId()))
                 .as("a stock without stored candles is not recorded").isZero();
+    }
+
+    /**
+     * Stocks of a screened list whose patterns are missing (docs/market-screener-plan.md §2.11): queued after opened
+     * stocks, never pushed out by them nor pushing them out, capped on their own (oldest dropped), and claimed only
+     * while their own hourly budget lasts.
+     */
+    @Test
+    void screenedStocksHaveTheirOwnPriorityCapAndBudget() {
+        jdbc.update("delete from analysis_requests");
+        SharedAnalysisStore store = limited(30, 2, 300, 3, 0);
+        List<StockAsset> screened = java.util.stream.IntStream.range(0, 4).mapToObj(index -> synthetic(60)).toList();
+        List<StockAsset> viewed = java.util.stream.IntStream.range(0, 3).mapToObj(index -> synthetic(60)).toList();
+        for (StockAsset stock : screened) {
+            store.request(stock.getId(), TimeInterval.DAILY, SharedAnalysisStore.SCREENED);
+            jdbc.update("update analysis_requests set requested_at = requested_at - interval '1 minute' where priority = ?",
+                    SharedAnalysisStore.SCREENED);
+        }
+        viewed.forEach(stock -> store.request(stock.getId(), TimeInterval.DAILY, SharedAnalysisStore.VIEWED));
+
+        Map<Long, Integer> queued = requests();
+        assertThat(queued.values().stream().filter(priority -> priority == SharedAnalysisStore.VIEWED)).as("their own cap").hasSize(2);
+        assertThat(queued.entrySet().stream().filter(entry -> entry.getValue() == SharedAnalysisStore.SCREENED).map(Map.Entry::getKey))
+                .as("three kept, the oldest dropped").containsExactlyInAnyOrder(screened.get(1).getId(), screened.get(2).getId(),
+                        screened.get(3).getId());
+        // Opening a screened stock moves it up; screening an opened one leaves it where it is. (The opened stocks were
+        // queued in one transaction, at one time, so which of them the cap dropped is not fixed.)
+        long stillViewed = queued.entrySet().stream().filter(entry -> entry.getValue() == SharedAnalysisStore.VIEWED)
+                .map(Map.Entry::getKey).findFirst().orElseThrow();
+        SharedAnalysisStore roomy = limited(30, 10, 300, 3, 0);
+        roomy.request(screened.get(3).getId(), TimeInterval.DAILY, SharedAnalysisStore.VIEWED);
+        roomy.request(stillViewed, TimeInterval.DAILY, SharedAnalysisStore.SCREENED);
+        assertThat(requests()).containsEntry(screened.get(3).getId(), SharedAnalysisStore.VIEWED)
+                .containsEntry(stillViewed, SharedAnalysisStore.VIEWED);
+
+        jdbc.update("delete from analysis_requests where priority <> ?", SharedAnalysisStore.SCREENED);
+        assertThat(store.work()).as("no screened budget this hour").isZero();
+        assertThat(limited(30, 2, 0, 3, 600).work()).as("their own budget, not the opened stocks' one").isEqualTo(2);
+        assertThat(requests()).isEmpty();
+        assertThat(storedRows(screened.get(1).getTickerSymbol())).isEqualTo(3);
     }
 
     @Test

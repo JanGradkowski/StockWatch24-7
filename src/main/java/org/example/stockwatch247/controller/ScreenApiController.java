@@ -1,0 +1,121 @@
+package org.example.stockwatch247.controller;
+
+import org.example.stockwatch247.i18n.ServerMessages;
+import org.example.stockwatch247.model.User;
+import org.example.stockwatch247.repository.UserRepository;
+import org.example.stockwatch247.security.CurrentAccount;
+import org.example.stockwatch247.service.screener.ScreenRefusedException;
+import org.example.stockwatch247.service.screener.ScreenRules;
+import org.example.stockwatch247.service.screener.ScreenRunService;
+import org.springframework.http.HttpStatus;
+import org.springframework.http.MediaType;
+import org.springframework.http.ResponseEntity;
+import org.springframework.web.bind.annotation.ExceptionHandler;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
+import org.springframework.web.bind.annotation.RestController;
+import org.springframework.web.server.ResponseStatusException;
+
+import java.security.Principal;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.UUID;
+
+/**
+ * The market screener's JSON API (docs/market-screener-plan.md §5): start a screen over one of your watchlists, poll
+ * it, page its matches and the stocks it could not check, re-sort it, cancel it, list recent ones. A run of another
+ * account answers 404, as a missing one does, and everything answers 404 while {@code screener.enabled} is off.
+ */
+@RestController
+@RequestMapping("/api/screens")
+public class ScreenApiController {
+    private final ScreenRunService runs;
+    private final UserRepository users;
+
+    public ScreenApiController(ScreenRunService runs, UserRepository users) {
+        this.runs = runs;
+        this.users = users;
+    }
+
+    public record SortRequest(String sort) { }
+
+    @GetMapping("/catalog")
+    public ScreenRunService.CatalogView catalog(Principal principal) {
+        return runs.catalog(user(principal));
+    }
+
+    /** 200 with the first page when a current result set answers it; 202 while it is queued or computing. */
+    @PostMapping(value = "/runs", consumes = MediaType.APPLICATION_JSON_VALUE)
+    public ResponseEntity<ScreenRunService.RunView> start(@RequestBody ScreenRunService.StartRequest request, Principal principal) {
+        User user = user(principal);
+        ScreenRunService.RunView view = runs.start(user, request);
+        return ResponseEntity.status(view.finished() ? HttpStatus.OK : HttpStatus.ACCEPTED).body(view);
+    }
+
+    @GetMapping("/runs")
+    public Map<String, List<ScreenRunService.RecentRun>> recent(Principal principal) {
+        return Map.of("runs", runs.recent(user(principal)));
+    }
+
+    @GetMapping("/runs/{id}")
+    public ScreenRunService.RunView get(@PathVariable String id, @RequestParam(defaultValue = "0") int page, Principal principal) {
+        User user = user(principal);
+        return runs.get(user, runId(id), page);
+    }
+
+    @GetMapping("/runs/{id}/not-checked")
+    public ScreenRunService.NotCheckedPage notChecked(@PathVariable String id, @RequestParam(defaultValue = "0") int page,
+                                                      Principal principal) {
+        User user = user(principal);
+        return runs.notChecked(user, runId(id), page);
+    }
+
+    @PostMapping(value = "/runs/{id}/sort", consumes = MediaType.APPLICATION_JSON_VALUE)
+    public ScreenRunService.RunView sort(@PathVariable String id, @RequestBody SortRequest request, Principal principal) {
+        User user = user(principal);
+        return runs.resort(user, runId(id), request == null ? null : request.sort());
+    }
+
+    @PostMapping("/runs/{id}/cancel")
+    public ScreenRunService.RunView cancel(@PathVariable String id, Principal principal) {
+        User user = user(principal);
+        return runs.cancel(user, runId(id));
+    }
+
+    @ExceptionHandler(ScreenRules.UnsupportedConditionsException.class)
+    public ResponseEntity<Map<String, Object>> unsupported(ScreenRules.UnsupportedConditionsException exception) {
+        Map<String, Object> body = new LinkedHashMap<>();
+        body.put("error", ServerMessages.translate(exception.getMessage()));
+        body.put("unsupported", exception.conditionIds());
+        return ResponseEntity.badRequest().body(body);
+    }
+
+    @ExceptionHandler(ScreenRefusedException.class)
+    public ResponseEntity<Map<String, Object>> refused(ScreenRefusedException exception) {
+        Map<String, Object> body = new LinkedHashMap<>();
+        body.put("error", ServerMessages.translate(exception.getMessage()));
+        body.putAll(exception.extra());
+        return ResponseEntity.status(exception.status()).body(body);
+    }
+
+    /** Checked before anything else, so a request learns nothing while the screener is off. */
+    private User user(Principal principal) {
+        if (!runs.enabled()) throw new ResponseStatusException(HttpStatus.NOT_FOUND);
+        User user = principal == null ? null : CurrentAccount.find(users, principal.getName()).orElse(null);
+        if (user == null) throw new ResponseStatusException(HttpStatus.UNAUTHORIZED);
+        return user;
+    }
+
+    private static UUID runId(String id) {
+        try {
+            return UUID.fromString(id);
+        } catch (IllegalArgumentException invalid) {
+            throw new ResponseStatusException(HttpStatus.NOT_FOUND);
+        }
+    }
+}

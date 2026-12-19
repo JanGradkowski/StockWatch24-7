@@ -25,6 +25,7 @@ class ServerMessagesCoverageTest {
     private static final Pattern MESSAGE_SITE = Pattern.compile(
             "new (?:UserInputException|IllegalArgumentException|IllegalStateException|ConflictException"
                     + "|TechnicalOutlookCapacityException|InsiderDataUnavailableException|CongressionalRefreshLimitException)\\(\\s*"
+                    + "|new ScreenRefusedException\\([A-Za-z.]+,\\s*"
                     + "|add(?:Flash)?Attribute\\(\"(?:success|error|message|warning|notice|[a-zA-Z]+(?:Error|Message))\",\\s*"
                     + "|(?:ApiErrorResponses\\.of|failure)\\([a-zA-Z]+,\\s*"
                     + "|Map\\.of\\(\"(?:error|status)\",\\s*(?:org\\.example\\.stockwatch247\\.i18n\\.ServerMessages\\.translate\\()?");

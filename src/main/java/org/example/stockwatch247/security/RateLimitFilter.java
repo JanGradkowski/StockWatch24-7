@@ -157,6 +157,18 @@ public class RateLimitFilter extends OncePerRequestFilter {
         if (path.startsWith("/api/stocks/")) {
             return new Limit("stock-data", 120, Duration.ofMinutes(1), true);
         }
+        // Market screener (docs/market-screener-plan.md §9.3): starting a screen is counted per account in the database;
+        // polling, paging, re-sorting and cancelling are counted here. The daily quotas live in ScreenRunService.
+        if ("POST".equals(method) && path.equals("/api/screens/runs")) {
+            return new Limit("screen-run", 10, Duration.ofMinutes(1));
+        }
+        if (path.startsWith("/api/screens/runs") || path.equals("/api/screens/catalog")) {
+            return new Limit("screen-read", 120, Duration.ofMinutes(1), true);
+        }
+        // The rule preview can download candles for a stock nobody opened.
+        if ("POST".equals(method) && path.equals("/api/custom-alerts/preview")) {
+            return new Limit("custom-alert-preview", 60, Duration.ofMinutes(1), true);
+        }
         // Shared charts: creating links is counted per account in the database; reading one is counted here. Unknown
         // links have their own per-account limit in SharedChartController.
         if ("POST".equals(method) && path.equals("/api/chart-shares")) {

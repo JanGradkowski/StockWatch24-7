@@ -19,7 +19,7 @@ import java.util.Set;
 @Component
 public class UsListings {
     /** US exchanges: Nasdaq (all tiers), NYSE, NYSE American, NYSE Arca, Cboe BZX and IEX. OTC venues are not listed. */
-    static final Set<String> US_EXCHANGES = Set.of("XNAS", "XNCM", "XNMS", "XNGS", "XNYS", "XASE", "ARCX", "BATS", "IEXG");
+    public static final Set<String> US_EXCHANGES = Set.of("XNAS", "XNCM", "XNMS", "XNGS", "XNYS", "XASE", "ARCX", "BATS", "IEXG");
 
     private final StockAssetRepository assets;
 

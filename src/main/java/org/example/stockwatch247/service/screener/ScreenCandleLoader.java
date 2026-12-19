@@ -62,6 +62,19 @@ public class ScreenCandleLoader {
         return result;
     }
 
+    /**
+     * Each symbol's newest daily candle start before {@code completedBefore}; symbols without one are left out. Used
+     * to choose a run's data day and to count members with newer data, without reading their rows.
+     */
+    public Map<String, Long> newestCompleted(Collection<String> symbols, long completedBefore) {
+        List<String> all = symbols.stream().distinct().toList();
+        Map<String, Long> newest = new HashMap<>();
+        for (int start = 0; start < all.size(); start += SYMBOLS_PER_QUERY) {
+            readNewest(all.subList(start, Math.min(all.size(), start + SYMBOLS_PER_QUERY)), completedBefore, newest);
+        }
+        return newest;
+    }
+
     private void readRows(List<String> symbols, long before, int limit, Map<String, List<Candle>> into) {
         // One index range scan per symbol (the unique key is symbol, time_interval, timestamp).
         jdbc.query(connection -> {

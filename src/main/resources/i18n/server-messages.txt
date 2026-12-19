@@ -2440,6 +2440,57 @@ internal
 en: Screens can't use all-time highs and lows or insider and congressional filings.
 pl: Skany nie mogą korzystać z historycznych maksimów i minimów ani zgłoszeń transakcji insiderów i członków Kongresu USA.
 
+en: Screens run on daily candles only.
+pl: Skany działają tylko na świecach dziennych.
+
+en: Choose a sort the screener offers.
+pl: Wybierz sortowanie dostępne w skanerze.
+
+en: Outlook conditions need the nightly index data, which is off here.
+pl: Warunki oceny technicznej wymagają nocnych danych indeksów, które są tu wyłączone.
+
+en: Index screens need the nightly index data, which is off here.
+pl: Skany indeksów wymagają nocnych danych indeksów, które są tu wyłączone.
+
+en: Choose a watchlist to screen.
+pl: Wybierz listę obserwowanych do skanowania.
+
+en: Screens run on lists of up to {0} stocks; this one has {1}.
+pl: Skany działają na listach liczących do {0} spółek; ta ma {1}.
+
+en: This list has no US stocks to screen.
+pl: Na tej liście nie ma spółek z USA do skanowania.
+
+en: None of this list's US stocks has daily candles yet.
+pl: Żadna spółka z USA z tej listy nie ma jeszcze świec dziennych.
+
+en: A screen is already running. Wait for it or cancel it.
+pl: Skan już trwa. Poczekaj na jego zakończenie albo go anuluj.
+
+en: The screener is busy. Try again in a minute.
+pl: Skaner jest zajęty. Spróbuj ponownie za minutę.
+
+en: You've reached today's limit of {0} screens.
+pl: Osiągnięto dzisiejszy limit {0} skanów.
+
+en: You've used today's {0} new screens. Recent results can still be opened and re-sorted.
+pl: Wykorzystano dzisiejsze {0} nowych skanów. Ostatnie wyniki nadal można otworzyć i posortować na nowo.
+
+en: The screener has reached today's limit. Try again tomorrow.
+pl: Skaner osiągnął dzisiejszy limit. Spróbuj ponownie jutro.
+
+en: Re-sort a screen once it has finished.
+pl: Skan można posortować na nowo dopiero po jego zakończeniu.
+
+en: These results are no longer kept. Run the screen again.
+pl: Te wyniki nie są już przechowywane. Uruchom skan ponownie.
+
+en: The screen could not be completed.
+pl: Nie udało się ukończyć skanu.
+
+en: The list was deleted.
+pl: Lista została usunięta.
+
 # --- Shared charts ----------------------------------------------------------------------------------
 
 en: Only US-listed stocks and ETFs can be shared for now.
