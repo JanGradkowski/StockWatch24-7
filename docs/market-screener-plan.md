@@ -140,7 +140,7 @@ with the POST.
 |---|---|---|
 | VALUE (prices, indicators, crosses, highs within 500 candles) | Yes | Stored candles only |
 | All-time price | No | The preview downloads monthly candles for it (`CustomAlertPreview.java:140–147`); rejected via `usesAllTimePrice()` (`CustomAlertDefinition.java:256`) |
-| Weekly-timeframe indicator | Only if the newest stored `1wk` candle covers the week of `dataDay` and the weekly rows read pass the source rule | R20, N7; no weekly refresh in v1 |
+| Weekly-timeframe indicator | Only if the newest stored `1wk` candle covers the week of `dataDay` and the weekly rows read pass the source rule (monthly likewise for its month) | R20, N7; index stocks' weekly candles refreshed nightly since 2026-12-19 (§ "Weekly refresh as built") |
 | Comparison symbol | Only if its rows pass the source rule | §2.5 |
 | DIVERGENCE (RSI) | Yes | — |
 | PATTERN candlestick, harmonic | Yes, factory settings, from the store | — |
@@ -1069,9 +1069,32 @@ rule travels between the two pages, as the assistant's and the screen's drafts a
   a set someone is computing is skipped and a run that asks meanwhile waits for it. Outlook presets wait for prepared
   outlooks; an UPDATING index waits for its new day. A preset screen of an index then reads a stored set: done at once
   and not a new screen for the quota. Test: 10 presets on a 2-stock Dow day in 292 ms.
-- **Weekly universes:** not built; they need the user's approval (credits on the paid plan).
+- **Weekly universes:** not built in G; the user approved them on 2026-12-19, see "Weekly refresh as built".
 - **Design critique:** sparklines aligned down the column. Still open from B2: the "Why it matched" chip repeats a
   one-condition rule on every row.
+
+#### Weekly refresh as built (2026-12-19)
+
+The user's decision (2026-12-19): the screener can refresh weekly candles for index stocks, on both plans.
+
+- **Coverage rule enforced (§1.4).** A weekly value on a daily candle is the previous week's, and which week that is
+  comes from where the stored weeks begin: without the screen day's own week stored, it was silently the week before
+  last. A screen now leaves such a stock "Not checked: Weekly candles out of date" (`WEEKLY_OUTDATED`), and likewise
+  "Monthly candles out of date" (`MONTHLY_OUTDATED`) for monthly indicators without the day's month. The list's date is
+  the newest weekly or monthly candle. It applies to every screen, watchlists included: on the review copy, 63 of 72
+  watchlist stocks had weekly candles ending a week early and were checked with the wrong week before.
+- **Nightly weekly refresh** (`screener.refresh.weekly.enabled`, default on, any plan). After an index member's daily
+  candles are fresh, the night downloads its newest 260 weeks (1 credit) when its weekly candles don't reach D's week or
+  have rows not from Twelve Data within the window: once a week, on the week's first prepared day. Weekly rows that a
+  download leaves failing wait 30 days (`screen_member_state.weekly_retry_on`, V117). Stocks only on screened lists are
+  left out (the decision named index stocks). Cost: one request per index stock per week (30 on the free plan's Dow,
+  about 520 a week for the three indexes, which overlap).
+- **Not built:** monthly candles are not refreshed, so monthly indicators on index screens show as out of date unless
+  something else stored the month; weekly candles of screened-list stocks likewise. Both are one request per stock (a
+  month, or a week) if the user wants them.
+- **Design critique:** the "last data" date of these rows showed the current daily close, contradicting the reason; it
+  now shows the newest weekly or monthly candle. When one reason covers every stock not checked, the rows no longer
+  repeat it (the line above the list says it), for every reason.
 
 ---
 
