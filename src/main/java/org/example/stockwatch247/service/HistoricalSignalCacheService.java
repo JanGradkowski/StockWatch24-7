@@ -90,10 +90,7 @@ public class HistoricalSignalCacheService {
         Objects.requireNonNull(resultType, "resultType");
         Objects.requireNonNull(calculation, "calculation");
         String normalizedSymbol = symbol.toUpperCase(Locale.ROOT);
-        // Shared confluence changes can affect every family, even with unchanged detector settings.
-        String settingsHash = fingerprint(java.util.Arrays.asList(CrossPatternConfluenceService.VERSION, effectiveSettings));
-        CacheIdentity identity = new CacheIdentity(normalizedSymbol, interval, family.name(),
-                "REV2:" + detectorVersion, settingsHash);
+        CacheIdentity identity = identity(family, normalizedSymbol, interval, detectorVersion, effectiveSettings);
         Supplier<CandleSnapshot> snapshots = inputsFingerprint == null
                 ? () -> candleSnapshot(normalizedSymbol, interval) : () -> new CandleSnapshot(inputsFingerprint);
         CandleSnapshot snapshot = snapshots.get();
@@ -149,6 +146,30 @@ public class HistoricalSignalCacheService {
                 }
             } finally { computations.release(); }
         }
+    }
+
+    /**
+     * The stored result for exactly these inputs, if one exists; never computes, waits or takes a lease. Market
+     * screens read pattern snapshots this way: a miss means the stock is not prepared for screens yet.
+     */
+    public <T> Optional<T> find(Family family,
+                                String symbol,
+                                String interval,
+                                String detectorVersion,
+                                Object effectiveSettings,
+                                String inputsFingerprint,
+                                Class<T> resultType) {
+        Objects.requireNonNull(family, "family");
+        Objects.requireNonNull(inputsFingerprint, "inputsFingerprint");
+        CacheIdentity identity = identity(family, symbol.toUpperCase(Locale.ROOT), interval, detectorVersion, effectiveSettings);
+        return read(identity, new CandleSnapshot(inputsFingerprint), resultType);
+    }
+
+    private CacheIdentity identity(Family family, String normalizedSymbol, String interval, String detectorVersion,
+                                   Object effectiveSettings) {
+        // Shared confluence changes can affect every family, even with unchanged detector settings.
+        String settingsHash = fingerprint(java.util.Arrays.asList(CrossPatternConfluenceService.VERSION, effectiveSettings));
+        return new CacheIdentity(normalizedSymbol, interval, family.name(), "REV2:" + detectorVersion, settingsHash);
     }
 
     private boolean claim(String key, java.util.UUID owner) {

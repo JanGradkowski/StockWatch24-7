@@ -85,7 +85,7 @@ Round 3, targeted (T1, T2 and notes):
 |---|---|---|
 | T1 | Watchlist pattern screens skipped the up-to-date members and re-queued them in a loop: pattern rules pick the newest session as `dataDay`; SCREENED work is queued only for members on `dataDay`; members ahead are "Has newer data than this screen's day" | §1.7, §2.6, §2.11, §11 |
 | T2 | A sort click after the reuse window recomputed the screen and used a computed run: re-sort endpoint on the same set, `screen-read` bucket, 200 only | §5, §6.6, §9.3, §9.4, §11 |
-| Note | `SharedStoreKeys` builds both candle lists (series drops rows with a null close, pattern input does not), not only their fingerprints | §1.3 |
+| Note | Screens build both candle lists the way checks do (series drops rows with a null close, pattern input does not), not only their fingerprints | §1.3 |
 | Note | On the free plan the measured reserve comes out at about the daily limit, so the Dow subset needs `screener.refresh.reserve` | §2.7 |
 | Note | Decision 8's 300-stock cap gets a per-account sub-cap (100), ranked by how many accounts screen each stock | §2.11 |
 
@@ -129,7 +129,7 @@ with the POST.
 | `CustomAlertDefinition.parse` (`CustomAlertDefinition.java:337`), limits (36–39) | Parsing, limits | None |
 | `CustomAlertEvaluator.evaluate` (`CustomAlertEvaluator.java:107`), as the preview does at the latest candle (`CustomAlertPreview.java:153–155`) | Match at the last candle up to `dataDay` | None |
 | Candles | `ScreenCandleLoader`: 50 symbols per JDBC query, `requiredElliottInputCandles(1000, DAILY)` = **1,199** completed rows per member before `asOfCutoff(DAILY, dataDay)`, with `source`, as detached `Candle` objects. The newest 1,000 are `series`; all 1,199 are `patternInput` | The checks load the pattern input this way (`CustomAlertFactsLoader.java:274–284`): 1,000 + the Elliott profile's warm-up (SMA 200) − 1 (`TechnicalIndicatorEnrichmentService.java:67–76`, `TechnicalIndicatorProfile.java:122–145`). Harmonic and Elliott keys fingerprint all 1,199; candlestick keys the 1,000 (N1) |
-| Store keys | `SharedStoreKeys`, extracted from `shared()` (`CustomAlertFactsLoader.java:655–690`) and used by both `shared()` and screens | One copy of the key code, so the two cannot drift. It builds both candle lists, not only their fingerprints: `load()` drops rows with a null or non-finite close from `series` (193–194) while `patternInput()` keeps them (274–284), so one bad row would otherwise make every key miss |
+| Store keys | A read-only screen mode of `CustomAlertFactsLoader.StockData` (built in A instead of a separate `SharedStoreKeys` class): screens go through the same `shared()` key code as checks, and read with `find` where checks call `getOrCompute` | One copy of the key code, so the two cannot drift. It builds both candle lists, not only their fingerprints: `load()` drops rows with a null or non-finite close from `series` (193–194) while `patternInput()` keeps them (274–284), so one bad row would otherwise make every key miss |
 | Indicators | `ChartTechnicalIndicatorService.calculateForScan(symbol, candles, configs)` on the loaded candles | Today `calculate` reloads the whole history per call (`ChartTechnicalIndicatorService.java:389–395`), runs `ProviderPolicy.REFRESH` (88–90) and uses small shared caches (50–53). The scan path has no repository call and no cache; comparison symbols take the `STORED_ONLY` branch (245–252) |
 | Patterns | Read-only `HistoricalSignalCacheService.find(...)` returning `Optional` | `getOrCompute` runs the detector on a miss and can wait 6 minutes for a lease (`HistoricalSignalCacheService.java:81–150`). Screens use `evaluatesLatestOnly(true)` and never call `coverPatterns`, `rememberScans` or `refreshLowerDegree`. A miss or failure marks the family NOT_PREPARED; misses are logged per run |
 | Outlook (from PR C) | `screen_member_facts` row whose candle is `dataDay`, built at night by `TechnicalOutlookService.factoryOutlook` on `AnalysisPreferencesService.factoryPreferences()` (`AnalysisPreferencesService.java:259`) | `get(null)` throws (39–42), so the factory path is new |
@@ -232,7 +232,7 @@ The data day is chosen once, at POST, from the rule and the universe, so every r
 ### 1.10 Classes
 
 New package `org.example.stockwatch247.service.screener`: `ScreenUniverses` (system universes from
-`WatchlistIndexCatalog`, own watchlists, batched US check), `ScreenRules`, `ScreenCandleLoader`, `ScreenFacts`,
+`WatchlistIndexCatalog`, own watchlists, batched US check), `ScreenRules`, `ScreenCandleLoader`, `ScreenDataDay`,
 `ScreenEvaluator`, `ScreenRunService`, `ScreenRunExecutor`, `PreparedDayJob`, `SavedScreenService`,
 `ScreenerController`, `ScreenApiController`.
 
@@ -240,7 +240,7 @@ New package `org.example.stockwatch247.service.screener`: `ScreenUniverses` (sys
 |---|---|---|
 | `Candle`, `CandleBatchStore`, `MarketDataService.persistChangedCandles` | Source column; Yahoo never downgrades Twelve Data | P0 |
 | `MarketDataProviderRequestBudget` | Daily usage history | P0 |
-| `CustomAlertFactsLoader` | Extract `SharedStoreKeys` | A |
+| `CustomAlertFactsLoader` | Read-only screen mode (`forScreen`, `ScreenReads`); one `ruleSeries` for checks and screens | A |
 | `HistoricalSignalCacheService` | Read-only `find`; non-waiting compute variant (C) | A, C |
 | `ChartTechnicalIndicatorService` | `calculateForScan` | A |
 | `custom-alert-text.js`, builder, `home.html`, assistant reference | Shared example catalog | Cat |
@@ -960,7 +960,7 @@ screener → skaner, screen → skan, preset → gotowy filtr, not checked → n
 | Migration | V112 applies with `lock_timeout`; the CHECK rejects an unknown source on insert |
 | Rules | Screenable subset; canonical hash; unsupported ids named |
 | Data day | Member missing D's candle is STALE (fails with `isStale`); a member with newer data is FRESH for D; watchlist day by half of US members; holiday: only the probe calls the provider; half day FRESH |
-| Store (N1, R2) | Warm store: hits = members × families, no misses, zero detector calls; keys come from `SharedStoreKeys`; a miss gives NOT_PREPARED |
+| Store (N1, R2) | Warm store: hits = members × families, no misses, zero detector calls; keys come from the same `shared()` code as checks; a miss gives NOT_PREPARED |
 | Not checked | EMA(200) on 150 candles; "NOT strong buy" without outlook; Yahoo row among the 1,199 → SOURCE; NULL row: not checked in index, checked in watchlist; Yahoo hourly row → Elliott condition not checked; failing `^GSPC` rows → vote dropped; weekly rows failing → not checked |
 | SCREENED (N2) | A fresh unprepared member is queued at SCREENED; `trim()` keeps it; its budget stops claims; the re-run is free toward 30 |
 | Watchlist pattern day (T1) | A list with 40 % of members on D and 60 % on D−3 and a pattern rule: `dataDay` = D, the D members are checked, the others STALE, nothing is queued for members ahead of `dataDay`; running again gives the same statuses with no "Preparing" loop |
@@ -990,7 +990,7 @@ Integration tests get an empty schema and copy what they need (project notes).
 | # | PR | Ships | Flag | Size | Risk |
 |---|---|---|---|---|---|
 | P0 | **Candle source** | V112 (`lock_timeout`, CHECK `not valid`); source on every write path; source change counts as a change; Yahoo never downgrades a completed Twelve Data row; V113 daily provider usage; after a week, the YAHOO-rows measurement | None (always on) | M | Medium: the candle write path |
-| A | **Screen engine + benchmark** | `ScreenRules`, `ScreenCandleLoader` (1,199 rows), `SharedStoreKeys` extracted from `shared()`, read-only `find`, `calculateForScan`, `ScreenFacts`, `ScreenEvaluator` with all not-checked rules and the full source rule, data-day logic, parity test, hit-count benchmark | None (no entry point) | M | Low–medium: key extraction touches the facts loader |
+| A | **Screen engine + benchmark** | `ScreenRules`, `ScreenCandleLoader` (1,199 rows), screen mode of the facts loader (keys stay in `shared()`), read-only `find`, `calculateForScan`, `ScreenDataDay`, `ScreenEvaluator` with all not-checked rules and the full source rule, data-day logic, parity test, hit-count benchmark | None (no entry point) | M | Low–medium: key extraction touches the facts loader |
 | Cat | **Shared example catalog** | `examples.json` with `screenable`; builder, home page and assistant ids unchanged; prompt budget checked | None | S | Low–medium |
 | M0 | **Watchlist data measurement** | Read-only query on `uptodate_ui`; results recorded in this plan; B2 texts adjusted | — (no code) | XS | None |
 | B1 | **Screen API, no UI** | V114; runs with fixed sort and the re-sort endpoint, data-day choice by rule kind (T1), result sets with `reusable_until`/`keep_until`, rows, own executor, quotas, rate limits incl. preview bucket, cancel releasing sets, recent runs, not-checked, leases; SCREENED priority in the store | `screener.enabled` (404 when off) | M–L | Medium |
