@@ -2455,6 +2455,16 @@ pl: Skany indeksów wymagają nocnych danych indeksów, które są tu wyłączon
 en: Choose a watchlist to screen.
 pl: Wybierz listę obserwowanych do skanowania.
 
+# ScreenUniverses (PR C2): index screens
+en: Choose a watchlist or an index to screen.
+pl: Wybierz listę obserwowanych albo indeks do skanowania.
+
+en: This index is being prepared for the first time tonight. Try again tomorrow.
+pl: Ten indeks jest dziś w nocy przygotowywany po raz pierwszy. Spróbuj jutro.
+
+en: Pattern screens on this index open again when tonight's data is ready.
+pl: Skany formacji na tym indeksie wrócą, gdy dzisiejsze nocne dane będą gotowe.
+
 en: Screens run on lists of up to {0} stocks; this one has {1}.
 pl: Skany działają na listach liczących do {0} spółek; ta ma {1}.
 

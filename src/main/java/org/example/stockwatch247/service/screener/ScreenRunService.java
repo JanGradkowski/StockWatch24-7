@@ -194,23 +194,31 @@ public class ScreenRunService {
             throw new UserInputException("Outlook conditions need the nightly index data, which is off here.");
         }
         UniverseRequest universe = request.universe();
+        ScreenUniverses.Watchlist list = null;
+        ScreenUniverses.IndexUniverse index = null;
+        LocalDate dataDay;
+        String universeKey;
         if (universe != null && "INDEX".equals(universe.kind())) {
-            throw new UserInputException("Index screens need the nightly index data, which is off here.");
+            index = universes.runnableIndex(universe.id());
+            // Plan §1.7: an index reads its newest prepared day, also while a newer one is being prepared.
+            dataDay = index.readyDay();
+            universeKey = ScreenUniverses.indexKey(index.id());
+        } else {
+            if (universe == null || !"WATCHLIST".equals(universe.kind()) || universe.watchlistId() == null) {
+                throw new UserInputException("Choose a watchlist to screen.");
+            }
+            list = universes.watchlist(user.getId(), universe.watchlistId());
+            if (list.members().size() > ScreenUniverses.MAX_MEMBERS) {
+                throw new UserInputException("Screens run on lists of up to " + ScreenUniverses.MAX_MEMBERS + " stocks; this one has "
+                        + list.members().size() + ".");
+            }
+            if (list.us().isEmpty()) throw new UserInputException("This list has no US stocks to screen.");
+            dataDay = universes.dataDay(list, rule.usesPatterns())
+                    .orElseThrow(() -> new UserInputException("None of this list's US stocks has daily candles yet."));
+            universeKey = list.key();
         }
-        if (universe == null || !"WATCHLIST".equals(universe.kind()) || universe.watchlistId() == null) {
-            throw new UserInputException("Choose a watchlist to screen.");
-        }
-        ScreenUniverses.Watchlist list = universes.watchlist(user.getId(), universe.watchlistId());
-        if (list.members().size() > ScreenUniverses.MAX_MEMBERS) {
-            throw new UserInputException("Screens run on lists of up to " + ScreenUniverses.MAX_MEMBERS + " stocks; this one has "
-                    + list.members().size() + ".");
-        }
-        if (list.us().isEmpty()) throw new UserInputException("This list has no US stocks to screen.");
-        LocalDate dataDay = universes.dataDay(list, rule.usesPatterns())
-                .orElseThrow(() -> new UserInputException("None of this list's US stocks has daily candles yet."));
         String presetId = request.presetId() != null && PRESET.matcher(request.presetId()).matches()
                 && presets.find(request.presetId()).isPresent() ? request.presetId() : null;
-        String universeKey = list.key();
         String cacheKey = cacheKey(universeKey, dataDay, rule.canonicalJson());
 
         lock(user.getId());
@@ -224,6 +232,11 @@ public class ScreenRunService {
         boolean reusable = set != null && "READY".equals(set.get("status")) && Boolean.TRUE.equals(set.get("reusable"));
         boolean computing = set != null && "COMPUTING".equals(set.get("status")) && Boolean.TRUE.equals(set.get("leased"));
         boolean computed = !reusable && !computing;
+        if (computed && index != null && "UPDATING".equals(index.state()) && rule.usesPatterns()) {
+            // Members refreshed tonight have moved past the ready day, and pattern scans are stored for a stock's
+            // newest window only: such a screen would leave them out. Stored results of the day are still served.
+            throw new UserInputException("Pattern screens on this index open again when tonight's data is ready.");
+        }
         // A screen that queued pattern preparations may be run again within the hour without counting as new.
         boolean freeRerun = computed && set != null && ((Number) set.get("preparing_count")).intValue() > 0
                 && Boolean.TRUE.equals(jdbc.queryForObject("""
@@ -243,8 +256,9 @@ public class ScreenRunService {
         jdbc.update("""
                 insert into screen_runs (id, user_id, saved_screen_id, universe_kind, universe_key, watchlist_id, interval, data_day,
                                          definition, preset_id, sort, cache_key, status, computed, free_rerun, finished_at)
-                values (?, ?, ?, 'WATCHLIST', ?, ?, 'DAILY', ?, ?::jsonb, ?, ?, ?, ?, ?, ?, ?)
-                """, id, user.getId(), savedScreenId, universeKey, list.id(), dataDay, rule.canonicalJson(), presetId, sort, cacheKey,
+                values (?, ?, ?, ?, ?, ?, 'DAILY', ?, ?::jsonb, ?, ?, ?, ?, ?, ?, ?)
+                """, id, user.getId(), savedScreenId, index != null ? "INDEX" : "WATCHLIST", universeKey, list != null ? list.id() : null,
+                dataDay, rule.canonicalJson(), presetId, sort, cacheKey,
                 reusable ? "DONE" : "QUEUED", computed, freeRerun, reusable ? Timestamp.from(Instant.now()) : null);
         if (reusable) {
             keep(cacheKey);
@@ -329,17 +343,17 @@ public class ScreenRunService {
 
     private record RunRow(UUID id, long userId, String status, boolean computed, int done, int total, LocalDate dataDay, String sort,
                           String presetId, String universeKind, Long watchlistId, String cacheKey, String error, Instant createdAt,
-                          JsonNode definition, Long savedScreenId) { }
+                          JsonNode definition, Long savedScreenId, String universeKey) { }
 
     private Optional<RunRow> run(long userId, UUID id) {
         return jdbc.query("""
                 select id, user_id, status, computed, progress_done, progress_total, data_day, sort, preset_id, universe_kind,
-                       watchlist_id, cache_key, error, created_at, definition::text, saved_screen_id
+                       watchlist_id, cache_key, error, created_at, definition::text, saved_screen_id, universe_key
                 from screen_runs where id = ? and user_id = ?
                 """, (row, index) -> new RunRow(row.getObject(1, UUID.class), row.getLong(2), row.getString(3), row.getBoolean(4),
                 row.getInt(5), row.getInt(6), row.getObject(7, LocalDate.class), row.getString(8), row.getString(9), row.getString(10),
                 (Long) row.getObject(11), row.getString(12), row.getString(13), row.getTimestamp(14).toInstant(),
-                json.readTree(row.getString(15)), (Long) row.getObject(16)), id, userId).stream().findFirst();
+                json.readTree(row.getString(15)), (Long) row.getObject(16), row.getString(17)), id, userId).stream().findFirst();
     }
 
     private RunRow owned(User user, UUID id) {
@@ -399,6 +413,8 @@ public class ScreenRunService {
     }
 
     private UniverseView universe(RunRow run) {
+        String index = ScreenUniverses.indexOf(run.universeKey());
+        if (index != null) return new UniverseView("INDEX", index, universes.indexName(index), 0);
         if (run.watchlistId() == null) return new UniverseView(run.universeKind(), null, null, 0);
         String name = jdbc.queryForList("select name from watchlists where id = ?", String.class, run.watchlistId())
                 .stream().findFirst().orElse(null);
@@ -553,12 +569,18 @@ public class ScreenRunService {
         return view(user, id, 0);
     }
 
+    private UniverseView recentUniverse(String kind, Object watchlistId, String watchlistName, String universeKey) {
+        String index = ScreenUniverses.indexOf(universeKey);
+        return index != null ? new UniverseView("INDEX", index, universes.indexName(index), 0)
+                : new UniverseView(kind, watchlistId, watchlistName, 0);
+    }
+
     /** The account's screens of the last 7 days, newest first; sorts of one result set are one entry. */
     public List<RecentRun> recent(User user) {
         return jdbc.query("""
                 select * from (
                     select distinct on (r.cache_key) r.id, r.status, r.created_at, r.universe_kind, r.watchlist_id, w.name, r.data_day,
-                           r.preset_id, r.sort, s.matched_count, s.checked_count, r.definition::text, ss.name saved_name
+                           r.preset_id, r.sort, s.matched_count, s.checked_count, r.definition::text, ss.name saved_name, r.universe_key
                     from screen_runs r
                     left join watchlists w on w.id = r.watchlist_id
                     left join saved_screens ss on ss.id = r.saved_screen_id
@@ -567,7 +589,7 @@ public class ScreenRunService {
                     order by r.cache_key, r.created_at desc
                 ) latest order by created_at desc limit 20
                 """, (row, index) -> new RecentRun(row.getObject(1, UUID.class), row.getString(2),
-                row.getObject(3, OffsetDateTime.class), new UniverseView(row.getString(4), row.getObject(5), row.getString(6), 0),
+                row.getObject(3, OffsetDateTime.class), recentUniverse(row.getString(4), row.getObject(5), row.getString(6), row.getString(14)),
                 row.getObject(7, LocalDate.class), row.getString(8), row.getString(9), (Integer) row.getObject(10),
                 (Integer) row.getObject(11), json.readTree(row.getString(12)), row.getString(13)), user.getId());
     }

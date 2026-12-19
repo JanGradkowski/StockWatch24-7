@@ -4,8 +4,10 @@ import org.example.stockwatch247.market.MarketListingSymbols;
 import org.example.stockwatch247.model.enums.TimeInterval;
 import org.example.stockwatch247.service.CandleCompletionService;
 import org.example.stockwatch247.service.HistoricalSignalCacheService;
+import org.example.stockwatch247.service.UserInputException;
 import org.example.stockwatch247.service.UsListings;
 import org.example.stockwatch247.service.WatchlistIndexCatalog;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpStatus;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Component;
@@ -42,13 +44,30 @@ public class ScreenUniverses {
     private final WatchlistIndexCatalog indexes;
     private final ScreenCandleLoader candles;
     private final CandleCompletionService completion;
+    /** The indexes this server prepares nightly (PR C1's {@code screener.refresh.*}); empty when the refresh is off. */
+    private final List<String> prepared;
 
     public ScreenUniverses(JdbcTemplate jdbc, WatchlistIndexCatalog indexes, ScreenCandleLoader candles,
-                           CandleCompletionService completion) {
+                           CandleCompletionService completion,
+                           @Value("${screener.refresh.enabled:false}") boolean refreshEnabled,
+                           @Value("${screener.refresh.universes:dow}") String refreshUniverses) {
         this.jdbc = jdbc;
         this.indexes = indexes;
         this.candles = candles;
         this.completion = completion;
+        this.prepared = refreshEnabled ? PreparedDayJob.universes(refreshUniverses) : List.of();
+    }
+
+    /** {@code index:<id>}, the universe key of an index run (plan §1.8). */
+    public static String indexKey(String id) {
+        return "index:" + id;
+    }
+
+    /** The index id of an index universe key, or null for a watchlist key. */
+    public static String indexOf(String universeKey) {
+        if (universeKey == null || !universeKey.startsWith("index:")) return null;
+        String id = universeKey.substring("index:".length());
+        return INDEXES.contains(id) ? id : null;
     }
 
     /** Whether a member can be screened: only US stocks and ETFs are (plan §9.7). */
@@ -134,16 +153,72 @@ public class ScreenUniverses {
         return Optional.empty();
     }
 
-    public record IndexUniverse(String id, String name, int members, String state) { }
-
-    /** The US indexes, each "NOT_PREPARED" on a server without the nightly index data. */
-    public List<IndexUniverse> indexUniverses() {
-        List<IndexUniverse> result = new ArrayList<>();
-        for (String id : INDEXES) {
-            WatchlistIndexCatalog.Preset preset = indexes.get(id);
-            result.add(new IndexUniverse(id, preset.name(), preset.constituents().size(), "NOT_PREPARED"));
+    /**
+     * An index for the picker (plan §6.4) and for runs (§1.7).
+     * <ul>
+     *   <li>{@code READY}: screens read {@code readyDay}.</li>
+     *   <li>{@code UPDATING}: a newer day is being prepared; screens still read {@code readyDay}, but pattern screens
+     *       only from stored results, since refreshed members have moved past that day.</li>
+     *   <li>{@code PREPARING}: nothing prepared yet; the first night is under way or due.</li>
+     *   <li>{@code NOT_PREPARED}: this server's nightly refresh doesn't cover the index.</li>
+     * </ul>
+     * {@code current} is how many of the ready day's members had that day's close from Twelve Data.
+     */
+    public record IndexUniverse(String id, String name, int members, String state, LocalDate readyDay, LocalDate preparingDay,
+                                int current) {
+        public boolean runnable() {
+            return readyDay != null;
         }
-        return result;
+    }
+
+    public String indexName(String id) {
+        return indexes.get(id).name();
+    }
+
+    /** The US indexes in picker order. */
+    public List<IndexUniverse> indexUniverses() {
+        return INDEXES.stream().map(this::index).toList();
+    }
+
+    public IndexUniverse index(String id) {
+        WatchlistIndexCatalog.Preset preset = indexes.get(id);
+        if (!prepared.contains(id)) {
+            return new IndexUniverse(id, preset.name(), preset.constituents().size(), "NOT_PREPARED", null, null, 0);
+        }
+        Map<String, Object> ready = jdbc.queryForList("""
+                select trading_day, members, fresh from screen_prepared_days
+                where universe_id = ? and status in ('READY', 'PARTIAL') order by trading_day desc limit 1
+                """, id).stream().findFirst().orElse(null);
+        LocalDate readyDay = ready == null ? null : ((java.sql.Date) ready.get("trading_day")).toLocalDate();
+        LocalDate preparing = jdbc.queryForObject("""
+                select max(trading_day) from screen_prepared_days
+                where universe_id = ? and status = 'PREPARING' and (cast(? as date) is null or trading_day > cast(? as date))
+                """, LocalDate.class, id, readyDay, readyDay);
+        int members = ready != null ? ((Number) ready.get("members")).intValue() : preset.constituents().size();
+        int current = ready != null ? ((Number) ready.get("fresh")).intValue() : 0;
+        String state = readyDay == null ? "PREPARING" : preparing != null ? "UPDATING" : "READY";
+        return new IndexUniverse(id, preset.name(), members, state, readyDay, preparing, current);
+    }
+
+    /** A runnable index for a run or a saved screen (plan §2.7): a known id whose nightly data has a prepared day. */
+    public IndexUniverse runnableIndex(String requested) {
+        String id = requested == null ? "" : requested.strip().toLowerCase(Locale.ROOT);
+        if (!INDEXES.contains(id)) throw new UserInputException("Choose a watchlist or an index to screen.");
+        IndexUniverse index = index(id);
+        if ("NOT_PREPARED".equals(index.state())) {
+            throw new UserInputException("Index screens need the nightly index data, which is off here.");
+        }
+        if (!index.runnable()) throw new UserInputException("This index is being prepared for the first time tonight. Try again tomorrow.");
+        return index;
+    }
+
+    /** An index's members as the nightly job last rebuilt them, symbol order; all are US listings (reviewed snapshots). */
+    public List<Member> indexMembers(String id) {
+        return jdbc.query("""
+                select a.id, a.ticker_symbol, a.company_name
+                from screen_universe_members m join stock_assets a on a.id = m.stock_asset_id
+                where m.universe_id = ? order by a.ticker_symbol
+                """, (row, index) -> new Member(row.getLong(1), row.getString(2).toUpperCase(Locale.ROOT), row.getString(3), Listing.US), id);
     }
 
     /**

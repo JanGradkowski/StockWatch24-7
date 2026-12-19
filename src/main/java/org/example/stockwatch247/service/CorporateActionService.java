@@ -158,9 +158,25 @@ public class CorporateActionService {
             rescaleDemoTrades(symbol, cutoff, f);
             jdbc.update("delete from live_quote_cache where symbol = ?", symbol);
         }
+        if ("1d".equalsIgnoreCase(interval) || "1wk".equalsIgnoreCase(interval)) endIndexScreenReuse(symbol);
         log.warn("Applied {} split adjustment to {} {} through {}: {} candles and {} signals rescaled",
                 split.label(), symbol, interval, cutoff, candles, events);
         return true;
+    }
+
+    /**
+     * Screener plan §1.8: stored index screen results were computed on the old prices, so new screens of the indexes
+     * that hold the stock compute again. Runs already shown keep their rows. (Candle events carry no revision flag,
+     * hence this hook here.) Watchlist results are reused for 15 minutes only and are left alone.
+     */
+    private void endIndexScreenReuse(String symbol) {
+        jdbc.update("""
+                update screen_result_sets set reusable_until = current_timestamp
+                where status = 'READY' and reusable_until > current_timestamp
+                  and universe_key in (select 'index:' || m.universe_id
+                                       from screen_universe_members m join stock_assets a on a.id = m.stock_asset_id
+                                       where upper(a.ticker_symbol) = upper(?))
+                """, symbol);
     }
 
     private int rescaleSignals(String symbol, String ruleInterval, long cutoff, double f) {
