@@ -402,6 +402,39 @@ alerts is mostly stale and unprepared.
 
 Decision 8 lives in PR C because it reuses the prepared-day job, the Twelve-Data-only path and the headroom guard.
 
+#### M0 results (2026-12-17)
+
+**`uptodate_ui` can't answer the question.** The review copy is mostly frozen. Of its 278 stocks with daily
+candles, only 5 reach 9–11 December (those a review server opened); the rest end on 6 November or earlier. Every list
+there looks stale for that reason, not because of how lists are refreshed.
+
+The same read-only queries were therefore run on `uptodate_db` (SELECT only; the test suites already read its
+public schema). Its newest daily candle is 11 December 2026, the last session before the dev app stopped, across 278
+stocks. Two counts per list:
+- **Current**: members whose newest daily candle is that session.
+- **Prepared**: members with all three stored pattern families (Elliott latest, harmonic alerts, recent
+  candlesticks) calculated after their newest candle closed. The store keys rows by input fingerprint, so
+  "calculated after the close" stands in for "matches these candles".
+
+| List | Members | Followed by its owner | Followed by anyone | Current | Prepared (some / none) |
+|---|---|---|---|---|---|
+| 1 | 28 | 28 | 28 | 27 | 20 (7 / 1) |
+| 89 (QA) | 25 | 2 | 20 | 25 | 25 (0 / 0) |
+| 85 | 14 | 0 | 10 | 14 | 9 (5 / 0) |
+| 84 | 11 | 0 | 7 | 11 | 6 (5 / 0) |
+| 83 | 4 | 0 | 4 | 4 | 2 (2 / 0) |
+| 88 | 4 | 4 | 4 | 4 | 2 (2 / 0) |
+
+What it means for B1/B2:
+- **Value rules.** On these lists, almost every member is current, even on lists their owner doesn't follow: they share
+  stocks with followed lists, and opened pages refresh the rest. A value-rule screen on such a list checks nearly
+  every stock.
+- **Pattern rules.** These find all three families stored for 50–100% of members; the others need SCREENED
+  preparation. B2's "Preparing patterns for N stocks" state is the normal case, not an edge case.
+- **Not measured.** None of these lists is an import of stocks nobody follows, the case §2.11 expects to be mostly
+  stale. The data-age line and the monitoring link stay in B2 as planned. Re-measure on production data after
+  launch.
+
 ---
 
 ## 3. Cost of one scan
