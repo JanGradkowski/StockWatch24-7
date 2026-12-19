@@ -21,7 +21,7 @@ class ScreenApiControllerTest {
         ScreenRunService runs = mock(ScreenRunService.class);
         UserRepository users = mock(UserRepository.class);
         when(runs.enabled()).thenReturn(false);
-        ScreenApiController controller = new ScreenApiController(runs, users);
+        ScreenApiController controller = new ScreenApiController(runs, mock(org.example.stockwatch247.service.screener.ScreenActionsService.class), users);
         Principal principal = () -> "someone@example.com";
         String id = UUID.randomUUID().toString();
 
@@ -32,7 +32,9 @@ class ScreenApiControllerTest {
                 () -> controller.get(id, 0, principal),
                 () -> controller.notChecked(id, 0, principal),
                 () -> controller.sort(id, new ScreenApiController.SortRequest("symbol,asc"), principal),
-                () -> controller.cancel(id, principal)}) {
+                () -> controller.cancel(id, principal),
+                () -> controller.alertRoom(id, principal),
+                () -> controller.createList(id, new ScreenApiController.ListRequest("Mine"), principal)}) {
             assertThatThrownBy(call::run).isInstanceOfSatisfying(ResponseStatusException.class,
                     refused -> org.assertj.core.api.Assertions.assertThat(refused.getStatusCode()).isEqualTo(HttpStatus.NOT_FOUND));
         }

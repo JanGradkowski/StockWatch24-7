@@ -531,3 +531,73 @@ test('the live reading names both lows and the turn, or when the last divergence
   assert.equal(reading().querySelector('span').textContent, 'none in the last 1000 candles', 'how much history was searched');
   page.dom.window.close();
 });
+
+// ------------------------------------------------------------------ started from a screen (market screener plan §8)
+
+const SCREEN_RULE = { version: 1, match: 'ALL', groups: [{ id: 'g1', match: 'ALL', conditions: [{ id: 'c1', kind: 'VALUE',
+  subject: { kind: 'PRICE', field: 'CLOSE' }, operator: 'ABOVE', compare: { kind: 'VALUE', value: 105 } }] }] };
+const RUN_ID = '6f0c2b8e-1d2a-4c3b-9e8f-0a1b2c3d4e5f';
+
+async function screenBuilder({ search = '?from=screen', draft = null, alertId = null } = {}) {
+  const top = '<div data-ca-draft hidden><p data-ca-draft-text></p><button type="button" data-ca-draft-restore>Restore</button>'
+    + '<button type="button" data-ca-draft-discard>Discard</button></div>'
+    + '<div data-ca-screen-note hidden><p>The rule comes from your screen.</p><a href="/screener" data-ca-screen-back>Back to the screen</a></div>';
+  const start = alertId ? ` data-alert-id="${alertId}"` : ' data-start-watchlist="7"';
+  const dom = new JSDOM(PAGE.replace(' data-start-template="TEMPLATE"', start).replace('<form', `${top}<form`),
+    { runScripts: 'outside-only', url: `https://stockwatch.test/custom-alerts/${alertId ? `${alertId}/edit` : 'new'}${search}` });
+  const window = dom.window;
+  window.HTMLDialogElement.prototype.showModal = function () { this.open = true; };
+  window.Element.prototype.scrollIntoView = () => {};
+  if (draft) window.sessionStorage.setItem('stockwatch.screen.draft', JSON.stringify(draft));
+  // A rule left by a tab that closed without saving: a blank builder would offer it.
+  window.localStorage.setItem('stockwatch.customAlertDraft', JSON.stringify({ savedAt: Date.now(),
+    alert: { name: 'Left behind', definition: SCREEN_RULE }, testSymbol: '' }));
+  const announced = [];
+  window.document.addEventListener('stockwatch:assistant-draft-applied', () => announced.push('assistant'));
+  const saved = { id: 9, name: 'Saved alert', description: '', intervals: ['DAILY'], triggerMode: 'BECOMES_TRUE', quietCandles: 0,
+    outcomeCandles: 10, emailEnabled: true, exitPlan: null, targets: [], definition: SCREEN_RULE };
+  window.fetch = async url => {
+    const value = url.includes('/catalog') ? CATALOG : url.includes('/preview')
+      ? { available: false, unavailableReason: 'Choose a stock to test the rule on.', coverage: null, conditions: [], groups: [] }
+      : url === '/api/watchlists' ? [{ id: 7, name: 'Tech', allowedTypes: null }]
+      : url.startsWith('/api/watchlists/7/members') ? { items: [{ symbol: 'AAPL' }] }
+      : url === '/api/custom-alerts/9' ? saved : [];
+    return { ok: true, status: 200, json: async () => JSON.parse(JSON.stringify(value)) };
+  };
+  window.StockWatchI18n = StockWatchI18n;
+  for (const file of ['watchlist-picker', 'custom-alert-text', 'custom-alert-builder']) {
+    window.eval(fs.readFileSync(`src/main/resources/static/js/${file}.js`, 'utf8'));
+  }
+  await settle();
+  const doc = window.document;
+  return { dom, window, doc, announced, note: () => doc.querySelector('[data-ca-screen-note]'), banner: () => doc.querySelector('[data-ca-draft]') };
+}
+
+test('a screen\'s rule fills a new alert once, with its note and the way back, and no older draft is offered over it', async () => {
+  const draft = { name: 'Oversold bounce', description: 'From a screen of Tech on the close of Dec 14.', definition: SCREEN_RULE,
+    intervals: ['DAILY'], triggerMode: 'BECOMES_TRUE', runId: RUN_ID };
+  const page = await screenBuilder({ draft });
+  assert.equal(page.doc.querySelector('[data-ca-name]').value, 'Oversold bounce');
+  assert.equal(page.doc.querySelector('[data-ca-description]').value, 'From a screen of Tech on the close of Dec 14.');
+  assert.equal(page.doc.querySelectorAll('[data-ca-groups] .ca-condition').length, 1);
+  assert.equal(page.note().hidden, false);
+  assert.equal(page.note().querySelector('[data-ca-screen-back]').getAttribute('href'), `/screener?run=${RUN_ID}`);
+  assert.equal(page.banner().hidden, true, 'the screen\'s rule wins over a draft left in another tab');
+  assert.deepEqual(page.announced, [], 'the assistant\'s note is for the assistant\'s rules');
+  assert.equal(page.window.sessionStorage.getItem('stockwatch.screen.draft'), null, 'read once');
+  page.dom.window.close();
+
+  // A bad run id keeps the plain link; an alert being edited ignores the draft; without from=screen nothing is read.
+  const odd = await screenBuilder({ draft: { ...draft, runId: '../x' } });
+  assert.equal(odd.note().querySelector('[data-ca-screen-back]').getAttribute('href'), '/screener');
+  odd.dom.window.close();
+  const edit = await screenBuilder({ draft, alertId: 9 });
+  assert.equal(edit.doc.querySelector('[data-ca-name]').value, 'Saved alert');
+  assert.equal(edit.note().hidden, true);
+  edit.dom.window.close();
+  const plain = await screenBuilder({ search: '', draft });
+  assert.equal(plain.doc.querySelector('[data-ca-name]').value, '');
+  assert.equal(plain.note().hidden, true);
+  assert.ok(plain.window.sessionStorage.getItem('stockwatch.screen.draft'), 'left for a builder opened from the screen');
+  plain.dom.window.close();
+});

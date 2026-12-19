@@ -83,6 +83,28 @@
 .sc-summary { margin: 0; font-size: var(--fs-md); font-weight: 600; }
 .sc-summary:empty { display: none; }
 
+/* From a screen to an alert or a list (plan §8). */
+.sc-actions { display: flex; flex-wrap: wrap; gap: var(--space-2); }
+.sc-actions[hidden] { display: none; }
+.sc-dialog { width: min(480px, calc(100vw - 32px)); }
+.sc-dialog-body { display: grid; gap: var(--space-3); }
+.sc-dialog-body .ca-dialog-text { margin: 0; }
+.sc-dialog-field[hidden] { display: none; }
+.sc-dialog-field input { min-height: 40px; padding: 0 10px; border: 1px solid var(--glass-border); border-radius: var(--radius-sm);
+  background: var(--surface); color: var(--text-color); font: inherit; }
+.sc-choices { display: grid; gap: var(--space-2); }
+.sc-choice { display: flex; gap: 10px; align-items: flex-start; padding: var(--space-3); border: 1px solid var(--glass-border);
+  border-radius: var(--radius-sm); cursor: pointer; }
+.sc-choice:has(input:checked) { border-color: var(--primary-color); background: color-mix(in srgb, var(--primary-color) 7%, var(--surface)); }
+.sc-choice:has(input:focus-visible) { outline: 2px solid var(--primary-color); outline-offset: 2px; }
+.sc-choice.is-disabled { cursor: default; }
+.sc-choice.is-disabled .sc-choice-title { color: var(--text-soft); }
+.sc-choice input { flex: none; width: 16px; height: 16px; margin: 3px 0 0; accent-color: var(--primary-color); }
+.sc-choice-body { display: grid; gap: 4px; min-width: 0; }
+.sc-choice-title { font-size: var(--fs-md); font-weight: 600; }
+.sc-choice-hint { color: var(--text-soft); font-size: var(--fs-sm); line-height: var(--lh-normal); }
+.sc-choice-problem { color: var(--danger-color); font-size: var(--fs-sm); line-height: var(--lh-normal); }
+
 .sc-table-wrap:empty { display: none; }
 .sc-table-wrap[aria-busy="true"] .sc-table { opacity: .55; }
 .sc-table { width: 100%; border-collapse: separate; border-spacing: 0; table-layout: fixed; font-size: var(--fs-md); }
@@ -166,4 +188,6 @@ th[aria-sort="ascending"] .sc-sort, th[aria-sort="descending"] .sc-sort { color:
   .sc-why .ca-chip-pair:nth-of-type(n+2), .sc-why > .ca-chip ~ .ca-chip { display: none; }
   .sc-col-actions .ca-menu > summary { width: 44px; height: 44px; }
   .sc-page-button { min-width: 44px; min-height: 44px; }
+  .sc-action { flex: 1 1 auto; min-height: 44px; }
+  .sc-dialog-field input { min-height: 44px; }
 }

@@ -558,6 +558,9 @@ a.ca-pager-step:focus-visible { outline: 2px solid var(--primary-color); outline
 .ca-draft { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-3); margin: 0 0 var(--space-4); padding: var(--space-3) var(--space-4);
     border: 1px solid color-mix(in srgb, var(--primary-color) 40%, var(--glass-border)); border-radius: var(--radius-sm); background: color-mix(in srgb, var(--primary-color) 6%, var(--surface)); }
 .ca-draft p { flex: 1 1 280px; margin: 0; font-size: var(--fs-md); }
+/* The way back to a screen: lined up with the note's text, not indented like a button. */
+.ca-screen-note .ca-text-button { padding-inline: 0; font-size: var(--fs-sm); }
+@media (max-width: 640px) { .ca-screen-note .ca-text-button { min-height: 44px; } }
 .ca-builder { display: grid; grid-template-columns: 196px minmax(0, 1fr) minmax(320px, 360px); grid-template-areas: "steps form preview"; gap: var(--space-6); align-items: start; }
 .ca-steps { grid-area: steps; position: sticky; top: 88px; }
 .ca-steps ol { display: grid; gap: 2px; margin: 0; padding: 0; list-style: none; }

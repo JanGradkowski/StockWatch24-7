@@ -159,7 +159,8 @@ public class RateLimitFilter extends OncePerRequestFilter {
         }
         // Market screener (docs/market-screener-plan.md §9.3): starting a screen is counted per account in the database;
         // polling, paging, re-sorting and cancelling are counted here. The daily quotas live in ScreenRunService.
-        if ("POST".equals(method) && path.equals("/api/screens/runs")) {
+        // A list made from a screen's matches is a write of up to 100 rows, so it shares the bucket for starting one.
+        if ("POST".equals(method) && (path.equals("/api/screens/runs") || (path.startsWith("/api/screens/runs/") && path.endsWith("/watchlist")))) {
             return new Limit("screen-run", 10, Duration.ofMinutes(1));
         }
         if (path.startsWith("/api/screens/runs") || path.equals("/api/screens/catalog")) {
