@@ -8,17 +8,21 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.time.Clock;
 import java.time.Instant;
+import java.time.LocalDate;
 import java.time.ZoneOffset;
 import java.time.ZonedDateTime;
 import java.time.temporal.ChronoUnit;
 import java.util.List;
 import java.util.Locale;
+import java.util.concurrent.atomic.AtomicReference;
 
 @Service
 public class MarketDataProviderRequestBudget {
     private static final String TWELVE_DATA = "TWELVE_DATA";
     private static final String TWELVE_DATA_INTERACTIVE = "TWELVE_DATA_INTERACTIVE";
     private static final ThreadLocal<Boolean> BACKGROUND = ThreadLocal.withInitial(() -> false);
+    private static final int DAILY_USE_RETENTION_DAYS = 30;
+    private final AtomicReference<LocalDate> lastDailyCleanup = new AtomicReference<>();
 
     private final JdbcTemplate jdbcTemplate;
     private final int twelveDataMinuteLimit;
@@ -87,12 +91,56 @@ public class MarketDataProviderRequestBudget {
         Instant dayStart = ZonedDateTime.ofInstant(now, ZoneOffset.UTC)
                 .truncatedTo(ChronoUnit.DAYS).toInstant();
         Instant minuteStart = now.truncatedTo(ChronoUnit.MINUTES);
-        if (!BACKGROUND.get()) {
+        boolean interactive = !BACKGROUND.get();
+        if (interactive) {
             consumeWindow(TWELVE_DATA_INTERACTIVE, "DAY", dayStart, interactiveDailyLimit);
             consumeWindow(TWELVE_DATA_INTERACTIVE, "MINUTE", minuteStart, interactiveMinuteLimit);
         }
         consumeWindow(TWELVE_DATA, "DAY", dayStart, twelveDataDailyLimit);
         consumeWindow(TWELVE_DATA, "MINUTE", minuteStart, twelveDataMinuteLimit);
+        // Same transaction: a refused reservation rolls back and is not counted.
+        LocalDate day = dayStart.atOffset(ZoneOffset.UTC).toLocalDate();
+        countDailyUse(TWELVE_DATA, day);
+        if (interactive) countDailyUse(TWELVE_DATA_INTERACTIVE, day);
+        forgetOldDailyUse(day);
+    }
+
+    /**
+     * Granted requests per UTC day, newest first, for the last {@code days} days including today. Used to measure
+     * how much of the daily budget scheduled checks and interactive use need.
+     */
+    public List<DailyUse> dailyUse(int days) {
+        LocalDate today = clock.instant().atOffset(ZoneOffset.UTC).toLocalDate();
+        return jdbcTemplate.query(
+                """
+                select provider, usage_day, request_count from market_data_provider_daily_usage
+                where usage_day > ? order by usage_day desc, provider
+                """,
+                (resultSet, rowNumber) -> new DailyUse(resultSet.getString("provider"),
+                        resultSet.getObject("usage_day", LocalDate.class), resultSet.getInt("request_count")),
+                today.minusDays(Math.max(1, days)));
+    }
+
+    public record DailyUse(String provider, LocalDate day, int requests) {
+    }
+
+    private void countDailyUse(String provider, LocalDate day) {
+        jdbcTemplate.update(
+                """
+                insert into market_data_provider_daily_usage (provider, usage_day, request_count)
+                values (?, ?, 1)
+                on conflict (provider, usage_day) do update
+                set request_count = market_data_provider_daily_usage.request_count + 1
+                """,
+                provider, day);
+    }
+
+    /** Keeps 30 days; checked at most once per UTC day and instance. */
+    private void forgetOldDailyUse(LocalDate today) {
+        LocalDate previous = lastDailyCleanup.get();
+        if (today.equals(previous) || !lastDailyCleanup.compareAndSet(previous, today)) return;
+        jdbcTemplate.update("delete from market_data_provider_daily_usage where usage_day < ?",
+                today.minusDays(DAILY_USE_RETENTION_DAYS));
     }
 
     @Transactional(propagation = org.springframework.transaction.annotation.Propagation.REQUIRES_NEW)

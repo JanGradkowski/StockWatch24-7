@@ -4,6 +4,7 @@ import org.example.stockwatch247.model.Candle;
 import org.example.stockwatch247.model.StockAsset;
 import org.example.stockwatch247.market.MarketIndexCatalog;
 import org.example.stockwatch247.model.enums.InstrumentType;
+import org.example.stockwatch247.model.enums.MarketDataProvider;
 import org.example.stockwatch247.repository.CandleRepository;
 import org.example.stockwatch247.repository.StockAssetRepository;
 import org.example.stockwatch247.security.SecurityInputValidator;
@@ -410,7 +411,8 @@ public class MarketDataService {
 
                 ensureAsset(symbol);
                 long persistenceStarted = System.nanoTime();
-                int persistedCandles = persistChangedCandles(symbol, interval, bars);
+                Persisted persisted = persistChangedCandles(symbol, interval, bars, source, false);
+                int persistedCandles = persisted.changed();
                 if (bootstrapRequired) {
                     if (analysisState != null) analysisState.record(symbol, interval, outputSize, bars.size());
                     bootstraps.put(syncKey, outputSize, java.time.Instant.now().getEpochSecond());
@@ -428,8 +430,9 @@ public class MarketDataService {
                 }
                 log.debug("Fetched " + bars.size() + " " + interval + " candles for " + symbol + " from "
                         + source + "; persisted " + persistedCandles + " new or changed candles.");
-                log.info("Market data sync timing symbol={} interval={} requested={} returned={} source={} persisted={} persistenceMs={} totalMs={}",
+                log.info("Market data sync timing symbol={} interval={} requested={} returned={} source={} persisted={} relabelled={} keptTwelveData={} persistenceMs={} totalMs={}",
                         symbol, interval, outputSize, bars.size(), source, persistedCandles,
+                        persisted.relabelled(), persisted.keptTwelveData(),
                         persistenceMillis, java.util.concurrent.TimeUnit.NANOSECONDS.toMillis(
                                 System.nanoTime() - syncStarted));
                 return new CandleSyncResult(source, persistedCandles, null);
@@ -593,7 +596,7 @@ public class MarketDataService {
             historyStateStore.recordProgress(symbol, interval, oldestTimestamp, endReached);
 
             ensureAsset(symbol);
-            int persisted = persistChangedCandles(symbol, interval, historicalBars);
+            int persisted = persistChangedCandles(symbol, interval, historicalBars, source, true).changed();
             syncCoordinator.markSuccessful(claim);
             successful = true;
             return new CandleSyncResult(source, persisted, null);
@@ -664,7 +667,32 @@ public class MarketDataService {
         stockAssetRepository.save(asset);
     }
 
-    private int persistChangedCandles(String symbol, String interval, List<MarketDataBar> bars) {
+    /**
+     * What one provider batch changed: {@code changed} rows got new prices or are new; {@code relabelled} rows kept
+     * their prices and only took the new provider as their source; {@code keptTwelveData} completed Twelve Data rows
+     * were not overwritten by a Yahoo fallback.
+     */
+    record Persisted(int changed, int relabelled, int keptTwelveData) {
+        static final Persisted NONE = new Persisted(0, 0, 0);
+    }
+
+    /**
+     * Stores the provider's bars that are new or differ from the stored rows, and records their source (V112).
+     * Rules for the source:
+     * <ul>
+     *     <li>a row with the same prices but another source is rewritten, so a Twelve Data refresh relabels Yahoo
+     *     and unknown (null) rows; it does not count as a price change, so no change event fires for it;</li>
+     *     <li>a Yahoo fallback never overwrites a <em>completed</em> Twelve Data row (Yahoo's prices almost never
+     *     match exactly, so without this every fallback would turn the newest Twelve Data rows into Yahoo rows,
+     *     which screens cannot use). Yahoo still fills gaps and the forming candle.</li>
+     * </ul>
+     *
+     * @param olderHistory the bars are a page from before the oldest stored candle, so none of them is forming
+     */
+    private Persisted persistChangedCandles(String symbol, String interval, List<MarketDataBar> bars, CandleSource from,
+                                            boolean olderHistory) {
+        MarketDataProvider provider = from == CandleSource.YAHOO_FINANCE
+                ? MarketDataProvider.YAHOO_FINANCE : MarketDataProvider.TWELVE_DATA;
         List<MarketDataBar> validBars = bars.stream()
                 .filter(this::hasValidTimestamp)
                 .filter(MarketDataBar::hasValidPrices)
@@ -673,8 +701,9 @@ public class MarketDataService {
             log.warn("Skipped {} malformed {} {} bars from the provider", bars.size() - validBars.size(), symbol, interval);
         }
         if (validBars.isEmpty()) {
-            return 0;
+            return Persisted.NONE;
         }
+        long completedBefore = completedBefore(interval, validBars);
         List<Long> timestamps = validBars.stream()
                 .map(MarketDataBar::timestamp)
                 .distinct()
@@ -683,7 +712,7 @@ public class MarketDataService {
         candleRepository.findBySymbolAndTimeIntervalAndTimestampIn(symbol, interval, timestamps)
                 .forEach(candle -> existingByTimestamp.put(candle.getTimestamp(), candle));
         if (corporateActions != null) {
-            var split = CorporateActionService.detect(validBars, existingByTimestamp, completedBefore(interval, validBars));
+            var split = CorporateActionService.detect(validBars, existingByTimestamp, completedBefore);
             if (split.isPresent() && corporateActions.apply(symbol, interval, split.get())) {
                 // Older stored bars are now on the provider's adjusted basis; compare against them.
                 existingByTimestamp.clear();
@@ -693,16 +722,30 @@ public class MarketDataService {
         }
 
         Map<Long, Candle> changedByTimestamp = new LinkedHashMap<>();
+        java.util.Set<Long> relabelled = new java.util.HashSet<>();
+        int keptTwelveData = 0;
         for (MarketDataBar bar : validBars) {
             Candle candle = existingByTimestamp.get(bar.timestamp());
-            if (candle != null && hasSameValues(candle, bar)) {
-                continue;
+            if (candle != null) {
+                if (provider == MarketDataProvider.YAHOO_FINANCE
+                        && candle.getSource() == MarketDataProvider.TWELVE_DATA
+                        && (olderHistory || bar.timestamp() < completedBefore)) {
+                    keptTwelveData++;
+                    continue;
+                }
+                if (hasSameValues(candle, bar)) {
+                    if (candle.getSource() == provider) continue;
+                    if (!changedByTimestamp.containsKey(bar.timestamp())) relabelled.add(bar.timestamp());
+                } else {
+                    relabelled.remove(bar.timestamp());
+                }
             }
             if (candle == null) {
                 candle = new Candle();
                 existingByTimestamp.put(bar.timestamp(), candle);
             }
             applyBar(candle, symbol, interval, bar);
+            candle.setSource(provider);
             changedByTimestamp.put(bar.timestamp(), candle);
         }
 
@@ -711,7 +754,7 @@ public class MarketDataService {
             if (candleBatchStore == null) candleRepository.saveAll(changed);
             else candleBatchStore.upsert(changed);
         }
-        return changedByTimestamp.size();
+        return new Persisted(changedByTimestamp.size() - relabelled.size(), relabelled.size(), keptTwelveData);
     }
 
     private boolean hasValidTimestamp(MarketDataBar bar) {
