@@ -21,7 +21,7 @@ public class BackgroundJobDispatcher {
     private final Map<String, Semaphore> slots = Map.of("insider", new Semaphore(1),
             "email", new Semaphore(1), "imports", new Semaphore(1), "custom-alerts", new Semaphore(1),
             "custom-alert-email", new Semaphore(1), "elliott-history", new Semaphore(1), "analysis-store", new Semaphore(1),
-            "channels", new Semaphore(1), "webhooks", new Semaphore(1));
+            "channels", new Semaphore(1), "webhooks", new Semaphore(1), "universe-day", new Semaphore(1));
     private final ExecutorService workers = Executors.newFixedThreadPool(4, Thread.ofPlatform().daemon(true).name("durable-worker-", 0).factory());
     public void submit(String queue, Runnable work) {
         if (!recovery.ready()) return;

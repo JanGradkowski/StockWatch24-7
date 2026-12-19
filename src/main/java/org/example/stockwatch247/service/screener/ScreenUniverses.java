@@ -117,8 +117,20 @@ public class ScreenUniverses {
         return ScreenDataDay.forWatchlist(new ArrayList<>(newestDays(list.us()).values()), patternRule, readyIndexDay());
     }
 
-    /** The newest READY index day: none until the nightly index job exists (PR C). */
+    /**
+     * The newest prepared index day (PR C1): READY, or PARTIAL when the night's credits ran out before every member
+     * was refreshed. Either way the provider had that day. Empty on a server whose nightly refresh is off.
+     */
     public Optional<LocalDate> readyIndexDay() {
+        return Optional.ofNullable(jdbc.queryForObject(
+                "select max(trading_day) from screen_prepared_days where status in ('READY', 'PARTIAL')", LocalDate.class));
+    }
+
+    /**
+     * The newest prepared day with factory outlooks. None until PR C2 computes them: until then outlook conditions and
+     * presets stay off even on a server whose nightly refresh prepares index days.
+     */
+    public Optional<LocalDate> outlookDay() {
         return Optional.empty();
     }
 

@@ -72,6 +72,34 @@ class DistributedCoordinationIntegrationTest {
 
     @Test
     @Transactional(propagation = org.springframework.transaction.annotation.Propagation.NOT_SUPPORTED)
+    void screenerRefreshTakesAtMostItsShareOfAMinuteAndCountsItsOwnDay() {
+        jdbcTemplate.update("delete from market_data_provider_usage where provider like 'TWELVE_DATA%'");
+        jdbcTemplate.update("delete from market_data_provider_daily_usage where provider like 'TWELVE_DATA%'");
+        MarketDataProviderRequestBudget providerRequestBudget = budgetWithinOneMinute();
+
+        try (var ignored = MarketDataProviderRequestBudget.screener()) {
+            // 60 % of the 7-request minute.
+            for (int request = 0; request < 4; request++) {
+                providerRequestBudget.reserveTwelveDataRequest();
+            }
+            org.assertj.core.api.Assertions.assertThatThrownBy(providerRequestBudget::reserveTwelveDataRequest)
+                    .isInstanceOfSatisfying(MarketDataProviderRequestBudget.BudgetUnavailableException.class,
+                            refused -> org.assertj.core.api.Assertions.assertThat(refused.minuteWindow()).isTrue());
+        }
+        // The rest of the minute stays for scheduled checks, and the refused request was not counted.
+        try (var ignored = MarketDataProviderRequestBudget.background()) {
+            for (int request = 0; request < 3; request++) {
+                providerRequestBudget.reserveTwelveDataRequest();
+            }
+        }
+        org.assertj.core.api.Assertions.assertThat(providerRequestBudget.dailyUse(1)).extracting(
+                        MarketDataProviderRequestBudget.DailyUse::provider, MarketDataProviderRequestBudget.DailyUse::requests)
+                .containsExactlyInAnyOrder(org.assertj.core.groups.Tuple.tuple("TWELVE_DATA", 7),
+                        org.assertj.core.groups.Tuple.tuple("TWELVE_DATA_SCREENER", 4));
+    }
+
+    @Test
+    @Transactional(propagation = org.springframework.transaction.annotation.Propagation.NOT_SUPPORTED)
     void pageRequestsCannotSpendTheMinuteBudgetThatScheduledChecksNeed() {
         jdbcTemplate.update("delete from market_data_provider_usage where provider like 'TWELVE_DATA%'");
         MarketDataProviderRequestBudget providerRequestBudget = budgetWithinOneMinute();

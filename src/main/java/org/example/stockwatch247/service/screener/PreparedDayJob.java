@@ -1,0 +1,638 @@
+package org.example.stockwatch247.service.screener;
+
+import org.example.stockwatch247.model.enums.TimeInterval;
+import org.example.stockwatch247.service.BackgroundJobDispatcher;
+import org.example.stockwatch247.service.CandleCompletionService;
+import org.example.stockwatch247.service.ElliottAlertInputs;
+import org.example.stockwatch247.service.MarketDataProviderRequestBudget;
+import org.example.stockwatch247.service.MarketDataService;
+import org.example.stockwatch247.service.customalert.ElliottHistoryStore;
+import org.example.stockwatch247.service.customalert.SharedAnalysisStore;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.boot.context.event.ApplicationReadyEvent;
+import org.springframework.context.event.EventListener;
+import org.springframework.jdbc.core.ConnectionCallback;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.scheduling.annotation.Scheduled;
+import org.springframework.stereotype.Service;
+
+import java.sql.PreparedStatement;
+import java.sql.ResultSet;
+import java.time.DayOfWeek;
+import java.time.Instant;
+import java.time.LocalDate;
+import java.time.ZoneOffset;
+import java.time.temporal.ChronoUnit;
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Optional;
+import java.util.UUID;
+
+/**
+ * The screener's prepared days (docs/market-screener-plan.md §1.9, §2.3–§2.6, PR C1): the members of the configured US
+ * indexes, kept current from Twelve Data alone inside the credits that checks leave.
+ * <ol>
+ *     <li><b>Opening</b> (00:15 and 05:00 UTC, Tuesday to Saturday, one instance): membership from the snapshot; a probe
+ *     of three Dow members finds the day D the provider has (a holiday probes no newer day and costs three credits);
+ *     each member gets a PENDING row for D. The 05:00 pass also retries the night's failures.</li>
+ *     <li><b>Slices</b> (the {@code universe-day} queue, 20 seconds, any instance): claim PENDING members with a lease.
+ *     A member already on D whose window came from Twelve Data needs nothing; others get one download. A slice pauses
+ *     while alert checks run, stops at the end of the credits checks leave ({@link ScreenRefreshBudget}), and returns
+ *     when the screener's minute is used: the next dispatch after the minute goes on. Nothing sleeps.</li>
+ *     <li><b>Closing</b>: a slice that leaves no PENDING member closes the day READY. The 05:00 pass skips members its
+ *     credits cannot reach and ends the day PARTIAL.</li>
+ * </ol>
+ * Fresh members get close, previous close and volume for D and a SCREENED pattern request (CPU in the analysis store's
+ * own lanes). Off unless {@code screener.refresh.enabled}.
+ */
+@Service
+public class PreparedDayJob {
+    private static final Logger log = LoggerFactory.getLogger(PreparedDayJob.class);
+    static final List<String> PROBE = List.of("AAPL", "MSFT", "JPM");
+    /** Rows a screen reads (§1.7, N1). */
+    static final int WINDOW = 1_199;
+    static final int DELTA_BARS = 30;
+    static final int HOURLY_BARS = 5_000;
+    static final int STALE_SESSIONS_BEFORE_WEEKLY = 10;
+    static final int RETRY_DAYS = 30;
+    static final String OUT_OF_CREDITS = "Out of the night's credits";
+    private static final long OPEN_LOCK = 7_510_116L;
+
+    private final JdbcTemplate jdbc;
+    private final MarketDataService market;
+    private final ScreenUniverseMembers members;
+    private final ScreenRefreshBudget budget;
+    private final CandleCompletionService completion;
+    private final MarketDataProviderRequestBudget requests;
+    private final ObjectProvider<SharedAnalysisStore> store;
+    private final ObjectProvider<ElliottHistoryStore> checks;
+    private final boolean enabled;
+    private final List<String> universes;
+    private final long sliceMillis;
+    private final String owner = "prepared-day-" + UUID.randomUUID();
+    private BackgroundJobDispatcher dispatcher;
+    /** The screener's minute was used: this instance's slices wait until then. */
+    private volatile Instant nextMinute = Instant.EPOCH;
+    private volatile Instant pauseLogged = Instant.EPOCH;
+
+    public PreparedDayJob(JdbcTemplate jdbc, MarketDataService market, ScreenUniverseMembers members, ScreenRefreshBudget budget,
+                          CandleCompletionService completion, MarketDataProviderRequestBudget requests,
+                          ObjectProvider<SharedAnalysisStore> store, ObjectProvider<ElliottHistoryStore> checks,
+                          @Value("${screener.refresh.enabled:false}") boolean enabled,
+                          @Value("${screener.refresh.universes:dow}") String universes,
+                          @Value("${screener.refresh.slice-ms:20000}") long sliceMillis) {
+        this.jdbc = jdbc;
+        this.market = market;
+        this.members = members;
+        this.budget = budget;
+        this.completion = completion;
+        this.requests = requests;
+        this.store = store;
+        this.checks = checks;
+        this.enabled = enabled;
+        this.universes = universes(universes);
+        this.sliceMillis = Math.max(1_000, sliceMillis);
+    }
+
+    @Autowired(required = false)
+    void configureDispatcher(BackgroundJobDispatcher dispatcher) {
+        this.dispatcher = dispatcher;
+    }
+
+    static List<String> universes(String configured) {
+        List<String> result = new ArrayList<>();
+        for (String part : (configured == null ? "" : configured).split(",")) {
+            String id = part.strip().toLowerCase(Locale.ROOT);
+            if (id.isEmpty() || result.contains(id)) continue;
+            if (!ScreenUniverses.INDEXES.contains(id)) throw new IllegalStateException("Unknown screener universe: " + id);
+            result.add(id);
+        }
+        return List.copyOf(result);
+    }
+
+    // ------------------------------------------------------------------ schedule
+
+    @Scheduled(cron = "${screener.refresh.cron:0 15 0 * * TUE-SAT}", zone = "UTC")
+    public void nightly() {
+        open(false);
+    }
+
+    @Scheduled(cron = "${screener.refresh.retry-cron:0 0 5 * * TUE-SAT}", zone = "UTC")
+    public void retry() {
+        open(true);
+    }
+
+    @Scheduled(fixedDelayString = "${screener.refresh.dispatch-delay-ms:20000}", initialDelayString = "${screener.refresh.initial-delay-ms:60000}")
+    public void dispatch() {
+        if (!enabled || dispatcher == null || Instant.now().isBefore(nextMinute)) return;
+        Boolean pending = jdbc.queryForObject("select exists (select 1 from screen_member_facts where status = 'PENDING')", Boolean.class);
+        if (Boolean.TRUE.equals(pending)) dispatcher.submit("universe-day", this::work);
+    }
+
+    /** §2.4: a refresh this large needs a paid plan; the free plan fits a development subset only. */
+    @EventListener(ApplicationReadyEvent.class)
+    public void startupCheck() {
+        if (!enabled) return;
+        int stocks = members.snapshotSize(universes);
+        if (requests.dailyLimit() < 3_000 && stocks > 60) {
+            log.error("screener.refresh.enabled is on for {} ({} stocks) with a Twelve Data daily limit of {}: that needs a paid plan."
+                    + " Use screener.refresh.universes=dow and screener.refresh.reserve for a development subset.", universes, stocks,
+                    requests.dailyLimit());
+        } else {
+            log.info("Screener refresh on for {} ({} stocks; Twelve Data daily limit {}).", universes, stocks, requests.dailyLimit());
+        }
+    }
+
+    // ------------------------------------------------------------------ opening
+
+    public enum Outcome { OFF, BUSY, PROVIDER_UNREACHABLE, NO_DAY, NOTHING_NEW, OPENED }
+
+    /** Opens the night's work; the 05:00 pass ({@code finalPass}) also retries members that failed. */
+    public Outcome open(boolean finalPass) {
+        if (!enabled) return Outcome.OFF;
+        Outcome[] outcome = {Outcome.BUSY};
+        locked(() -> outcome[0] = openLocked(finalPass));
+        return outcome[0];
+    }
+
+    private Outcome openLocked(boolean finalPass) {
+        members.rebuild(universes);
+        int reached = probeRefresh();
+        if (reached < 2) {
+            log.warn("Screener refresh: Twelve Data answered for {} of the probe stocks {}; the night is not opened and the {} pass tries again.",
+                    reached, PROBE, finalPass ? "next night's" : "05:00");
+            return Outcome.PROVIDER_UNREACHABLE;
+        }
+        LocalDate day = probe().orElse(null);
+        if (day == null) {
+            log.warn("Screener refresh: the probe found no day two of {} reach.", PROBE);
+            return Outcome.NO_DAY;
+        }
+        long timestamp = timestamp(day);
+        String[] ids = universes.toArray(String[]::new);
+        LocalDate today = requests.today();
+        LocalDate prepared = jdbc.query("""
+                select min(newest) from (
+                    select universe_id, max(trading_day) newest from screen_prepared_days
+                    where universe_id = any (?) and status in ('READY', 'PARTIAL') group by universe_id
+                ) days having count(*) = ?
+                """, result -> result.next() ? result.getObject(1, LocalDate.class) : null, ids, universes.size());
+        boolean newDay = prepared == null || day.isAfter(prepared);
+        int retried = 0;
+        if (finalPass) {
+            retried = jdbc.update("""
+                    update screen_member_facts f set status = 'PENDING', lease_owner = null, lease_until = null, last_error = null
+                    from screen_universe_members m
+                    where m.universe_id = any (?) and f.stock_asset_id = m.stock_asset_id and f.interval = 'DAILY'
+                      and f.candle_timestamp = ? and f.status in ('STALE', 'MISSING', 'SOURCE', 'SKIPPED')
+                      and not exists (select 1 from screen_member_state s where s.stock_asset_id = f.stock_asset_id
+                                      and s.next_attempt_on > ?)
+                    """, ids, timestamp, today);
+        }
+        if (!newDay && retried == 0) {
+            log.info("Screener refresh: nothing newer than {} (probe day {}) and nothing to retry; no further requests.", prepared, day);
+            return Outcome.NOTHING_NEW;
+        }
+        ScreenRefreshBudget.Allowance allowance = budget.measure();
+        for (String universe : universes) {
+            jdbc.update("""
+                    insert into screen_prepared_days (universe_id, trading_day, status, members, reserve, headroom, final_pass)
+                    values (?, ?, 'PREPARING', ?, ?, ?, ?)
+                    on conflict (universe_id, trading_day) do update set reserve = excluded.reserve, headroom = excluded.headroom,
+                        final_pass = screen_prepared_days.final_pass or excluded.final_pass, members = excluded.members
+                    """, universe, day, members.count(universe), allowance.reserve(), allowance.headroom(), finalPass);
+        }
+        int queued = jdbc.update("""
+                insert into screen_member_facts (stock_asset_id, interval, candle_timestamp, status)
+                select distinct m.stock_asset_id, 'DAILY', ?, 'PENDING' from screen_universe_members m
+                where m.universe_id = any (?)
+                  and not exists (select 1 from screen_member_state s where s.stock_asset_id = m.stock_asset_id and s.next_attempt_on > ?)
+                on conflict (stock_asset_id, interval, candle_timestamp) do nothing
+                """, timestamp, ids, today);
+        int waiting = jdbc.update("""
+                insert into screen_member_facts (stock_asset_id, interval, candle_timestamp, status, last_error)
+                select distinct m.stock_asset_id, 'DAILY', ?, 'SKIPPED', 'Waiting until ' || s.next_attempt_on
+                from screen_universe_members m join screen_member_state s on s.stock_asset_id = m.stock_asset_id
+                where m.universe_id = any (?) and s.next_attempt_on > ?
+                on conflict (stock_asset_id, interval, candle_timestamp) do nothing
+                """, timestamp, ids, today);
+        log.info("Screener refresh for {} on {} ({} pass): {} members queued, {} retried, {} waiting for their retry date."
+                        + " Daily limit {}, used today {} (screener {}), reserve {} ({}), headroom {}, allowed {}.",
+                universes, day, finalPass ? "05:00" : "first", queued, retried, waiting, allowance.dailyLimit(), allowance.usedToday(),
+                allowance.screenerUsedToday(), allowance.reserve(), allowance.measured() ? "measured" : "set", allowance.headroom(),
+                allowance.allowed());
+        return Outcome.OPENED;
+    }
+
+    /**
+     * Refreshes the probe stocks and returns how many are current from Twelve Data: refreshed now, or within their
+     * cooldown. Fewer than two means the provider can't be reached (no key, an outage, no credits), and stored rows
+     * would only say what was downloaded before, not which day the provider has.
+     */
+    int probeRefresh() {
+        int reached = 0;
+        for (String symbol : PROBE) {
+            try {
+                MarketDataService.CandleSyncResult result = market.refreshForScreens(symbol, "1d", DELTA_BARS, true);
+                if (result.failureMessage() != null) {
+                    log.warn("Screener refresh: probe {} not refreshed: {}", symbol, result.failureMessage());
+                } else {
+                    reached++;
+                    if (result.source() != MarketDataService.CandleSource.TWELVE_DATA) {
+                        log.info("Screener refresh: probe {} refreshed recently ({}), reading stored rows.", symbol, result.source());
+                    }
+                }
+            } catch (MarketDataProviderRequestBudget.BudgetUnavailableException refused) {
+                log.warn("Screener refresh: probe {} refused by the request budget: {}", symbol, refused.getMessage());
+            }
+        }
+        return reached;
+    }
+
+    /** D: the newest completed daily date at least two probe stocks reach after their refresh (§2.3). */
+    Optional<LocalDate> probe() {
+        long completedBefore = completion.firstIncompleteCandleTimestamp(TimeInterval.DAILY);
+        Map<LocalDate, Integer> reached = new HashMap<>();
+        for (String symbol : PROBE) {
+            Long newest = jdbc.query("select max(timestamp) from candles where symbol = ? and time_interval = '1d' and timestamp < ?",
+                    result -> result.next() ? (Long) result.getObject(1) : null, symbol, completedBefore);
+            if (newest != null) reached.merge(ScreenDataDay.dayOf(newest), 1, Integer::sum);
+        }
+        List<LocalDate> days = new ArrayList<>(reached.keySet());
+        days.sort(Comparator.reverseOrder());
+        int atLeast = 0;
+        for (LocalDate day : days) {
+            atLeast += reached.get(day);
+            if (atLeast >= 2) return Optional.of(day);
+        }
+        return Optional.empty();
+    }
+
+    // ------------------------------------------------------------------ slices
+
+    enum Stop { NONE, DEADLINE, NEXT_MINUTE, OUT_OF_CREDITS }
+
+    /** One slice. Returns how many members it finished. */
+    public int work() {
+        if (!enabled || Instant.now().isBefore(nextMinute)) return 0;
+        ElliottHistoryStore running = checks.getIfAvailable();
+        if (running != null && running.checksRunning()) {
+            // Checks come first. Said at most every 10 minutes: on a server whose schedules are off, old waiting
+            // check jobs would otherwise hold the night silently.
+            Instant now = Instant.now();
+            if (now.isAfter(pauseLogged.plusSeconds(600))) {
+                pauseLogged = now;
+                log.info("Screener refresh paused: scheduled alert checks are running or waiting.");
+            }
+            return 0;
+        }
+        int allowed = budget.measure().allowed();
+        int spent = 0;
+        int handled = 0;
+        Stop stop = Stop.NONE;
+        java.util.Set<LocalDate> worked = new java.util.HashSet<>();
+        long deadline = System.nanoTime() + sliceMillis * 1_000_000L;
+        while (true) {
+            if (System.nanoTime() >= deadline) {
+                stop = Stop.DEADLINE;
+                break;
+            }
+            Optional<Claimed> next = claim();
+            if (next.isEmpty()) break;
+            Claimed member = next.get();
+            worked.add(member.day());
+            Result result;
+            try {
+                result = prepare(member, allowed - spent);
+            } catch (RuntimeException failure) {
+                log.warn("Screener refresh: {} failed; the 05:00 pass retries it.", member.symbol(), failure);
+                fail(member, failure);
+                handled++;
+                continue;
+            }
+            spent += result.spent();
+            if (result.stop() != Stop.NONE) {
+                stop = result.stop();
+                release(member);
+                if (stop == Stop.NEXT_MINUTE) nextMinute = Instant.now().truncatedTo(ChronoUnit.MINUTES).plusSeconds(61);
+                break;
+            }
+            handled++;
+        }
+        close(spent, stop == Stop.OUT_OF_CREDITS, worked);
+        return handled;
+    }
+
+    record Claimed(long assetId, String symbol, LocalDate day) { }
+
+    private Optional<Claimed> claim() {
+        return jdbc.query("""
+                update screen_member_facts f set lease_owner = ?, lease_until = now() + interval '5 minutes', attempts = f.attempts + 1
+                from stock_assets a
+                where a.id = f.stock_asset_id and (f.stock_asset_id, f.interval, f.candle_timestamp) = (
+                    select stock_asset_id, interval, candle_timestamp from screen_member_facts
+                    where status = 'PENDING' and (lease_until is null or lease_until < now())
+                    order by candle_timestamp desc, stock_asset_id limit 1 for update skip locked)
+                returning f.stock_asset_id, upper(a.ticker_symbol), f.candle_timestamp
+                """, result -> result.next()
+                ? Optional.of(new Claimed(result.getLong(1), result.getString(2), ScreenDataDay.dayOf(result.getLong(3))))
+                : Optional.<Claimed>empty(), owner);
+    }
+
+    /** Back to the queue, unattempted: the slice stopped before this member's request. */
+    private void release(Claimed member) {
+        jdbc.update("""
+                update screen_member_facts set lease_owner = null, lease_until = null, attempts = greatest(0, attempts - 1)
+                where stock_asset_id = ? and interval = 'DAILY' and candle_timestamp = ? and lease_owner = ?
+                """, member.assetId(), timestamp(member.day()), owner);
+    }
+
+    private void fail(Claimed member, RuntimeException failure) {
+        String error = failure.getClass().getSimpleName() + (failure.getMessage() == null ? "" : ": " + failure.getMessage());
+        jdbc.update("""
+                update screen_member_facts set status = 'MISSING', last_error = ?, lease_owner = null, lease_until = null
+                where stock_asset_id = ? and interval = 'DAILY' and candle_timestamp = ?
+                """, error.length() > 300 ? error.substring(0, 300) : error, member.assetId(), timestamp(member.day()));
+    }
+
+    record Result(int spent, Stop stop) { }
+
+    enum Status { FRESH, STALE, SOURCE, MISSING }
+
+    /**
+     * One member. No request when it is already on D with a whole window from Twelve Data. Otherwise one download:
+     * the newest 30 bars, or 1,200 when the window fails the source rule, has a gap a delta cannot fill, or is short and
+     * has not had a whole download this month (a short window after one is a young listing). Then its status and facts.
+     */
+    Result prepare(Claimed member, int creditsLeft) {
+        LocalDate day = member.day();
+        LocalDate today = requests.today();
+        Map<String, Object> state = state(member.assetId());
+        LocalDate wholeOn = (LocalDate) state.get("whole_download_on");
+        boolean wholeRecently = wholeOn != null && wholeOn.isAfter(today.minusDays(RETRY_DAYS));
+        Window window = window(member.symbol(), day);
+        boolean whole = !window.failing().isEmpty() || window.newest() == null
+                || sessionsBetween(ScreenDataDay.dayOf(window.newest()), day) > DELTA_BARS - 5
+                || window.rows() < WINDOW && !wholeRecently;
+        int spent = 0;
+        boolean downloaded = false;
+        if (!window.onDay() || whole) {
+            if (creditsLeft <= 0) return new Result(0, Stop.OUT_OF_CREDITS);
+            MarketDataService.CandleSyncResult result;
+            try {
+                result = market.refreshForScreens(member.symbol(), "1d", whole ? MarketDataService.SCREEN_REFRESH_MAX_BARS : DELTA_BARS, false);
+            } catch (MarketDataProviderRequestBudget.BudgetUnavailableException refused) {
+                return new Result(0, refused.minuteWindow() ? Stop.NEXT_MINUTE : Stop.OUT_OF_CREDITS);
+            }
+            if (result.source() == MarketDataService.CandleSource.TWELVE_DATA || result.source() == MarketDataService.CandleSource.NONE) spent++;
+            downloaded = result.source() == MarketDataService.CandleSource.TWELVE_DATA;
+            if (result.failureMessage() != null) log.info("Screener refresh: {} not refreshed: {}", member.symbol(), result.failureMessage());
+            if (downloaded && whole) {
+                jdbc.update("""
+                        insert into screen_member_state (stock_asset_id, whole_download_on) values (?, ?)
+                        on conflict (stock_asset_id) do update set whole_download_on = excluded.whole_download_on
+                        """, member.assetId(), today);
+            }
+            window = window(member.symbol(), day);
+        }
+        Status status = window.newest() == null ? Status.MISSING
+                : !window.onDay() ? Status.STALE
+                : !window.failing().isEmpty() ? Status.SOURCE : Status.FRESH;
+        record(member, window, status);
+        if (status == Status.SOURCE && downloaded && whole) persistentSource(member, window);
+        if (status == Status.FRESH) spent += hourly(member, window, state, creditsLeft - spent);
+        return new Result(spent, Stop.NONE);
+    }
+
+    private Map<String, Object> state(long assetId) {
+        List<Map<String, Object>> rows = jdbc.queryForList("""
+                select whole_download_on, hourly_retry_on from screen_member_state where stock_asset_id = ?
+                """, assetId);
+        if (rows.isEmpty()) return Map.of();
+        Map<String, Object> state = new HashMap<>();
+        rows.getFirst().forEach((key, value) -> {
+            if (value instanceof java.sql.Date date) state.put(key, date.toLocalDate());
+            else if (value != null) state.put(key, value);
+        });
+        return state;
+    }
+
+    /** The window's newest row, row count, whether it is on D, where the series' 1,000 rows start, and dates not from Twelve Data. */
+    record Window(Long newest, int rows, boolean onDay, Long oldestSeries, List<String> failing) { }
+
+    Window window(String symbol, LocalDate day) {
+        long cut = cut(day);
+        List<Long> timestamps = new ArrayList<>();
+        List<String> failing = new ArrayList<>();
+        jdbc.query("""
+                select timestamp, source from candles where symbol = ? and time_interval = '1d' and timestamp < ?
+                order by timestamp desc limit ?
+                """, (ResultSet result) -> {
+            long timestamp = result.getLong(1);
+            timestamps.add(timestamp);
+            if (!"TWELVE_DATA".equals(result.getString(2)) && failing.size() < 10) failing.add(ScreenDataDay.dayOf(timestamp).toString());
+        }, symbol, cut, WINDOW);
+        Long newest = timestamps.isEmpty() ? null : timestamps.getFirst();
+        // The 1,000 newest rows are the series; Elliott's hourly rows cover the same span (decision 9).
+        Long oldestSeries = timestamps.isEmpty() ? null : timestamps.get(Math.min(timestamps.size(), 1_000) - 1);
+        return new Window(newest, timestamps.size(), newest != null && ScreenDataDay.dayOf(newest).equals(day), oldestSeries,
+                failing.reversed());
+    }
+
+    private long cut(LocalDate day) {
+        return Math.min(ScreenDataDay.cutoff(day), completion.firstIncompleteCandleTimestamp(TimeInterval.DAILY));
+    }
+
+    /**
+     * §2.5: stored hourly rows not from Twelve Data within the series' span get one hourly download (1 credit). Rows
+     * still failing afterwards wait a month; until then those members' Elliott conditions are not checked.
+     */
+    private int hourly(Claimed member, Window window, Map<String, Object> state, int creditsLeft) {
+        LocalDate retryOn = (LocalDate) state.get("hourly_retry_on");
+        if (retryOn != null && retryOn.isAfter(requests.today()) || creditsLeft <= 0 || window.oldestSeries() == null) return 0;
+        String child = ElliottAlertInputs.childApiInterval(TimeInterval.DAILY);
+        if (child == null || !hourlyFails(member.symbol(), child, window.oldestSeries(), cut(member.day()))) return 0;
+        MarketDataService.CandleSyncResult result;
+        try {
+            result = market.refreshForScreens(member.symbol(), child, HOURLY_BARS, false);
+        } catch (MarketDataProviderRequestBudget.BudgetUnavailableException refused) {
+            return 0;
+        }
+        boolean still = hourlyFails(member.symbol(), child, window.oldestSeries(), cut(member.day()));
+        if (still) log.info("Screener refresh: {} keeps hourly rows not from Twelve Data; retried in {} days.", member.symbol(), RETRY_DAYS);
+        jdbc.update("""
+                insert into screen_member_state (stock_asset_id, hourly_retry_on) values (?, ?)
+                on conflict (stock_asset_id) do update set hourly_retry_on = excluded.hourly_retry_on
+                """, member.assetId(), still ? requests.today().plusDays(RETRY_DAYS) : null);
+        return result.source() == MarketDataService.CandleSource.TWELVE_DATA || result.source() == MarketDataService.CandleSource.NONE ? 1 : 0;
+    }
+
+    private boolean hourlyFails(String symbol, String interval, long from, long before) {
+        return Boolean.TRUE.equals(jdbc.queryForObject("""
+                select exists (select 1 from candles where symbol = ? and time_interval = ? and timestamp >= ? and timestamp < ?
+                               and (source is null or source <> 'TWELVE_DATA'))
+                """, Boolean.class, symbol, interval, from, before));
+    }
+
+    private void record(Claimed member, Window window, Status status) {
+        long dayTimestamp = timestamp(member.day());
+        if (status == Status.FRESH) {
+            List<Map<String, Object>> bars = jdbc.queryForList("""
+                    select close_price, volume from candles where symbol = ? and time_interval = '1d' and timestamp <= ?
+                    order by timestamp desc limit 2
+                    """, member.symbol(), window.newest());
+            Object close = bars.getFirst().get("close_price");
+            Object volume = bars.getFirst().get("volume");
+            Object previous = bars.size() < 2 ? null : bars.get(1).get("close_price");
+            jdbc.update("""
+                    update screen_member_facts set status = 'FRESH', close = ?, previous_close = ?, volume = ?, analysed_at = current_timestamp,
+                        lease_owner = null, lease_until = null, last_error = null
+                    where stock_asset_id = ? and interval = 'DAILY' and candle_timestamp = ?
+                    """, close, previous, volume, member.assetId(), dayTimestamp);
+            jdbc.update("""
+                    insert into screen_member_state (stock_asset_id) values (?)
+                    on conflict (stock_asset_id) do update set source_persistent_since = null, source_failing_dates = null,
+                        stale_since = null, next_attempt_on = null
+                    """, member.assetId());
+            SharedAnalysisStore analysis = store.getIfAvailable();
+            if (analysis != null) analysis.request(member.assetId(), TimeInterval.DAILY, SharedAnalysisStore.SCREENED);
+            return;
+        }
+        String error = switch (status) {
+            case STALE -> "No candle for " + member.day() + "; newest " + ScreenDataDay.dayOf(window.newest());
+            case SOURCE -> "Rows not from Twelve Data: " + String.join(", ", window.failing());
+            default -> "No candles.";
+        };
+        jdbc.update("""
+                update screen_member_facts set status = ?, last_error = ?, lease_owner = null, lease_until = null
+                where stock_asset_id = ? and interval = 'DAILY' and candle_timestamp = ?
+                """, status.name(), error.length() > 300 ? error.substring(0, 300) : error, member.assetId(), dayTimestamp);
+        if (status == Status.STALE) staleSchedule(member, ScreenDataDay.dayOf(window.newest()));
+    }
+
+    /** §2.6, R18: a member stale for more than 10 sessions (left the index, changed ticker) is tried weekly, not nightly. */
+    private void staleSchedule(Claimed member, LocalDate newest) {
+        LocalDate next = sessionsBetween(newest, member.day()) > STALE_SESSIONS_BEFORE_WEEKLY ? requests.today().plusDays(7) : null;
+        jdbc.update("""
+                insert into screen_member_state (stock_asset_id, stale_since, next_attempt_on) values (?, ?, ?)
+                on conflict (stock_asset_id) do update set stale_since = coalesce(screen_member_state.stale_since, excluded.stale_since),
+                    next_attempt_on = excluded.next_attempt_on
+                """, member.assetId(), newest.plusDays(1), next);
+    }
+
+    /** Weekdays after {@code newest} up to and including {@code day}. */
+    static int sessionsBetween(LocalDate newest, LocalDate day) {
+        int sessions = 0;
+        for (LocalDate date = newest.plusDays(1); !date.isAfter(day); date = date.plusDays(1)) {
+            if (date.getDayOfWeek() != DayOfWeek.SATURDAY && date.getDayOfWeek() != DayOfWeek.SUNDAY) sessions++;
+        }
+        return sessions;
+    }
+
+    /** §2.5: a whole Twelve Data window that still fails the rule is SOURCE_PERSISTENT: logged, retried monthly. */
+    private void persistentSource(Claimed member, Window window) {
+        String dates = String.join(", ", window.failing());
+        log.warn("Screener refresh: {} keeps rows not from Twelve Data after a 1,200-bar download ({}); retried in {} days.",
+                member.symbol(), dates, RETRY_DAYS);
+        jdbc.update("""
+                insert into screen_member_state (stock_asset_id, source_persistent_since, source_failing_dates, next_attempt_on)
+                values (?, ?, ?, ?)
+                on conflict (stock_asset_id) do update set
+                    source_persistent_since = coalesce(screen_member_state.source_persistent_since, excluded.source_persistent_since),
+                    source_failing_dates = excluded.source_failing_dates, next_attempt_on = excluded.next_attempt_on
+                """, member.assetId(), requests.today(), dates.length() > 500 ? dates.substring(0, 500) : dates,
+                requests.today().plusDays(RETRY_DAYS));
+    }
+
+    // ------------------------------------------------------------------ closing
+
+    /**
+     * Counts the PREPARING days of the configured universes and the days this slice worked on. A PREPARING day with no
+     * PENDING member left is READY. When a 05:00 pass runs out of credits, its remaining members are SKIPPED and the
+     * day is PARTIAL. A READY day the 05:00 pass retried stays READY and gets new counts.
+     */
+    private void close(int spent, boolean outOfCredits, java.util.Set<LocalDate> worked) {
+        String[] ids = universes.toArray(String[]::new);
+        java.util.SortedSet<LocalDate> days = new java.util.TreeSet<>(worked);
+        days.addAll(jdbc.queryForList("select distinct trading_day from screen_prepared_days where universe_id = any (?) and status = 'PREPARING'",
+                LocalDate.class, (Object) ids));
+        for (LocalDate day : days) {
+            long timestamp = timestamp(day);
+            boolean finalPass = Boolean.TRUE.equals(jdbc.queryForObject(
+                    "select bool_or(final_pass) from screen_prepared_days where universe_id = any (?) and trading_day = ?", Boolean.class, ids, day));
+            if (outOfCredits && finalPass) {
+                jdbc.update("""
+                        update screen_member_facts set status = 'SKIPPED', last_error = ?, lease_owner = null, lease_until = null
+                        where interval = 'DAILY' and candle_timestamp = ? and status = 'PENDING'
+                        """, OUT_OF_CREDITS, timestamp);
+            }
+            for (String universe : universes) {
+                jdbc.update("""
+                        update screen_prepared_days d set
+                            fresh = counts.fresh, not_checked = d.members - counts.fresh, requests_used = d.requests_used + ?,
+                            status = case when d.status <> 'PREPARING' then d.status
+                                          when counts.pending = 0 and counts.skipped = 0 then 'READY'
+                                          when counts.pending = 0 then 'PARTIAL' else 'PREPARING' end,
+                            finished_at = case when counts.pending = 0 then coalesce(d.finished_at, current_timestamp) else d.finished_at end
+                        from (select count(*) filter (where f.status = 'FRESH') fresh, count(*) filter (where f.status = 'PENDING') pending,
+                                     count(*) filter (where f.status = 'SKIPPED' and f.last_error = ?) skipped
+                              from screen_universe_members m join screen_member_facts f on f.stock_asset_id = m.stock_asset_id
+                              where m.universe_id = ? and f.interval = 'DAILY' and f.candle_timestamp = ?) counts
+                        where d.universe_id = ? and d.trading_day = ?
+                        """, spent, OUT_OF_CREDITS, universe, timestamp, universe, day);
+            }
+            log.info("Screener refresh on {}: requests this slice {}{}; {}.", day, spent, outOfCredits ? ", out of credits" : "",
+                    jdbc.queryForList("select universe_id || ' ' || status || ' ' || fresh || '/' || members from screen_prepared_days"
+                            + " where universe_id = any (?) and trading_day = ?", String.class, ids, day));
+        }
+        forgetOld();
+    }
+
+    /** §4 retention: 30 days of prepared days; the two newest facts per stock. */
+    private void forgetOld() {
+        jdbc.update("delete from screen_prepared_days where trading_day < current_date - 30");
+        jdbc.update("""
+                delete from screen_member_facts f where f.status <> 'PENDING' and (
+                    select count(*) from screen_member_facts newer where newer.stock_asset_id = f.stock_asset_id
+                    and newer.interval = f.interval and newer.candle_timestamp > f.candle_timestamp) >= 2
+                """);
+    }
+
+    static long timestamp(LocalDate day) {
+        return day.atStartOfDay(ZoneOffset.UTC).toEpochSecond();
+    }
+
+    /** One instance opens a night at a time: a session lock on one held connection, released if the instance dies. */
+    private void locked(Runnable work) {
+        jdbc.execute((ConnectionCallback<Void>) connection -> {
+            boolean acquired;
+            try (PreparedStatement lock = connection.prepareStatement("select pg_try_advisory_lock(?)")) {
+                lock.setLong(1, OPEN_LOCK);
+                try (ResultSet result = lock.executeQuery()) {
+                    acquired = result.next() && result.getBoolean(1);
+                }
+            }
+            if (!acquired) {
+                log.info("Screener refresh: another instance is opening the night.");
+                return null;
+            }
+            try {
+                work.run();
+            } finally {
+                try (PreparedStatement unlock = connection.prepareStatement("select pg_advisory_unlock(?)")) {
+                    unlock.setLong(1, OPEN_LOCK);
+                    unlock.execute();
+                }
+            }
+            return null;
+        });
+    }
+}

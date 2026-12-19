@@ -1,0 +1,341 @@
+package org.example.stockwatch247.service.screener;
+
+import org.example.stockwatch247.model.enums.InstrumentType;
+import org.example.stockwatch247.repository.StockAssetRepository;
+import org.example.stockwatch247.service.MarketDataBar;
+import org.example.stockwatch247.service.MarketDataProviderRequestBudget;
+import org.example.stockwatch247.service.TwelveDataService;
+import org.example.stockwatch247.service.WatchlistIndexCatalog;
+import org.example.stockwatch247.service.YahooFinanceService;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
+import org.springframework.test.util.ReflectionTestUtils;
+import org.springframework.transaction.annotation.Transactional;
+
+import java.math.BigDecimal;
+import java.time.DayOfWeek;
+import java.time.Instant;
+import java.time.LocalDate;
+import java.time.ZoneOffset;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyInt;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.atLeastOnce;
+import static org.mockito.Mockito.clearInvocations;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
+import static org.mockito.Mockito.when;
+
+/**
+ * The prepared Dow day (PR C1) on a mocked Twelve Data: the probe finds D; members get one download each (1,200 bars
+ * when their window is short or not from Twelve Data) and a facts row; the day closes READY. A window Twelve Data cannot
+ * replace becomes SOURCE_PERSISTENT and waits a month; a long-stale member waits a week; credits running out leave the
+ * day PREPARING until the 05:00 pass ends it PARTIAL; a used minute stops the slice without waiting. Slices run in the
+ * test's thread, so everything stays in the test's transaction.
+ */
+@SpringBootTest(properties = {"alerts.schedule.enabled=false", "alerts.email.enabled=false", "custom-alerts.background-enabled=false",
+        "insider-activity.schedule-enabled=false", "screener.refresh.enabled=true", "screener.refresh.universes=dow",
+        "screener.refresh.cron=-", "screener.refresh.retry-cron=-", "screener.refresh.initial-delay-ms=3600000"})
+@Transactional
+class PreparedDayJobIntegrationTest {
+    @Autowired private PreparedDayJob job;
+    @Autowired private JdbcTemplate jdbc;
+    @Autowired private StockAssetRepository assets;
+    @Autowired private WatchlistIndexCatalog catalog;
+    @Autowired private ScreenUniverses universes;
+
+    @MockitoBean private TwelveDataService twelveData;
+    @MockitoBean private YahooFinanceService yahoo;
+    @MockitoBean private ScreenRefreshBudget budget;
+
+    /** The day the provider has: a weekday a week back, so it and the next weekday are long complete. */
+    private LocalDate day;
+    private final Map<String, LocalDate> ends = new HashMap<>();
+    private final Map<String, Integer> history = new HashMap<>();
+    private List<String> dow;
+
+    @BeforeEach
+    void provider() {
+        day = weekday(LocalDate.now(ZoneOffset.UTC).minusDays(7));
+        dow = catalog.get("dow").constituents().stream().map(WatchlistIndexCatalog.Instrument::symbol).toList();
+        allow(1_000);
+        when(twelveData.upsertStockAsset(anyString(), any(), any(), any(), any(InstrumentType.class))).thenAnswer(call -> {
+            String symbol = call.getArgument(0);
+            jdbc.update("""
+                    insert into stock_assets (ticker_symbol, company_name, exchange, currency, instrument_type)
+                    values (?, ?, ?, ?, 'EQUITY') on conflict (ticker_symbol) do nothing
+                    """, symbol, call.getArgument(1), call.getArgument(2), call.getArgument(3));
+            return assets.findByTickerSymbolIgnoreCase(symbol).orElseThrow();
+        });
+        when(twelveData.getTimeSeries(anyString(), anyString(), anyInt()))
+                .thenAnswer(call -> bars(call.getArgument(0), call.getArgument(2)));
+    }
+
+    @AfterEach
+    void nextMinuteIsThisInstancesOwn() {
+        ReflectionTestUtils.setField(job, "nextMinute", Instant.EPOCH);
+    }
+
+    @Test
+    void offTheJobNeitherOpensNorWorks() {
+        PreparedDayJob off = new PreparedDayJob(jdbc, null, null, budget, null, null, null, null, false, "dow", 20_000);
+
+        assertThat(off.open(false)).isEqualTo(PreparedDayJob.Outcome.OFF);
+        assertThat(off.work()).isZero();
+        verifyNoInteractions(twelveData);
+        assertThat(PreparedDayJob.universes(" Dow, sp500 ,dow")).containsExactly("dow", "sp500");
+    }
+
+    @Test
+    void aProbeThatCannotReachTwelveDataOpensNoNight() {
+        // Old stored rows say nothing about which day the provider has: without a key or in an outage, nothing opens.
+        jdbc.update("""
+                insert into candles (symbol, time_interval, timestamp, open_price, high_price, low_price, close_price, volume, source, updated_at)
+                values ('AAPL', '1d', ?, 10, 11, 9, 10, 5, 'TWELVE_DATA', current_timestamp), ('MSFT', '1d', ?, 10, 11, 9, 10, 5, 'TWELVE_DATA', current_timestamp)
+                """, day.atStartOfDay(ZoneOffset.UTC).toEpochSecond(), day.atStartOfDay(ZoneOffset.UTC).toEpochSecond());
+        when(twelveData.getTimeSeries(anyString(), anyString(), anyInt()))
+                .thenThrow(new IllegalStateException("Twelve Data API key is not configured."));
+
+        assertThat(job.open(false)).isEqualTo(PreparedDayJob.Outcome.PROVIDER_UNREACHABLE);
+        assertThat(jdbc.queryForObject("select count(*) from screen_prepared_days", Integer.class)).isZero();
+        assertThat(pending()).isZero();
+        assertThat(job.work()).isZero();
+        assertThat(universes.readyIndexDay()).isEmpty();
+    }
+
+    @Test
+    void preparesTheDowFromTwelveDataAndClosesTheDayReady() {
+        assertThat(universes.readyIndexDay()).isEmpty();
+
+        assertThat(job.open(false)).isEqualTo(PreparedDayJob.Outcome.OPENED);
+        workUntilDone();
+
+        assertThat(dayRow()).containsEntry("status", "READY").containsEntry("members", 30).containsEntry("fresh", 30)
+                .containsEntry("not_checked", 0).containsEntry("requests_used", 30).containsEntry("final_pass", false);
+        assertThat(universes.readyIndexDay()).contains(day);
+        // The probe asked 30 bars of three members; each member then got one whole window (a new stock has no rows).
+        verify(twelveData, times(3)).getTimeSeries(anyString(), anyString(), eq(30));
+        verify(twelveData, times(30)).getTimeSeries(anyString(), anyString(), eq(1_200));
+        Map<String, Object> aapl = facts("AAPL", day);
+        assertThat(aapl).containsEntry("status", "FRESH").containsEntry("volume", volume(day));
+        assertThat((BigDecimal) aapl.get("close")).isEqualByComparingTo(BigDecimal.valueOf(price("AAPL", day)));
+        assertThat((BigDecimal) aapl.get("previous_close")).isEqualByComparingTo(BigDecimal.valueOf(price("AAPL", day.minusDays(day.getDayOfWeek() == DayOfWeek.MONDAY ? 3 : 1))));
+        assertThat(jdbc.queryForObject("select count(*) from analysis_requests where priority = 4 and interval = 'DAILY'", Integer.class))
+                .isEqualTo(30);
+        assertThat(jdbc.queryForObject("select count(*) from candles where symbol = 'AAPL' and time_interval = '1d' and source = 'TWELVE_DATA'",
+                Integer.class)).isEqualTo(1_200);
+
+        // The same night again: the probe stocks are within their cooldown and nothing is newer.
+        clearInvocations(twelveData);
+        assertThat(job.open(false)).isEqualTo(PreparedDayJob.Outcome.NOTHING_NEW);
+        assertThat(job.open(true)).isEqualTo(PreparedDayJob.Outcome.NOTHING_NEW);
+        verify(twelveData, never()).getTimeSeries(anyString(), anyString(), anyInt());
+
+        // The next day: whole windows need only the newest 30 bars, and the probe already brought its three stocks up to date.
+        LocalDate next = day.plusDays(day.getDayOfWeek() == DayOfWeek.FRIDAY ? 3 : 1);
+        day = next;
+        jdbc.update("update market_data_sync_state set last_success_at = now() - interval '1 day'");
+        assertThat(job.open(false)).isEqualTo(PreparedDayJob.Outcome.OPENED);
+        workUntilDone();
+        verify(twelveData, times(30)).getTimeSeries(anyString(), anyString(), eq(30));
+        assertThat(dayRow()).containsEntry("requests_used", 27);
+        verify(twelveData, never()).getTimeSeries(anyString(), anyString(), eq(1_200));
+        assertThat(dayRow()).containsEntry("status", "READY").containsEntry("fresh", 30);
+        assertThat(universes.readyIndexDay()).contains(next);
+    }
+
+    @Test
+    void windowsTwelveDataCannotReplaceWaitAMonthAndLongStaleMembersAWeek() {
+        String persistent = member(0);
+        String replaced = member(1);
+        String longStale = member(2);
+        String briefStale = member(3);
+        job.open(false);
+        // Yahoo rows already fill these windows; Twelve Data has only 300 bars of the first.
+        yahooWindow(persistent);
+        yahooWindow(replaced);
+        history.put(persistent, 300);
+        ends.put(longStale, minusSessions(day, 15));
+        ends.put(briefStale, minusSessions(day, 2));
+        workUntilDone();
+
+        assertThat(facts(persistent, day)).containsEntry("status", "SOURCE");
+        assertThat(state(persistent)).containsEntry("source_persistent_since", today())
+                .containsEntry("next_attempt_on", today().plusDays(30));
+        assertThat((String) state(persistent).get("source_failing_dates")).isNotBlank();
+        assertThat(facts(replaced, day)).containsEntry("status", "FRESH");
+        assertThat(jdbc.queryForObject("select count(*) from candles where symbol = ? and source = 'YAHOO_FINANCE'", Integer.class, replaced))
+                .isZero();
+        assertThat(facts(longStale, day)).containsEntry("status", "STALE");
+        assertThat(state(longStale)).containsEntry("next_attempt_on", today().plusDays(7));
+        assertThat(facts(briefStale, day)).containsEntry("status", "STALE");
+        assertThat(state(briefStale).get("next_attempt_on")).isNull();
+        assertThat(dayRow()).containsEntry("status", "READY").containsEntry("fresh", 27).containsEntry("not_checked", 3);
+
+        // 05:00: the failures are retried, except those waiting for their date.
+        clearInvocations(twelveData);
+        ends.remove(briefStale);
+        assertThat(job.open(true)).isEqualTo(PreparedDayJob.Outcome.OPENED);
+        workUntilDone();
+        verify(twelveData, times(1)).getTimeSeries(eq(briefStale), anyString(), anyInt());
+        verify(twelveData, never()).getTimeSeries(eq(persistent), anyString(), anyInt());
+        verify(twelveData, never()).getTimeSeries(eq(longStale), anyString(), anyInt());
+        assertThat(facts(briefStale, day)).containsEntry("status", "FRESH");
+        assertThat(dayRow()).containsEntry("status", "READY").containsEntry("fresh", 28).containsEntry("not_checked", 2);
+    }
+
+    @Test
+    void creditsRunningOutLeaveTheDayPreparingUntilTheFiveOClockPassEndsItPartial() {
+        // Opening measures once, then the first slice may spend 5.
+        when(budget.measure()).thenReturn(allowance(5), allowance(5), allowance(0));
+
+        job.open(false);
+        workUntilDone();
+
+        assertThat(dayRow()).containsEntry("status", "PREPARING").containsEntry("fresh", 5).containsEntry("requests_used", 5);
+        assertThat(pending()).isEqualTo(25);
+        assertThat(universes.readyIndexDay()).isEmpty();
+
+        assertThat(job.open(true)).isEqualTo(PreparedDayJob.Outcome.OPENED);
+        workUntilDone();
+        assertThat(dayRow()).containsEntry("status", "PARTIAL").containsEntry("fresh", 5).containsEntry("not_checked", 25)
+                .containsEntry("final_pass", true);
+        assertThat(pending()).isZero();
+        assertThat(universes.readyIndexDay()).contains(day);
+    }
+
+    @Test
+    void aUsedMinuteEndsTheSliceAtOnceAndTheMemberWaitsInTheQueue() {
+        String limited = member(4);
+        job.open(false);
+        when(twelveData.getTimeSeries(eq(limited), anyString(), anyInt()))
+                .thenThrow(new MarketDataProviderRequestBudget.BudgetUnavailableException("minute", "MINUTE"))
+                .thenAnswer(call -> bars(call.getArgument(0), call.getArgument(2)));
+
+        long started = System.nanoTime();
+        int first = job.work();
+        assertThat(first).isLessThan(30);
+        assertThat(job.work()).as("the next slice waits for the next minute without sleeping").isZero();
+        assertThat((System.nanoTime() - started) / 1_000_000).isLessThan(5_000);
+        assertThat(facts(limited, day)).containsEntry("status", "PENDING").containsEntry("attempts", 0);
+        assertThat(dayRow()).containsEntry("status", "PREPARING");
+
+        ReflectionTestUtils.setField(job, "nextMinute", Instant.EPOCH);
+        workUntilDone();
+        assertThat(facts(limited, day)).containsEntry("status", "FRESH");
+        assertThat(dayRow()).containsEntry("status", "READY").containsEntry("fresh", 30);
+        verify(twelveData, atLeastOnce()).getTimeSeries(eq(limited), anyString(), anyInt());
+    }
+
+    // ------------------------------------------------------------------ helpers
+
+    private void workUntilDone() {
+        for (int slice = 0; slice < 10 && job.work() > 0; slice++) {
+            // Each slice ends when the queue is empty or credits run out.
+        }
+    }
+
+    private List<MarketDataBar> bars(String symbol, int size) {
+        LocalDate end = ends.getOrDefault(symbol, day);
+        int count = Math.min(size, history.getOrDefault(symbol, Integer.MAX_VALUE));
+        List<MarketDataBar> bars = new ArrayList<>();
+        for (LocalDate date = end; bars.size() < count; date = date.minusDays(1)) {
+            if (date.getDayOfWeek() == DayOfWeek.SATURDAY || date.getDayOfWeek() == DayOfWeek.SUNDAY) continue;
+            double close = price(symbol, date);
+            bars.addFirst(new MarketDataBar(symbol, date.atStartOfDay(ZoneOffset.UTC).toEpochSecond(), close, close + 1, close - 1, close,
+                    volume(date)));
+        }
+        return bars;
+    }
+
+    private static double price(String symbol, LocalDate date) {
+        return 50 + Math.floorMod(symbol.hashCode(), 50) + date.toEpochDay() % 37;
+    }
+
+    private static long volume(LocalDate date) {
+        return 1_000_000L + date.getDayOfYear();
+    }
+
+    /** 1,199 Yahoo rows ending on D, with prices Twelve Data does not repeat. */
+    private void yahooWindow(String symbol) {
+        List<Object[]> rows = new ArrayList<>();
+        LocalDate date = day;
+        while (rows.size() < PreparedDayJob.WINDOW) {
+            if (date.getDayOfWeek() != DayOfWeek.SATURDAY && date.getDayOfWeek() != DayOfWeek.SUNDAY) {
+                rows.add(new Object[]{symbol, date.atStartOfDay(ZoneOffset.UTC).toEpochSecond()});
+            }
+            date = date.minusDays(1);
+        }
+        jdbc.batchUpdate("""
+                insert into candles (symbol, time_interval, timestamp, open_price, high_price, low_price, close_price, volume, source, updated_at)
+                values (?, '1d', ?, 10, 11, 9, 10, 5, 'YAHOO_FINANCE', current_timestamp)
+                """, rows);
+    }
+
+    private String member(int index) {
+        return dow.stream().filter(symbol -> !PreparedDayJob.PROBE.contains(symbol)).toList().get(index);
+    }
+
+    private void allow(int allowed) {
+        when(budget.measure()).thenReturn(allowance(allowed));
+    }
+
+    private static ScreenRefreshBudget.Allowance allowance(int allowed) {
+        return new ScreenRefreshBudget.Allowance(760, 0, 0, 0, false, allowed, allowed);
+    }
+
+    private Map<String, Object> dayRow() {
+        return jdbc.queryForMap("select * from screen_prepared_days where universe_id = 'dow' and trading_day = ?", day);
+    }
+
+    private Map<String, Object> facts(String symbol, LocalDate date) {
+        return jdbc.queryForMap("""
+                select f.* from screen_member_facts f join stock_assets a on a.id = f.stock_asset_id
+                where upper(a.ticker_symbol) = ? and f.candle_timestamp = ?
+                """, symbol, date.atStartOfDay(ZoneOffset.UTC).toEpochSecond());
+    }
+
+    private Map<String, Object> state(String symbol) {
+        Map<String, Object> state = new HashMap<>(jdbc.queryForMap("""
+                select s.* from screen_member_state s join stock_assets a on a.id = s.stock_asset_id where upper(a.ticker_symbol) = ?
+                """, symbol));
+        state.replaceAll((key, value) -> value instanceof java.sql.Date date ? date.toLocalDate() : value);
+        return state;
+    }
+
+    private int pending() {
+        return jdbc.queryForObject("select count(*) from screen_member_facts where status = 'PENDING'", Integer.class);
+    }
+
+    private static LocalDate today() {
+        return LocalDate.now(ZoneOffset.UTC);
+    }
+
+    private static LocalDate weekday(LocalDate date) {
+        while (date.getDayOfWeek() == DayOfWeek.SATURDAY || date.getDayOfWeek() == DayOfWeek.SUNDAY) date = date.minusDays(1);
+        return date;
+    }
+
+    private static LocalDate minusSessions(LocalDate date, int sessions) {
+        LocalDate result = date;
+        for (int left = sessions; left > 0; ) {
+            result = result.minusDays(1);
+            if (result.getDayOfWeek() != DayOfWeek.SATURDAY && result.getDayOfWeek() != DayOfWeek.SUNDAY) left--;
+        }
+        return result;
+    }
+}

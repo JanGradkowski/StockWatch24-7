@@ -2498,6 +2498,10 @@ pl: Nazwij skan (1–100 znaków, bez znaków sterujących).
 en: You can keep at most {0} saved screens. Delete one first.
 pl: Możesz mieć najwyżej {0} zapisanych skanów. Najpierw usuń jeden z nich.
 
+# PreparedDayJob (PR C1): a wrong screener.refresh.universes setting stops startup; only the log shows it
+en: Unknown screener universe: {0}
+internal
+
 en: The screen could not be completed.
 pl: Nie udało się ukończyć skanu.
 
