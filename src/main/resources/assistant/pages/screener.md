@@ -17,11 +17,14 @@ matching, the user creates a custom alert, which the page starts from the screen
   many stocks have data for the newest close; stocks with alerts, or opened recently, are kept current.
   **{{msg:js.screener.universe.keepCurrent}}** opens the list. Stocks outside the US are not checked. Index universes
   (S&P 500, Nasdaq-100, Dow Jones) are listed but not prepared on this server yet.
-- **{{msg:screener.filter}}** with three tabs: **{{msg:screener.tab.presets}}** (cards from the custom alert example
+- **{{msg:screener.filter}}** with four tabs: **{{msg:screener.tab.presets}}** (cards from the custom alert example
   catalog, plus a few screen-only ones), **{{msg:screener.tab.quick}}** (one pattern family or RSI divergence with a
   direction and **{{msg:screener.quick.within}}**, or the close above or below the 50- or 200-day simple average) and
   **{{msg:screener.tab.alert}}** (the rule of one of the user's daily custom alerts; rules with insider or Congress
-  trades, or all-time highs and lows, cannot be screened). The rule shows as chips under the tabs.
+  trades, or all-time highs and lows, cannot be screened), and **{{msg:screener.tab.saved}}** (the user's saved
+  screens, pinned first; choosing one picks its list and rule, and it runs in its saved sort). Each saved screen has a
+  menu to pin it, rename it or delete it; one whose list was deleted can't run and says so. The rule shows as chips
+  under the tabs.
 - **{{msg:screener.run}}**, with how many new screens are left today.
 - Results: "{{msg:js.screener.col.stock}}", "{{msg:js.screener.col.close}}", "{{msg:js.screener.col.change}}",
   "{{msg:js.screener.col.why}}" (the conditions that passed) and a row menu (open the stock,
@@ -34,6 +37,9 @@ matching, the user creates a custom alert, which the page starts from the screen
   that doesn't allow custom alerts, can't be picked and says why. It opens the custom alert builder with the rule and
   the stocks filled in; nothing is saved until the user saves the alert there.
 - **{{msg:js.screener.actions.list}}**: a new watchlist of the listed matches, named by the user.
+- **{{msg:js.screener.actions.save}}**: keeps the list, the rule and the sort under a name, to run again from the
+  **{{msg:screener.tab.saved}}** tab (up to 25 per account). A saved screen sends nothing; it runs only when the user
+  runs it, and each run counts like any other.
 - A "not checked" section: stocks the screen skipped and why. Not checked is never "no match".
 - **{{msg:js.screener.recent}}**: screens of the last 7 days; results are kept for a week.
 
@@ -52,7 +58,7 @@ reuses its results. One screen runs at a time per account.
 
 ## Things people get wrong
 
-- A screen is not an alert: it runs once when asked and sends no emails.
+- A screen is not an alert: it runs once when asked and sends no emails. Saving a screen doesn't change that.
 - An alert made from a screen uses the user's own detection and outlook settings, while the screen used the defaults;
   its first checks can disagree with the screen. It reports stocks when the rule becomes true, so stocks already
   matching show as matched when it is saved.

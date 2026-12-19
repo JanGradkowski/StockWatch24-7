@@ -102,6 +102,12 @@ public class AccountDataExportService {
                 join custom_alerts a on a.id = e.alert_id join stock_assets s on s.id = e.stock_asset_id
                 where a.user_id = ? and e.deleted_at is null order by e.id
                 """, userId));
+        data.put("savedScreens", rows("""
+                select s.id, s.name, s.universe_kind, w.name watchlist, s.interval, s.definition, s.preset_id, s.sort, s.pinned,
+                       s.created_at, s.updated_at, s.last_run_at
+                from saved_screens s left join watchlists w on w.id = s.watchlist_id
+                where s.user_id = ? order by s.created_at, s.id
+                """, userId));
         data.put("demoTrades", rows("""
                 select * from virtual_trades where user_id = ? and deleted_at is null order by id
                 """, userId));

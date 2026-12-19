@@ -33,8 +33,10 @@ import java.util.stream.StreamSupport;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.csrf;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
 
 /**
  * Screen runs over the API (docs/market-screener-plan.md §5, §9.4, §11): a watchlist screen lists its matches and
@@ -63,6 +65,7 @@ class ScreenRunIntegrationTest {
     @Autowired private ScreenRunExecutor executor;
     @Autowired private SharedAnalysisStore store;
     @Autowired private ObjectMapper json;
+    @Autowired private org.example.stockwatch247.service.AccountDataExportService export;
     @jakarta.persistence.PersistenceContext private jakarta.persistence.EntityManager entityManager;
 
     @MockitoBean private TwelveDataService twelveData;
@@ -177,6 +180,24 @@ class ScreenRunIntegrationTest {
         entityManager.flush();
         return call(mvc.perform(post("/api/screens/runs/" + id + "/watchlist").with(as(user)).with(csrf())
                 .contentType(MediaType.APPLICATION_JSON).content(body)).andReturn());
+    }
+
+    /** A write with a JSON body (or none), as the page sends it. */
+    private Response send(User user, org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder request, String body)
+            throws Exception {
+        entityManager.flush();
+        if (body != null) request = request.contentType(MediaType.APPLICATION_JSON).content(body);
+        return call(mvc.perform(request.with(as(user)).with(csrf())).andReturn());
+    }
+
+    /** {@link #request} naming the saved screen the run comes from. */
+    private static String fromSaved(String request, long savedScreenId) {
+        String body = request.strip();
+        return body.substring(0, body.length() - 1) + ",\"savedScreenId\":" + savedScreenId + "}";
+    }
+
+    private static List<Long> ids(JsonNode rows) {
+        return StreamSupport.stream(rows.spliterator(), false).map(row -> row.path("id").asLong()).toList();
     }
 
     private static List<String> symbols(JsonNode rows) {
@@ -524,6 +545,89 @@ class ScreenRunIntegrationTest {
         verifyNoInteractions(twelveData, yahoo);
     }
 
+    @Test
+    void savedScreensKeepAListRuleAndSortRunAgainAndBelongToTheirAccount() throws Exception {
+        User owner = account();
+        StockAsset first = stock(300, DAY), second = stock(300, DAY);
+        long listId = list(owner, first, second);
+        String screen = """
+                {"name":"  Strong closes ","universe":{"kind":"WATCHLIST","watchlistId":%d},"definition":%s,"presetId":"no-such-preset",
+                 "sort":"symbol,asc"}
+                """.formatted(listId, rule(EVERY_STOCK));
+        Response saved = send(owner, post("/api/screens/saved"), screen);
+        assertThat(saved.status()).isEqualTo(201);
+        long id = saved.body().path("id").asLong();
+        assertThat(saved.body().path("name").asString()).isEqualTo("Strong closes");
+        assertThat(saved.body().path("watchlistId").asLong()).isEqualTo(listId);
+        assertThat(saved.body().path("watchlistName").asString()).startsWith("Screen list");
+        assertThat(saved.body().path("presetId").isNull()).as("an unknown preset is dropped").isTrue();
+        assertThat(saved.body().path("sort").asString()).isEqualTo("symbol,asc");
+        assertThat(saved.body().path("lastRunAt").isNull()).isTrue();
+        assertThat(saved.body().path("definition").path("groups").size()).isEqualTo(1);
+        assertThat(send(owner, post("/api/screens/saved"), screen.replace("Strong closes", " ")).status()).isEqualTo(400);
+        assertThat(send(owner, post("/api/screens/saved"), screen.replace("symbol,asc", "price,up")).status()).isEqualTo(400);
+
+        // Pinned first, then the most recently changed; pinning is not a change.
+        long second2 = send(owner, post("/api/screens/saved"), screen.replace("Strong closes", "Second")).body().path("id").asLong();
+        assertThat(ids(read(owner, "/api/screens/saved").body().path("screens"))).containsExactly(second2, id);
+        assertThat(send(owner, put("/api/screens/saved/" + id + "/pinned"), "{\"pinned\":true}").body().path("pinned").asBoolean()).isTrue();
+        JsonNode listed = read(owner, "/api/screens/saved").body();
+        assertThat(ids(listed.path("screens"))).containsExactly(id, second2);
+        assertThat(listed.path("max").asInt()).isEqualTo(SavedScreenService.MAX_PER_ACCOUNT);
+        assertThat(send(owner, put("/api/screens/saved/" + id), "{\"name\":\" Renamed \"}").body().path("name").asString()).isEqualTo("Renamed");
+        assertThat(send(owner, put("/api/screens/saved/" + id), "{\"name\":\"\"}").status()).isEqualTo(400);
+
+        // A run from it links back, records when it ran, and Recent names it.
+        Response run = finish(owner, start(owner, fromSaved(request(listId, rule(EVERY_STOCK), "symbol,asc"), id)));
+        assertThat(run.body().path("savedScreenId").asLong()).isEqualTo(id);
+        assertThat(read(owner, "/api/screens/saved/" + id).body().path("lastRunAt").isNull()).isFalse();
+        assertThat(read(owner, "/api/screens/runs").body().path("runs").get(0).path("savedName").asString()).isEqualTo("Renamed");
+        Response resorted = sort(owner, run.id(), "change,desc");
+        assertThat(resorted.body().path("savedScreenId").asLong()).as("a re-sort keeps the link").isEqualTo(id);
+
+        // Another account's screen looks missing, also when a run names it; so does another account's list.
+        User stranger = account();
+        long strangerList = list(stranger, first);
+        assertThat(read(stranger, "/api/screens/saved/" + id).status()).isEqualTo(404);
+        assertThat(send(stranger, put("/api/screens/saved/" + id), "{\"name\":\"Mine\"}").status()).isEqualTo(404);
+        assertThat(send(stranger, put("/api/screens/saved/" + id + "/pinned"), "{\"pinned\":false}").status()).isEqualTo(404);
+        assertThat(send(stranger, delete("/api/screens/saved/" + id), null).status()).isEqualTo(404);
+        assertThat(start(stranger, fromSaved(request(strangerList, rule(EVERY_STOCK), "symbol,asc"), id)).status()).isEqualTo(404);
+        assertThat(send(stranger, post("/api/screens/saved"), screen).status()).isEqualTo(404);
+        assertThat(read(stranger, "/api/screens/saved").body().path("screens").size()).isZero();
+
+        // The account export carries them.
+        @SuppressWarnings("unchecked")
+        List<java.util.Map<String, Object>> exported = (List<java.util.Map<String, Object>>) export.collect(owner.getId()).get("savedScreens");
+        assertThat(exported).extracting(row -> row.get("name")).containsExactly("Renamed", "Second");
+
+        // A deleted list leaves the screen without one; a deleted screen leaves its runs, unlinked.
+        jdbc.update("delete from watchlists where id = ?", listId);
+        JsonNode orphan = read(owner, "/api/screens/saved/" + id).body();
+        assertThat(orphan.path("watchlistId").isNull()).isTrue();
+        assertThat(orphan.path("watchlistName").isNull()).isTrue();
+        assertThat(send(owner, delete("/api/screens/saved/" + id), null).status()).isEqualTo(204);
+        assertThat(jdbc.queryForObject("select count(*) from screen_runs where saved_screen_id is null and id in (?, ?)", Integer.class,
+                run.id(), resorted.id())).isEqualTo(2);
+        assertThat(read(owner, "/api/screens/saved/" + id).status()).isEqualTo(404);
+
+        // 25 per account.
+        long another = list(owner, second);
+        for (int i = 0; i < SavedScreenService.MAX_PER_ACCOUNT - 1; i++) {
+            jdbc.update("insert into saved_screens (user_id, name, universe_kind, watchlist_id, definition) values (?, ?, 'WATCHLIST', ?, '{}'::jsonb)",
+                    owner.getId(), "Filler " + i, another);
+        }
+        String full = screen.replace("\"watchlistId\":" + listId, "\"watchlistId\":" + another);
+        assertThat(send(owner, post("/api/screens/saved"), full).status()).isEqualTo(409);
+
+        // Deleting the account deletes them.
+        assertThat(jdbc.queryForObject("""
+                select confdeltype::text from pg_constraint
+                where conrelid = 'saved_screens'::regclass and confrelid = 'users'::regclass and contype = 'f'
+                """, String.class)).isEqualTo("c");
+        verifyNoInteractions(twelveData, yahoo);
+    }
+
     /** Plan §4, retention: stuck runs fail after half an hour, runs go after 7 days, sets once nobody read them for 7. */
     @Test
     void cleanupFailsStuckRunsAndDropsWhatIsNoLongerKept() throws Exception {
@@ -592,7 +696,9 @@ class ScreenRunIntegrationTest {
                 .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.model().attribute("openedRun", (Object) null))
                 .andReturn().getResponse().getContentAsString();
         assertThat(page).containsPattern("data-nav-section=\"screener\"[^>]*aria-current=\"page\"").contains("data-watchlist=\"5\"")
-                .doesNotContain("data-run=");
+                .doesNotContain("data-run=").doesNotContain("data-saved=");
+        String saved = mvc.perform(get("/screener/saved/12").with(as(owner))).andReturn().getResponse().getContentAsString();
+        assertThat(saved).contains("data-saved=\"12\"").containsPattern("data-nav-section=\"screener\"[^>]*aria-current=\"page\"");
         String watchlists = mvc.perform(get("/watchlists").with(as(owner))).andReturn().getResponse().getContentAsString();
         assertThat(watchlists).contains("data-screener=\"on\"").contains("data-nav-section=\"screener\"");
     }

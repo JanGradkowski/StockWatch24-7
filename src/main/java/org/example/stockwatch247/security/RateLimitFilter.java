@@ -163,7 +163,9 @@ public class RateLimitFilter extends OncePerRequestFilter {
         if ("POST".equals(method) && (path.equals("/api/screens/runs") || (path.startsWith("/api/screens/runs/") && path.endsWith("/watchlist")))) {
             return new Limit("screen-run", 10, Duration.ofMinutes(1));
         }
-        if (path.startsWith("/api/screens/runs") || path.equals("/api/screens/catalog")) {
+        // Saved screens (PR D) are small reads and writes of the account's own rows.
+        if (path.startsWith("/api/screens/runs") || path.equals("/api/screens/catalog") || path.equals("/api/screens/saved")
+                || path.startsWith("/api/screens/saved/")) {
             return new Limit("screen-read", 120, Duration.ofMinutes(1), true);
         }
         // The rule preview can download candles for a stock nobody opened.

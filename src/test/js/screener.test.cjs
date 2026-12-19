@@ -70,7 +70,8 @@ function load({ routes = {}, url = 'https://stockwatch.test/screener', data = ''
     const route = routes[key] || {
       'GET /api/screens/catalog': () => ({ status: 200, body: CATALOG }),
       'GET /api/custom-alerts/catalog': () => ({ status: 200, body: { indicators: INDICATORS, examples: EXAMPLES } }),
-      'GET /api/screens/runs': () => ({ status: 200, body: { runs: [] } })
+      'GET /api/screens/runs': () => ({ status: 200, body: { runs: [] } }),
+      'GET /api/screens/saved': () => ({ status: 200, body: { screens: [], max: 25 } })
     }[key];
     if (!route) return { ok: false, status: 404, redirected: false, url: String(path), json: async () => ({ error: 'Not found' }) };
     const { status, body } = route(options);
@@ -419,4 +420,159 @@ test('the Recent menu lists the screens of the last 7 days and opens one', async
   assert.ok(requests.some(request => request.key === `GET /api/screens/runs/${run.id}`), 'choosing it reads that run');
   assert.equal(document.querySelector('[data-sc-results]').hidden, false);
   assert.equal(document.querySelectorAll('.sc-table tbody tr').length, 2);
+});
+
+// ------------------------------------------------------------------ saved screens (plan §7, PR D)
+
+const SAVED = [
+  { id: 41, name: 'Tech pullbacks', universeKind: 'WATCHLIST', watchlistId: 7, watchlistName: 'Tech', definition: CATALOG.presets[1].definition,
+    presetId: CATALOG.presets[1].id, sort: 'symbol,asc', pinned: true, createdAt: '2026-12-10T10:00:00Z', updatedAt: '2026-12-10T10:00:00Z',
+    lastRunAt: '2026-12-14T09:00:00Z' },
+  { id: 42, name: 'Old list screen', universeKind: 'WATCHLIST', watchlistId: null, watchlistName: null, definition: CATALOG.presets[0].definition,
+    presetId: null, sort: 'change,desc', pinned: false, createdAt: '2026-12-01T10:00:00Z', updatedAt: '2026-12-01T10:00:00Z', lastRunAt: null }
+];
+const copies = () => SAVED.map(screen => ({ ...screen }));
+
+function stubDialogs(window) {
+  window.HTMLDialogElement.prototype.showModal = function () { this.open = true; };
+  window.HTMLDialogElement.prototype.close = function () { this.open = false; this.dispatchEvent(new window.Event('close')); };
+}
+
+const menuItem = (card, label) => [...card.querySelectorAll('.sc-saved-menu button')].find(button => button.textContent === label);
+
+test('"Save screen" keeps the list, rule and sort under a name, then shows it in the Saved tab', async () => {
+  let screens = [];
+  const page = await finished({
+    'GET /api/screens/saved': () => ({ status: 200, body: { screens, max: 25 } }),
+    'POST /api/screens/saved': options => {
+      const created = { ...SAVED[0], id: 43, name: JSON.parse(options.body).name, pinned: false, lastRunAt: null };
+      screens = [created];
+      return { status: 201, body: created };
+    }
+  }, doneRun());
+  const { window, document, requests } = page;
+  page.action('Save screen…').click();
+  const dialog = page.dialog();
+  assert.match(dialog.textContent, /Save this screen/);
+  assert.match(dialog.textContent, /does not notify you/);
+  const input = dialog.querySelector('input');
+  assert.equal(input.value, 'Oversold bounce', 'the example names it');
+  input.value = 'My bounce';
+  input.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Enter' }));
+  await settle(window, 5);
+  const post = requests.find(request => request.key === 'POST /api/screens/saved');
+  assert.deepEqual(post.body, { name: 'My bounce', universe: { kind: 'WATCHLIST', watchlistId: 7 }, definition: page.run.definition,
+    presetId: page.run.presetId, sort: 'change,desc' });
+  assert.equal(page.dialog(), null);
+  assert.equal(page.action('Save screen…'), undefined, 'a saved run is not offered again');
+  assert.ok(page.action('Create alert…'));
+  assert.match(document.querySelector('[data-sc-status]').textContent, /Saved “My bounce”\./);
+  const show = [...document.querySelectorAll('[data-sc-status] button')].find(button => button.textContent === 'Show it');
+  assert.equal(document.activeElement, show);
+  show.click();
+  await settle(window);
+  assert.equal(document.querySelector('[data-sc-tab="saved"]').getAttribute('aria-selected'), 'true');
+  assert.ok(!document.querySelector('[data-sc-panel="saved"]').hidden);
+  const card = document.querySelector('.sc-saved-card');
+  assert.match(card.textContent, /My bounce/);
+  assert.ok(card.querySelector('input').checked);
+});
+
+test('"Save screen" says when the account keeps the most saved screens it can', async () => {
+  const many = Array.from({ length: 25 }, (_, index) => ({ ...SAVED[0], id: 100 + index, name: `Screen ${index}`, pinned: false }));
+  const page = await finished({ 'GET /api/screens/saved': () => ({ status: 200, body: { screens: many, max: 25 } }) }, doneRun());
+  page.action('Save screen…').click();
+  const dialog = page.dialog();
+  assert.match(dialog.textContent, /You have 25 saved screens, the most you can keep/);
+  assert.equal(dialog.querySelector('input'), null);
+  assert.ok(dialog.querySelector('.btn-accent').hidden);
+  assert.equal(dialog.querySelector('.ca-btn-ghost').textContent, 'Close');
+});
+
+test('the Saved tab picks a screen with its list and rule, runs it in its own sort, and says when its list is gone', async () => {
+  const run = doneRun({ savedScreenId: 41, sort: 'symbol,asc' });
+  const { window, document, requests } = load({ routes: {
+    'GET /api/screens/saved': () => ({ status: 200, body: { screens: copies(), max: 25 } }),
+    'POST /api/screens/runs': () => ({ status: 200, body: run })
+  } });
+  await ready(window);
+  const picker = document.querySelector('[data-sc-universe]');
+  picker.value = 'watchlist:8';
+  picker.dispatchEvent(new window.Event('change'));
+  document.querySelector('[data-sc-tab="saved"]').click();
+  await settle(window);
+  const cards = [...document.querySelectorAll('.sc-saved-card')];
+  assert.equal(cards.length, 2);
+  assert.match(cards[0].textContent, /Tech pullbacks/);
+  assert.match(cards[0].textContent, /Pinned/);
+  assert.match(cards[0].textContent, /Tech · \d+ conditions? · last run Dec 14/);
+  assert.ok(cards[0].querySelector('input').checked, 'the first screen that can run is chosen');
+  assert.equal(picker.value, 'watchlist:7', 'its list is picked');
+  assert.match(document.querySelector('[data-sc-saved-note]').textContent, /2 of 25 saved screens/);
+  assert.ok(cards[1].querySelector('input').disabled);
+  assert.match(cards[1].textContent, /Its list was deleted/);
+  assert.match(document.querySelector('[data-sc-rule]').textContent, /Rule/);
+  document.querySelector('[data-sc-run]').click();
+  await settle(window, 5);
+  const start = requests.find(request => request.key === 'POST /api/screens/runs');
+  assert.equal(start.body.savedScreenId, 41);
+  assert.equal(start.body.sort, 'symbol,asc');
+  assert.equal(start.body.presetId, SAVED[0].presetId);
+  assert.deepEqual(start.body.definition, SAVED[0].definition);
+  assert.deepEqual(start.body.universe, { kind: 'WATCHLIST', watchlistId: 7 });
+  assert.ok(![...document.querySelectorAll('.sc-action')].some(button => button.textContent === 'Save screen…'), 'a saved screen\'s run is saved already');
+  assert.ok(requests.filter(request => request.key === 'GET /api/screens/saved').length >= 2, 'its last run is read again');
+});
+
+test('a saved screen is unpinned, renamed and deleted from its menu; a link opens the Saved tab on it', async () => {
+  let screens = copies();
+  const { window, document, requests } = load({ data: 'data-saved="42"', routes: {
+    'GET /api/screens/saved': () => ({ status: 200, body: { screens: screens.map(screen => ({ ...screen })), max: 25 } }),
+    'PUT /api/screens/saved/41/pinned': options => { screens[0].pinned = JSON.parse(options.body).pinned; return { status: 200, body: screens[0] }; },
+    'PUT /api/screens/saved/41': options => { screens[0].name = JSON.parse(options.body).name; return { status: 200, body: screens[0] }; },
+    'DELETE /api/screens/saved/42': () => { screens = screens.filter(screen => screen.id !== 42); return { status: 204, body: null }; }
+  } });
+  stubDialogs(window);
+  await ready(window);
+  assert.equal(document.querySelector('[data-sc-tab="saved"]').getAttribute('aria-selected'), 'true');
+  assert.equal(document.querySelector('[data-sc-status]').textContent, '', 'a screen without its list is still found');
+  const card = id => document.querySelector(`.sc-saved-card[data-saved-id="${id}"]`);
+
+  menuItem(card(41), 'Unpin').click();
+  await settle(window, 5);
+  assert.deepEqual(requests.find(request => request.key === 'PUT /api/screens/saved/41/pinned').body, { pinned: false });
+  assert.doesNotMatch(card(41).textContent, /Pinned/);
+  assert.match(document.querySelector('[data-sc-announce]').textContent, /Unpinned “Tech pullbacks”/);
+  assert.equal(document.activeElement, card(41).querySelector('summary'));
+  assert.ok(menuItem(card(41), 'Pin to the top'));
+
+  menuItem(card(41), 'Rename…').click();
+  let dialog = document.querySelector('dialog.sc-dialog');
+  assert.equal(dialog.querySelector('input').value, 'Tech pullbacks');
+  dialog.querySelector('input').value = 'Chip pullbacks';
+  dialog.querySelector('.btn-accent').click();
+  await settle(window, 5);
+  assert.deepEqual(requests.find(request => request.key === 'PUT /api/screens/saved/41').body, { name: 'Chip pullbacks' });
+  assert.match(card(41).textContent, /Chip pullbacks/);
+
+  menuItem(card(42), 'Delete…').click();
+  dialog = document.querySelector('dialog.sc-dialog');
+  assert.match(dialog.textContent, /Delete “Old list screen”\?/);
+  const remove = dialog.querySelector('.ca-btn-danger');
+  assert.equal(remove.textContent, 'Delete screen');
+  remove.click();
+  await settle(window, 5);
+  assert.ok(requests.some(request => request.key === 'DELETE /api/screens/saved/42'));
+  assert.equal(card(42), null);
+  assert.match(document.querySelector('[data-sc-saved-note]').textContent, /1 of 25 saved screens/);
+});
+
+test('a link to a saved screen that is gone says so', async () => {
+  const { window, document } = load({ data: 'data-saved="99"', routes: {
+    'GET /api/screens/saved': () => ({ status: 200, body: { screens: copies(), max: 25 } })
+  } });
+  await ready(window);
+  await settle(window);
+  assert.match(document.querySelector('[data-sc-status]').textContent, /That saved screen was not found/);
+  assert.equal(document.querySelector('[data-sc-tab="saved"]').getAttribute('aria-selected'), 'true');
 });

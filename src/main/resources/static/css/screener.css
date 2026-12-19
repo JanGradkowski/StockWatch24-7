@@ -40,6 +40,16 @@
 .sc-badge { display: inline-flex; align-items: center; padding: 1px 7px; border: 1px solid var(--glass-border); border-radius: var(--radius-pill);
   color: var(--muted-text); font-size: var(--fs-xs); font-weight: 600; white-space: nowrap; }
 
+/* Saved screens (PR D): a card is its radio's label plus the card's own menu, so the menu is not inside the label. */
+.sc-saved-card { padding-right: var(--space-2); cursor: default; }
+.sc-saved-pick { display: flex; flex: 1; gap: 10px; align-items: flex-start; min-width: 0; cursor: pointer; }
+.sc-saved-card .sc-saved-menu { flex: none; align-self: flex-start; margin-block: -6px; }
+.sc-saved-card.is-disabled .sc-saved-pick { cursor: default; }
+.sc-saved-card.is-disabled .sc-preset-name { color: var(--muted-text); }
+.sc-saved-card.is-disabled:hover { border-color: var(--glass-border); }
+/* "Show it" after saving reads as the page's other links do. */
+.sc-show-saved { padding-inline: 0; color: var(--primary-color); font-size: var(--fs-sm); text-decoration: underline; text-underline-offset: 2px; }
+
 .sc-quick { display: flex; flex-wrap: wrap; gap: var(--space-3) var(--space-4); }
 .sc-field { display: grid; gap: 4px; min-width: 0; color: var(--muted-text); font-size: var(--fs-sm); font-weight: 600; }
 .sc-field[hidden] { display: none; }
@@ -190,4 +200,6 @@ th[aria-sort="ascending"] .sc-sort, th[aria-sort="descending"] .sc-sort { color:
   .sc-page-button { min-width: 44px; min-height: 44px; }
   .sc-action { flex: 1 1 auto; min-height: 44px; }
   .sc-dialog-field input { min-height: 44px; }
+  .sc-saved-menu > summary { width: 44px; height: 44px; }
+  .sc-show-saved { min-height: 44px; }
 }
