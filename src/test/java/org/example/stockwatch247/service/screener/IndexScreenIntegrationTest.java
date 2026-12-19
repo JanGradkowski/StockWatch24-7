@@ -122,6 +122,16 @@ class IndexScreenIntegrationTest {
                 day, status, members, "PREPARING".equals(status) ? 0 : members);
     }
 
+    /** The night's factory outlook of a member (PR C2b). */
+    private void outlook(StockAsset asset, LocalDate day, String classification, double score) {
+        jdbc.update("""
+                insert into screen_member_facts (stock_asset_id, interval, candle_timestamp, status, outlook_classification, outlook_score)
+                values (?, 'DAILY', ?, 'FRESH', ?, ?)
+                on conflict (stock_asset_id, interval, candle_timestamp) do update
+                    set outlook_classification = excluded.outlook_classification, outlook_score = excluded.outlook_score
+                """, asset.getId(), day.atStartOfDay(ZoneOffset.UTC).toEpochSecond(), classification, score);
+    }
+
     private static String request(String index, String rule) {
         return """
                 {"universe":{"kind":"INDEX","id":"%s"},"interval":"DAILY","sort":"change,desc","definition":%s}
@@ -246,12 +256,58 @@ class IndexScreenIntegrationTest {
         Response pattern = send(user, post("/api/screens/runs"), request("dow", rule(NO_RECENT_CANDLESTICK)));
         assertThat(pattern.status()).isEqualTo(400);
         assertThat(pattern.body().path("error").asString())
-                .isEqualTo("Pattern screens on this index open again when tonight's data is ready.");
+                .isEqualTo("Pattern and outlook screens on this index open again when tonight's data is ready.");
 
         Response value = finish(user, send(user, post("/api/screens/runs"), request("dow", rule(EVERY_STOCK))));
         assertThat(value.body().path("dataDay").asString()).isEqualTo(DAY.toString());
         assertThat(value.body().path("checked").asInt()).as("a member with newer data is checked on the ready day").isEqualTo(3);
         assertThat(value.body().path("newerData").asInt()).isEqualTo(1);
+    }
+
+    @Test
+    void outlookScreensReadTheNightsOutlooksOnceTheyArePrepared() throws Exception {
+        User user = account();
+        StockAsset strong = member(DAY);
+        StockAsset moderate = member(DAY);
+        StockAsset none = member(DAY);
+        prepared(DAY, "READY", 3);
+        String strongBuy = rule("""
+                {"id":"c1","kind":"OUTLOOK","negate":false,"direction":"BUY","strength":"STRONG"}""");
+
+        JsonNode before = read(user, "/api/screens/catalog").body();
+        assertThat(before.path("kinds").toString()).doesNotContain("OUTLOOK");
+        assertThat(before.path("presets").toString()).doesNotContain("strong-buy-outlook");
+        assertThat(send(user, post("/api/screens/runs"), request("dow", strongBuy)).status()).isEqualTo(400);
+
+        outlook(strong, DAY, "Strong buy outlook", 0.8);
+        outlook(moderate, DAY, "Moderate buy outlook", 0.4);
+        assertThat(universes.outlookDay()).contains(DAY);
+        JsonNode after = read(user, "/api/screens/catalog").body();
+        assertThat(after.path("kinds").toString()).contains("OUTLOOK");
+        assertThat(after.path("presets").toString()).contains("strong-buy-outlook");
+
+        Response run = finish(user, send(user, post("/api/screens/runs"), request("dow", strongBuy)));
+        assertThat(run.body().path("matched").asInt()).isEqualTo(1);
+        assertThat(run.body().path("outlooks").asInt()).isEqualTo(1);
+        JsonNode row = run.body().path("rows").get(0);
+        assertThat(row.path("symbol").asString()).isEqualTo(strong.getTickerSymbol());
+        assertThat(row.path("outlook").path("classification").asString()).isEqualTo("Strong buy outlook");
+        assertThat(run.body().path("notChecked").path("byReason").path("NOT_PREPARED").asInt())
+                .as("a member without an outlook is not prepared for this rule").isEqualTo(1);
+
+        // Every stock, sorted by outlook: stocks without one come last.
+        Response all = finish(user, send(user, post("/api/screens/runs"), request("dow", rule(EVERY_STOCK)).replace("change,desc", "outlook,desc")));
+        assertThat(all.body().path("outlooks").asInt()).isEqualTo(2);
+        List<String> order = new ArrayList<>();
+        all.body().path("rows").forEach(listed -> order.add(listed.path("symbol").asString()));
+        assertThat(order).containsExactly(strong.getTickerSymbol(), moderate.getTickerSymbol(), none.getTickerSymbol());
+
+        // While the next night is prepared, outlook rules wait as pattern rules do.
+        prepared(DAY.plusDays(3), "PREPARING", 3);
+        Response waits = send(user, post("/api/screens/runs"), request("dow", strongBuy.replace("STRONG", "MODERATE")));
+        assertThat(waits.status()).isEqualTo(400);
+        assertThat(waits.body().path("error").asString())
+                .isEqualTo("Pattern and outlook screens on this index open again when tonight's data is ready.");
     }
 
     @Test

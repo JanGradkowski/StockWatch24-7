@@ -66,6 +66,14 @@
                   <option value="ELLIOTT_WAVE" th:text="#{screener.quick.kind.ELLIOTT_WAVE}">Elliott Wave signal</option>
                   <option value="DIVERGENCE" th:text="#{screener.quick.kind.DIVERGENCE}">RSI divergence</option>
                   <option value="AVERAGE" th:text="#{screener.quick.kind.AVERAGE}">Close against a moving average</option>
+                  <option value="OUTLOOK" data-sc-quick-outlook hidden disabled th:text="#{screener.quick.kind.OUTLOOK}">Automated outlook, default settings</option>
+                </select></label>
+              <label class="sc-field" data-sc-quick-for="outlook" hidden><span th:text="#{screener.quick.outlook}">Outlook</span>
+                <select class="sc-select" data-sc-quick="outlook">
+                  <option value="BUY.STRONG" th:text="#{screener.quick.outlook.BUY.STRONG}">Strong buy</option>
+                  <option value="BUY.MODERATE" th:text="#{screener.quick.outlook.BUY.MODERATE}">Moderate buy or stronger</option>
+                  <option value="SELL.MODERATE" th:text="#{screener.quick.outlook.SELL.MODERATE}">Moderate sell or stronger</option>
+                  <option value="SELL.STRONG" th:text="#{screener.quick.outlook.SELL.STRONG}">Strong sell</option>
                 </select></label>
               <label class="sc-field" data-sc-quick-for="pattern"><span th:text="#{screener.quick.direction}">Direction</span>
                 <select class="sc-select" data-sc-quick="direction">

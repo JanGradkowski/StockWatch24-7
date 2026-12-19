@@ -26,11 +26,15 @@ class ScreenPresetsTest {
         }
         List<ScreenPresets.Preset> presets = ScreenPresets.parse(root, CATALOG, Set.of("oversold-bounce"));
 
-        assertThat(presets).extracting(ScreenPresets.Preset::id).containsExactly("bearish-rsi-divergence", "confirmed-bullish-candlestick");
+        assertThat(presets).extracting(ScreenPresets.Preset::id)
+                .containsExactly("bearish-rsi-divergence", "confirmed-bullish-candlestick", "strong-buy-outlook");
         assertThat(presets).allSatisfy(preset -> assertThat(preset.source()).isEqualTo("screener"));
         assertThat(presets.get(0).kinds()).containsExactly("DIVERGENCE");
         assertThat(presets.get(0).side()).isEqualTo("SHORT");
         assertThat(presets.get(1).kinds()).containsExactly("PATTERN");
+        // Offered only once outlooks are prepared: the catalog reads this kind (PR C2b).
+        assertThat(presets.get(2).kinds()).containsExactly("OUTLOOK");
+        assertThat(presets.get(2).side()).isEqualTo("LONG");
     }
 
     @Test

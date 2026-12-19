@@ -22,5 +22,15 @@
          "patterns": [], "window": {"mode": "LATEST"}}
       ]}]
     }
+  },
+  {
+    "id": "strong-buy-outlook",
+    "side": "LONG",
+    "definition": {
+      "version": 1, "match": "ALL",
+      "groups": [{"id": "g1", "match": "ALL", "conditions": [
+        {"id": "c1", "negate": false, "kind": "OUTLOOK", "direction": "BUY", "strength": "STRONG"}
+      ]}]
+    }
   }
 ]

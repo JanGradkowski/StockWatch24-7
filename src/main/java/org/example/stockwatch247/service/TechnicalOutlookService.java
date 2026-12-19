@@ -124,6 +124,48 @@ public class TechnicalOutlookService {
     }
 
     /**
+     * The screener's factory outlook (docs/market-screener-plan.md §1.6) of a stock's newest daily candle: default
+     * settings and no personal signal votes, so it is the same for every account. The market-relative vote counts
+     * only when {@code marketVote}: the nightly job drops it when the benchmark's rows don't come from Twelve Data.
+     * Null without candles.
+     */
+    public FactoryOutlook factoryOutlook(String symbol, boolean marketVote) {
+        IntervalDefinition interval = IntervalDefinition.parse("1d");
+        AnalysisPreferencesService.IntervalProfile rules = AnalysisPreferencesService.factoryPreferences().profile(interval.timeInterval());
+        TechnicalIndicatorProfile technicalProfile = preferencesService == null
+                ? TechnicalIndicatorProfile.forInterval(interval.timeInterval())
+                : preferencesService.technicalProfile(rules);
+        String normalizedSymbol = symbol.trim().toUpperCase(Locale.ROOT);
+        List<Candle> rawCandles = latestCandles(normalizedSymbol, interval.apiValue(),
+                enrichmentService.requiredInputCandles(ANALYSIS_CANDLES, technicalProfile));
+        if (rawCandles.isEmpty()) return null;
+        TechnicalIndicatorEnrichmentService.AnalysisResult analysis = enrichmentService.analyze(
+                rawCandles, Math.min(ANALYSIS_CANDLES, rawCandles.size()), technicalProfile, false);
+        if (analysis.candles().isEmpty()) return null;
+        List<VoteInput> votes = new ArrayList<>();
+        indicatorViews(analysis.candles(), analysis.research(), rules).stream()
+                .filter(IndicatorView::scored)
+                .forEach(indicator -> votes.add(new VoteInput(indicator.label(), indicator.category(), indicator.vote())));
+        boolean marketCounted = false;
+        if (marketVote && rules.scoreMarketRelative()) {
+            StockAsset asset = stockAssetRepository.findByTickerSymbolIgnoreCase(normalizedSymbol).orElse(null);
+            MarketComparisonView market = marketComparison(normalizedSymbol, asset, rules.marketRelativeThresholdPercent(), false);
+            if (market.available()) {
+                votes.add(new VoteInput("Market-relative strength", "MARKET_RELATIVE", market.vote()));
+                marketCounted = true;
+            }
+        }
+        ScoreView headline = rules.categoryBalancedHeadline()
+                ? score(categoryViews(votes, rules).stream().map(CategoryView::vote).toList(), rules)
+                : score(votes.stream().map(VoteInput::vote).toList(), rules);
+        return new FactoryOutlook(analysis.candles().getLast().timestamp(), headline.classification(), headline.normalizedScore(),
+                marketCounted);
+    }
+
+    /** {@code marketVote}: whether the market-relative vote was counted. */
+    public record FactoryOutlook(long candleTimestamp, String classification, double score, boolean marketVote) { }
+
+    /**
      * Loads one older chart page and enriches it with the active user profile.
      * The extra candles requested before the visible page are indicator warm-up
      * input only, so every returned point continues the existing overlays

@@ -210,6 +210,7 @@
     const pattern = conditions.find(condition => condition.kind === 'PATTERN');
     if (pattern) return i18n.t(`ca.kind.${pattern.family}`);
     if (conditions.some(condition => condition.kind === 'DIVERGENCE')) return i18n.t('ca.kind.DIVERGENCE');
+    if (conditions.some(condition => condition.kind === 'OUTLOOK')) return i18n.t('ca.kind.OUTLOOK');
     return i18n.t('ca.kind.INDICATOR');
   }
 
@@ -264,6 +265,9 @@
     if (kind === 'AVERAGE') {
       condition = { id: 'c1', negate: false, kind: 'VALUE', subject: { kind: 'PRICE', field: 'CLOSE' }, operator: nodes.quick.side.value,
         compare: { kind: 'INDICATOR', type: 'SMA', parameters: { period: Number(nodes.quick.average.value) }, output: 'value' }, window: { mode: 'LATEST' } };
+    } else if (kind === 'OUTLOOK') {
+      const [outlookDirection, strength] = nodes.quick.outlook.value.split('.');
+      condition = { id: 'c1', negate: false, kind: 'OUTLOOK', direction: outlookDirection, strength };
     } else if (kind === 'DIVERGENCE') {
       condition = { id: 'c1', negate: false, kind: 'DIVERGENCE', indicator: { kind: 'INDICATOR', type: 'RSI', parameters: { period: 14 }, output: 'value' },
         direction, kinds: ['REGULAR'], minCandles: 5, maxCandles: 60, swing: 5, zone: true, confirm: 'TURN', confirmWithin: 10, window };
@@ -276,10 +280,20 @@
   }
 
   Object.values(nodes.quick).forEach(select => select.addEventListener('change', () => {
-    const average = nodes.quick.kind.value === 'AVERAGE';
-    root.querySelectorAll('[data-sc-quick-for]').forEach(field => { field.hidden = (field.dataset.scQuickFor === 'average') !== average; });
+    const kind = nodes.quick.kind.value;
+    const fields = kind === 'AVERAGE' ? 'average' : kind === 'OUTLOOK' ? 'outlook' : 'pattern';
+    root.querySelectorAll('[data-sc-quick-for]').forEach(field => { field.hidden = field.dataset.scQuickFor !== fields; });
     renderRule();
   }));
+
+  /** The outlook row waits for prepared outlooks (plan N14), as outlook presets and conditions do. */
+  function renderQuickKinds() {
+    const option = nodes.quick.kind.querySelector('[data-sc-quick-outlook]');
+    if (!option) return;
+    const on = state.catalog.kinds.includes('OUTLOOK');
+    option.hidden = !on;
+    option.disabled = !on;
+  }
 
   /** A rule a screen cannot read: insider or Congress trades, or an alert that checks other closes than daily ones. */
   function alertProblem(alert) {
@@ -379,12 +393,14 @@
     nodes.run.disabled = !state.catalog || !list || !(isIndex(list) || list.usMembers) || !definition || active || state.starting;
     // Said before the click: tonight's refresh moves members past the ready day, so only stored pattern results of
     // that day can answer (plan §1.7). Run stays on for them.
-    const waits = isIndex(list) && Boolean(list.preparingDay) && usesPatterns(definition);
+    const waits = isIndex(list) && Boolean(list.preparingDay) && (usesPatterns(definition) || usesOutlook(definition));
     nodes.runHint.hidden = !waits;
     nodes.runHint.textContent = waits ? i18n.t('screener.run.patternsWait', shortDay(list.readyDay)) : '';
   }
 
-  const usesPatterns = definition => (definition?.groups || []).some(group => (group.conditions || []).some(condition => condition.kind === 'PATTERN'));
+  const usesKind = (definition, kind) => (definition?.groups || []).some(group => (group.conditions || []).some(condition => condition.kind === kind));
+  const usesPatterns = definition => usesKind(definition, 'PATTERN');
+  const usesOutlook = definition => usesKind(definition, 'OUTLOOK');
 
   const finished = run => run.status !== 'QUEUED' && run.status !== 'RUNNING';
 
@@ -569,7 +585,8 @@
       nodes.notices.append(notice(i18n.t('screener.results.expired')));
       return;
     }
-    nodes.dataLine.textContent = i18n.t('screener.data.line', day(run.dataDay), i18n.number(run.checked), i18n.number(run.universe?.members ?? 0));
+    nodes.dataLine.textContent = i18n.t('screener.data.line', day(run.dataDay), i18n.number(run.checked), i18n.number(run.universe?.members ?? 0))
+      + (run.outlooks > 0 ? ` · ${i18n.t('screener.data.outlook')}` : '');
     if (run.preparing > 0) nodes.notices.append(notice(i18n.plural('screener.data.preparing', run.preparing, i18n.number(run.preparing)), 'is-info'));
     if (run.newerData > 0) nodes.notices.append(notice(i18n.plural('screener.data.newer', run.newerData, i18n.number(run.newerData), shortDay(run.dataDay))));
     nodes.summary.textContent = summaryText(run);
@@ -591,13 +608,41 @@
 
   // ------------------------------------------------------------------ results table
 
-  const SORTS = [['symbol', 'asc'], ['change', 'desc'], ['conditions', 'desc']];
+  const SORTS = [['symbol', 'asc'], ['change', 'desc'], ['outlook', 'desc'], ['conditions', 'desc']];
+
+  /** Outlook classifications arrive in English ("Strong buy outlook"); the label is the page language's. */
+  function outlookLabel(classification) {
+    const base = String(classification).replace(/ outlook$/i, '');
+    const key = `outlookClass.${base.toLowerCase().replace(/\s+(\w)/g, (match, letter) => letter.toUpperCase())}`;
+    const label = i18n.t(key);
+    return label === key ? base : label;
+  }
+
+  /** The label, then the score as the stock page shows it (points on a scale of ±100): it orders stocks of one label. */
+  function outlookCell(row) {
+    const cell = el('td', row.outlook ? 'sc-col-outlook' : 'sc-col-outlook is-empty');
+    cell.dataset.label = i18n.t('screener.col.outlook');
+    if (!row.outlook) {
+      cell.textContent = '—';
+      return cell;
+    }
+    cell.append(outlookLabel(row.outlook.classification));
+    const points = Math.round(Number(row.outlook.score) * 100);
+    if (row.outlook.score != null && Number.isFinite(points)) {
+      const signed = points === 0 ? '0' : `${points > 0 ? '+' : '−'}${Math.abs(points)}`;
+      const score = el('span', 'sc-outlook-score', signed);
+      score.setAttribute('aria-hidden', 'true');
+      cell.append(' ', score, el('span', 'visually-hidden', i18n.t('screener.outlookScore', signed)));
+    }
+    return cell;
+  }
 
   function table(run) {
     const [sortKey, sortDirection] = String(run.sort || 'change,desc').split(',');
     // Sorting by conditions met only means something when a stock can match on some of them.
     const anyMatch = run.definition?.match === 'ANY' || (run.definition?.groups || []).some(group => group.match === 'ANY');
-    const tableNode = el('table', 'sc-table');
+    const outlooks = run.outlooks > 0;
+    const tableNode = el('table', outlooks ? 'sc-table has-outlook' : 'sc-table');
     const caption = el('caption', 'visually-hidden', summaryText(run));
     const head = el('thead');
     const headRow = el('tr');
@@ -615,18 +660,20 @@
       th.append(button);
       return th;
     };
+    // Plan §6.6, N14: the column shows once a listed stock has a prepared outlook.
     headRow.append(column(i18n.t('screener.col.stock'), 'symbol', 'sc-col-stock'), column(i18n.t('screener.col.close'), null, 'sc-col-num'),
-      column(i18n.t('screener.col.change'), 'change', 'sc-col-num'), column(i18n.t('screener.col.why'), anyMatch ? 'conditions' : null, 'sc-col-why'),
-      column('', null, 'sc-col-actions'));
+      column(i18n.t('screener.col.change'), 'change', 'sc-col-num'));
+    if (outlooks) headRow.append(column(i18n.t('screener.col.outlook'), 'outlook', 'sc-col-outlook'));
+    headRow.append(column(i18n.t('screener.col.why'), anyMatch ? 'conditions' : null, 'sc-col-why'), column('', null, 'sc-col-actions'));
     head.append(headRow);
     const body = el('tbody');
     const definition = run.definition;
-    run.rows.forEach(row => body.append(resultRow(row, definition)));
+    run.rows.forEach(row => body.append(resultRow(row, definition, outlooks)));
     tableNode.append(caption, head, body);
     return tableNode;
   }
 
-  function resultRow(row, definition) {
+  function resultRow(row, definition, outlooks) {
     const tr = el('tr');
     const stock = el('td', 'sc-col-stock');
     const symbolLine = el('span', 'sc-symbol-line');
@@ -645,7 +692,9 @@
       // The builder puts the stock on each of its lists that allow custom alerts, or asks for a list.
       { label: i18n.t('screener.action.alert', row.symbol), icon: 'mail', run: () => openBuilder(state.run, `symbol=${encodeURIComponent(row.symbol)}`) }
     ]));
-    tr.append(stock, close, change, why, actions);
+    tr.append(stock, close, change);
+    if (outlooks) tr.append(outlookCell(row));
+    tr.append(why, actions);
     return tr;
   }
 
@@ -1259,6 +1308,7 @@
       return;
     }
     renderUniverses();
+    renderQuickKinds();
     renderPresets();
     renderQuota();
     if (root.dataset.saved) {

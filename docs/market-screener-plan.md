@@ -502,8 +502,8 @@ from the next night.
 
 ### 2.13 C2a as built (2026-12-18)
 
-C2 is built as two PRs: **C2a** (index screens, this section) and **C2b** (the factory outlook with the `^GSPC` check,
-outlook presets and column, decision 8's screened lists).
+C2 is built as three PRs: **C2a** (index screens, this section), **C2b** (the factory outlook with the `^GSPC` check,
+outlook presets and column, §2.14) and **C2c** (decision 8's screened lists).
 
 **Picker states** (`ScreenUniverses.index`), for indexes in `screener.refresh.universes` while the refresh is on:
 
@@ -528,6 +528,38 @@ index's sets, not only those with weekly conditions, which is simpler and only c
 
 **Page:** the row label is "Stocks"; the intro mentions US indexes; the note under an index says how many members the
 night prepared and, while updating, which day screens use.
+
+### 2.14 C2b as built (2026-12-18)
+
+C2b adds the factory outlook. Decision 8's screened lists move to their own PR, **C2c**, after it.
+
+**Nightly outlook** (`TechnicalOutlookService.factoryOutlook`): the daily outlook with the factory profile
+(`AnalysisPreferencesService.factoryPreferences()`), without personal signal votes. `PreparedDayJob.record` computes
+it for each FRESH member when its newest candle is day D, and stores `outlook_classification`, `outlook_score` and
+`benchmark_vote_dropped` in `screen_member_facts`. A failure leaves the member FRESH without an outlook, so outlook
+rules report it NOT_PREPARED. Each slice log line says how many outlooks it computed and in how many ms (§1.9: if this
+grows past a few ms a member, move it to the analysis pool).
+
+**`^GSPC` check** (open question 1): when a new day opens, `refreshBenchmark` asks Twelve Data for `^GSPC`.
+- The whole window (1,200 bars) comes the first time; later nights ask for the newest 30 bars, plus one whole
+  re-download if rows from elsewhere remain in the 420 rows the comparison reads.
+- `benchmarkUsable(D)`: D's row exists and those 420 rows are all TWELVE_DATA. Otherwise every outlook of the night
+  drops the market-relative vote and the log says so with a WARN. Whether the plan in use serves the index is read
+  from that line on the first live night.
+
+**Screens**
+- `ScreenUniverses.outlookDay()`: the newest READY or PARTIAL day of the server's indexes that has an outlook.
+  Outlook conditions, the "Strong buy outlook" preset and the quick filter's outlook row need one.
+- Runs read each member's outlook of the screen's day from `screen_member_facts`. Members without one (watchlist
+  stocks outside the indexes, failures) are not checked: "NOT_PREPARED".
+- While an index is UPDATING, outlook rules wait as pattern rules do, from the same server check and the hint beside Run.
+- Result rows carry `outlook {classification, score}` and fill `outlook_score`; the run says how many listed rows
+  have one (`outlooks`).
+
+**Page:** an Outlook column (sortable, strongest buy first) shows when a listed row has an outlook: the label, then the
+score in points on a scale of ±100 as on the stock page, so the order within one label is visible. The data line then
+adds "Outlook: default settings". On a phone the cell sits under the stock with its own label. The assistant's
+screener page now covers indexes and the outlook; the Polish screener prompt is close to the 65,000-character budget.
 
 ## 3. Cost of one scan
 
