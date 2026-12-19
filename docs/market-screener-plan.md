@@ -1021,6 +1021,32 @@ After B2, C and F: screenshots light, dark, phone; then the design critique loop
   table header sizes, and the conditions sort. Still open for G: on one-condition rules the "Why it matched" chip
   repeats the rule on every row. Showing the measured values (close against the average) would say more.
 
+#### F as built (2026-12-18)
+
+**Changed from §12:** the builder is not embedded in the screener. `custom-alert-builder.js` is one 2,800-line script
+bound to its own page (steps, preview, drafts, the assistant's context); embedding it would mean rebuilding it as a
+component, the risk §13 names ("Builder changes break alerts"). Instead the builder page has a rule-only mode and the
+rule travels between the two pages, as the assistant's and the screen's drafts already did.
+
+- **Rule-only mode**, `/custom-alerts/new?for=screen` (only while `screener.enabled`): heading "Rule for a screen",
+  breadcrumb and navigation under Screener, only the conditions step and the preview. The preview's sentence reads as
+  a screen does ("A stock matches when, on its latest daily close, …"). The condition picker leaves out insider and
+  congressional filings, and the outlook unless the screener passed `outlook=1`; an all-time top or bottom is refused
+  before the hand-over. "Screen with this rule" (and Enter) leaves `{savedAt, name, definition}` in
+  `localStorage['stockwatch.screener.rule']` and opens `/screener?from=builder`. Nothing is saved as an alert, no
+  local alert draft is written or offered, and leaving asks only once the rule was changed.
+- **Screener:** the tab is now "Your rule" (the rule of an alert, or one built for the screen). `?from=builder` reads
+  the rule once (ignored after 10 minutes) and shows it first as "Name (from the builder)"; the address is cleaned so
+  a reload doesn't bring it back. "Edit rule" beside the rule's chips opens the rule-only mode on the current rule
+  (`sessionStorage['stockwatch.screen.draft']`, as PR E's draft); "Build one for this screen" opens it empty.
+- **Find stocks that match now:** under the builder's preview, a link that leaves the rule as above and opens the
+  screener in a new tab, so the alert being edited stays as it is. On an alert's page, "Find other stocks that match
+  now" opens `/screener?alert=<id>` with that alert picked; it shows only when a screen can run the rule
+  (`ScreenRunService.screenable`: daily, nothing screens can't read, outlooks prepared if it uses them).
+- **Design critique:** the rule-only mode first kept "Custom alerts" in the navigation and an alert's preview sentence
+  (firing, re-arming); the new-tab link had no visible sign; the alert page offered the link for rules a screen can't
+  read. All four fixed. Left as is: Cancel returns to the screener's default tab, not the one the user came from.
+
 ---
 
 ## 7. Saved screens and presets

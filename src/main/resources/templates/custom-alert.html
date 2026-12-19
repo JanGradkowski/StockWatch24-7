@@ -42,6 +42,11 @@
     <h2 id="ca-alert-rule-title" class="visually-hidden" th:text="#{customAlerts.archive.rule}">The rule</h2>
     <p class="ca-alert-summary" data-ca-alert-summary></p>
     <p class="ca-row-warning" th:if="${#lists.isEmpty(alert.targets())}" th:text="#{customAlerts.archive.notApplied}">Not applied to any watchlist yet.</p>
+    <!-- Screener plan, PR F: the same rule on other stocks, in the screener's "Your rule" tab. -->
+    <p class="ca-alert-screen" th:if="${screenable == true}">
+      <a th:href="@{/screener(alert=${alert.id()})}" th:text="#{customAlerts.alert.findStocks}">Find other stocks that match now</a>
+      <small th:text="#{customAlerts.builder.findStocksHint}">Screens a watchlist or a US index with this rule, on daily closes.</small>
+    </p>
   </section>
 
   <section class="ca-kpis" th:aria-label="#{customAlerts.alert.kpiAria}" aria-label="How this alert is doing">

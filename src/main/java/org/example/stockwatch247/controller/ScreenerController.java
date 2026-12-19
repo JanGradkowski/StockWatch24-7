@@ -23,11 +23,18 @@ public class ScreenerController {
         this.runs = runs;
     }
 
+    /**
+     * PR F: {@code ?alert=} opens the "Your rule" tab on one of the account's alerts (an alert page's "Find stocks that
+     * match now"), and {@code ?from=builder} on the rule the builder left in this browser.
+     */
     @GetMapping("/screener")
-    public String page(@RequestParam(required = false) Long watchlist, @RequestParam(required = false) String run, Model model) {
+    public String page(@RequestParam(required = false) Long watchlist, @RequestParam(required = false) String run,
+                       @RequestParam(required = false) Long alert, @RequestParam(required = false) String from, Model model) {
         if (!runs.enabled()) throw new ResponseStatusException(HttpStatus.NOT_FOUND);
         model.addAttribute("selectedWatchlist", watchlist);
         model.addAttribute("openedRun", run != null && run.matches("[0-9a-fA-F-]{36}") ? run : null);
+        model.addAttribute("openedAlert", alert);
+        model.addAttribute("fromBuilder", "builder".equals(from));
         return "screener";
     }
 

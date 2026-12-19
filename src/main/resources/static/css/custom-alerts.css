@@ -919,6 +919,24 @@ body:has(.ca-page) .sw-assistant .sw-assistant-fab { display: none; }
 .ca-triggers-table .ca-col-change { display: none; }
 .ca-page-status .ca-undo { min-height: 28px; color: var(--primary-color); font-weight: 600; }
 
+/* Screener plan, PR F: a screen's rule only. The conditions step alone, without steps to move between or a step number. */
+@media (min-width: 1280px) {
+    .ca-for-screen .ca-builder { grid-template-columns: minmax(0, 1fr) minmax(320px, 360px); grid-template-areas: "form preview"; }
+}
+.ca-for-screen .ca-steps,
+.ca-for-screen .ca-section:not([data-ca-step="rule"]),
+.ca-for-screen [data-ca-step="rule"] > h2 .ca-step-number { display: none; }
+/* The rule on many stocks: under the preview's reading, a quiet link with a line saying what it screens. */
+.ca-find-stocks { display: grid; gap: 2px; margin: var(--space-4) 0 0; padding-top: var(--space-4); border-top: 1px solid var(--glass-border); }
+.ca-find-stocks a { justify-self: start; display: inline-flex; align-items: center; gap: 6px; min-height: 32px; color: var(--primary-color); font-weight: 600; }
+.ca-find-stocks .ca-icon { width: 15px; height: 15px; flex: none; }
+.ca-find-stocks small { color: var(--text-soft); font-size: var(--fs-sm); }
+@media (pointer: coarse) { .ca-find-stocks a { min-height: 44px; } }
+.ca-alert-screen { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 10px; margin: var(--space-2) 0 0; }
+.ca-alert-screen a { color: var(--primary-color); font-weight: 600; }
+.ca-alert-screen small { color: var(--text-soft); font-size: var(--fs-sm); }
+@media (pointer: coarse) { .ca-alert-screen a { display: inline-flex; align-items: center; min-height: 44px; } }
+
 /* ---------------------------------------------------------------- narrower screens */
 
 @media (max-width: 1279px) {

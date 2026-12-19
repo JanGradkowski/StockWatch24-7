@@ -391,7 +391,8 @@
   }
 
   /** The whole rule in one paragraph, ending with how it triggers. */
-  function summary(alert, definitions) {
+  /** The rule in a sentence; with {@code screen}, as a screen reads it (one close, no checking clock or firing mode). */
+  function summary(alert, definitions, { screen = false } = {}) {
     const definition = alert.definition || {};
     const groups = definition.groups || [];
     const conditionCount = groups.reduce((sum, group) => sum + (group.conditions?.length || 0), 0);
@@ -408,6 +409,7 @@
       return groups.length > 1 && texts.length > 1 ? `(${joined})` : joined;
     });
     const rule = join(parts, definition.match);
+    if (screen) return i18n.t('ca.summary.screen', rule);
     const activityOnly = groups.every(group => (group.conditions || []).every(c => c.kind === 'INSIDER' || c.kind === 'CONGRESS'));
     const clock = i18n.t(activityOnly ? 'ca.summary.clockActivity' : 'ca.summary.clock', intervalsLabel(alert.intervals).toLowerCase());
     const mode = i18n.t(`ca.summary.mode.${alert.triggerMode || 'BECOMES_TRUE'}`);

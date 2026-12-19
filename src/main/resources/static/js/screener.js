@@ -14,7 +14,7 @@
     universe: $('[data-sc-universe]'), universeNote: $('[data-sc-universe-note]'),
     tabs: [...root.querySelectorAll('[data-sc-tab]')], panels: [...root.querySelectorAll('[data-sc-panel]')],
     presets: $('[data-sc-presets]'), quick: Object.fromEntries([...root.querySelectorAll('[data-sc-quick]')].map(node => [node.dataset.scQuick, node])),
-    alert: $('[data-sc-alert]'), alertNote: $('[data-sc-alert-note]'), rule: $('[data-sc-rule]'),
+    alert: $('[data-sc-alert]'), alertNote: $('[data-sc-alert-note]'), rule: $('[data-sc-rule]'), builderLink: $('[data-sc-builder-link]'),
     run: $('[data-sc-run]'), runHint: $('[data-sc-run-hint]'), quota: $('[data-sc-quota]'), status: $('[data-sc-status]'), announcer: $('[data-sc-announce]'),
     setupBody: $('[data-sc-setup-body]'), folded: $('[data-sc-folded]'), foldedText: $('[data-sc-folded-text]'), unfold: $('[data-sc-unfold]'),
     results: $('[data-sc-results]'), heading: $('#sc-results-heading'), dataLine: $('[data-sc-data-line]'),
@@ -30,8 +30,14 @@
     // The alert a run screened by, by run id: a new alert or list made from it starts with that name.
     names: {},
     // Saved screens (PR D): null until loaded; the chosen one; runs saved from this page, by run id.
-    saved: null, savedMax: 25, savedId: null, savedFromRun: {}
+    saved: null, savedMax: 25, savedId: null, savedFromRun: {},
+    // PR F: a rule handed over by the builder, shown first in the "Your rule" tab; the alert the page opened with.
+    builderRule: null, pickAlert: null, alertsLoading: null, alertNotice: null
   };
+  /** Where the builder leaves a rule for this page (custom-alert-builder.js), read once. */
+  const BUILDER_RULE_KEY = 'stockwatch.screener.rule';
+  /** The value of the "Your rule" option that holds the builder's rule. */
+  const BUILDER = 'builder';
   const phone = window.matchMedia('(max-width: 639px)');
 
   // ------------------------------------------------------------------ requests
@@ -300,32 +306,54 @@
   /** A rule a screen cannot read: insider or Congress trades, or an alert that checks other closes than daily ones. */
   function alertProblem(alert) {
     if (!(alert.intervals || []).includes('DAILY')) return i18n.t('screener.alert.notDaily');
-    const conditions = (alert.definition?.groups || []).flatMap(group => group.conditions || []);
+    return ruleProblem(alert.definition);
+  }
+
+  /** What in a rule a screen cannot read, or null. */
+  function ruleProblem(definition) {
+    const conditions = (definition?.groups || []).flatMap(group => group.conditions || []);
     if (conditions.some(condition => condition.kind === 'INSIDER' || condition.kind === 'CONGRESS')) return i18n.t('screener.alert.activity');
     if (conditions.some(condition => condition.kind === 'OUTLOOK') && !state.catalog.kinds.includes('OUTLOOK')) return i18n.t('screener.alert.outlook');
     return null;
   }
 
-  async function loadAlerts() {
-    if (state.alerts) return;
+  /** The account's alerts for the "Your rule" tab, asked for once (again after a failure). */
+  function loadAlerts() {
+    if (!state.alertsLoading) state.alertsLoading = fetchAlerts();
+    return state.alertsLoading;
+  }
+
+  async function fetchAlerts() {
     state.alerts = [];
     try {
       const { body } = await api('/api/custom-alerts');
       state.alerts = body;
     } catch (error) {
       state.alerts = null;
+      state.alertsLoading = null;
       nodes.alertNote.textContent = error.message;
       return;
     }
+    renderAlertOptions();
+  }
+
+  function renderAlertOptions() {
     const select = nodes.alert;
     select.replaceChildren();
-    if (!state.alerts.length) {
+    if (!state.alerts.length && !state.builderRule) {
       select.append(new Option(i18n.t('screener.alert.none'), ''));
       select.disabled = true;
       renderRule();
       return;
     }
-    select.append(new Option(i18n.t('screener.alert.pick'), ''));
+    select.append(new Option(i18n.t(state.alerts.length ? 'screener.alert.pick' : 'screener.alert.pickRule'), ''));
+    if (state.builderRule) {
+      const problem = ruleProblem(state.builderRule.definition);
+      const name = i18n.t('screener.alert.builderOption', state.builderRule.name);
+      const option = new Option(problem ? i18n.t('screener.alert.optionUnusable', name, problem) : name, BUILDER);
+      option.disabled = Boolean(problem);
+      select.append(option);
+    }
     state.alerts.forEach(alert => {
       const problem = alertProblem(alert);
       const option = new Option(problem ? i18n.t('screener.alert.optionUnusable', alert.name, problem) : alert.name, String(alert.id));
@@ -333,10 +361,20 @@
       select.append(option);
     });
     select.disabled = false;
+    // The rule the page opened with: the builder's, or the alert its page linked here (if a screen can read it).
+    const wanted = state.pickAlert;
+    state.pickAlert = null;
+    const option = wanted ? [...select.options].find(item => item.value === wanted) : null;
+    if (option && !option.disabled) {
+      select.value = wanted;
+      state.alertId = wanted;
+    }
+    // An alert a screen can't read stays unpicked, with its reason under the select until something is picked.
+    state.alertNotice = option?.disabled ? option.textContent : null;
     renderRule();
   }
 
-  nodes.alert.addEventListener('change', () => { state.alertId = nodes.alert.value || null; renderRule(); });
+  nodes.alert.addEventListener('change', () => { state.alertId = nodes.alert.value || null; state.alertNotice = null; renderRule(); });
 
   function currentDefinition() {
     if (state.tab === 'presets') return state.catalog?.presets.find(preset => preset.id === state.presetId)?.definition || null;
@@ -345,6 +383,7 @@
       const screen = savedScreen();
       return screen && runnable(screen) ? screen.definition : null;
     }
+    if (state.alertId === BUILDER) return state.builderRule?.definition || null;
     return state.alerts?.find(alert => String(alert.id) === state.alertId)?.definition || null;
   }
 
@@ -355,6 +394,7 @@
     }
     if (state.tab === 'quick') return i18n.t('screener.tab.quick');
     if (state.tab === 'saved') return savedScreen()?.name || '';
+    if (state.alertId === BUILDER) return state.builderRule?.name || '';
     return state.alerts?.find(alert => String(alert.id) === state.alertId)?.name || '';
   }
 
@@ -362,15 +402,52 @@
     const definition = currentDefinition();
     nodes.rule.replaceChildren();
     if (definition && state.definitions) {
-      nodes.rule.append(el('span', 'sc-rule-label', i18n.t('screener.rule')), text.chips(definition, state.definitions, 4));
+      const edit = el('button', 'sc-rule-edit', i18n.t('screener.rule.edit'));
+      edit.type = 'button';
+      edit.addEventListener('click', () => editRule(definition));
+      nodes.rule.append(el('span', 'sc-rule-label', i18n.t('screener.rule')), text.chips(definition, state.definitions, 4), edit);
     }
-    if (state.tab === 'alert' && state.alertId) {
+    if (state.tab === 'alert' && state.alertId === BUILDER) {
+      nodes.alertNote.textContent = '';
+    } else if (state.tab === 'alert' && state.alertId) {
       const alert = state.alerts?.find(item => String(item.id) === state.alertId);
       nodes.alertNote.textContent = alert ? i18n.t('screener.alert.settingsNote') : '';
     } else if (state.tab === 'alert' && state.alerts?.length) {
-      nodes.alertNote.textContent = '';
+      nodes.alertNote.textContent = state.alertNotice || '';
     }
     updateRunButton();
+  }
+
+  // ------------------------------------------------------------------ the rule builder (PR F)
+
+  /** The builder's rule-only mode, with the outlook offered where this server prepares it. */
+  function builderUrl(withRule) {
+    const query = new URLSearchParams({ for: 'screen' });
+    if (withRule) query.set('from', 'screen');
+    if (state.catalog?.kinds.includes('OUTLOOK')) query.set('outlook', '1');
+    return `/custom-alerts/new?${query}`;
+  }
+
+  /** "Edit rule": the builder edits this rule only and hands it back to the "Your rule" tab. */
+  function editRule(definition) {
+    try {
+      sessionStorage.setItem('stockwatch.screen.draft', JSON.stringify({ name: currentRuleName(), definition }));
+    } catch { /* without session storage the builder starts empty */ }
+    window.StockWatchScreener.navigate(builderUrl(true));
+  }
+
+  /** A rule the builder left for this page ("Screen with this rule" or "Find stocks that match now"), read once. */
+  function ruleFromBuilder() {
+    if (root.dataset.fromBuilder !== 'on') return null;
+    try {
+      const rule = JSON.parse(localStorage.getItem(BUILDER_RULE_KEY) || 'null');
+      localStorage.removeItem(BUILDER_RULE_KEY);
+      // Older than ten minutes: left by another visit, not this one.
+      if (!rule?.definition?.groups || !(Date.now() - Number(rule.savedAt) < 600_000)) return null;
+      return { name: String(rule.name || '').slice(0, 80), definition: rule.definition };
+    } catch {
+      return null;
+    }
   }
 
   // ------------------------------------------------------------------ quota and run button
@@ -1313,8 +1390,21 @@
     renderQuickKinds();
     renderPresets();
     renderQuota();
+    if (nodes.builderLink) nodes.builderLink.href = builderUrl(false);
+    state.builderRule = ruleFromBuilder();
+    state.pickAlert = state.builderRule ? BUILDER : root.dataset.alert || null;
+    if (root.dataset.fromBuilder || root.dataset.alert) {
+      // Read once: a reload or a shared link doesn't bring the rule back.
+      const url = new URL(window.location.href);
+      url.searchParams.delete('from');
+      url.searchParams.delete('alert');
+      window.history.replaceState(null, '', url.pathname + url.search);
+    }
     if (root.dataset.saved) {
       openSaved(Number(root.dataset.saved));
+    } else if (state.pickAlert) {
+      selectTab('alert');
+      loadSaved();
     } else {
       selectTab('presets');
       loadSaved();

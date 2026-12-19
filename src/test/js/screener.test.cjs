@@ -56,11 +56,12 @@ function doneRun(extra = {}) {
 const opened = [];
 afterEach(() => opened.splice(0).forEach(window => window.close()));
 
-function load({ routes = {}, url = 'https://stockwatch.test/screener', data = '' } = {}) {
+function load({ routes = {}, url = 'https://stockwatch.test/screener', data = '', local = {} } = {}) {
   const html = TEMPLATE.replace(/<script[^>]*><\/script>/g, '').replace('data-screener', `data-screener ${data}`);
   const dom = new JSDOM(html, { runScripts: 'outside-only', url });
   const { window } = dom;
   opened.push(window);
+  Object.entries(local).forEach(([key, value]) => window.localStorage.setItem(key, value));
   const requests = [];
   window.StockWatchI18n = StockWatchI18n;
   window.matchMedia = () => ({ matches: false, addEventListener() {} });
@@ -711,4 +712,68 @@ test('a link to a saved screen that is gone says so', async () => {
   await settle(window);
   assert.match(document.querySelector('[data-sc-status]').textContent, /That saved screen was not found/);
   assert.equal(document.querySelector('[data-sc-tab="saved"]').getAttribute('aria-selected'), 'true');
+});
+
+// PR F: rules between the screener and the builder's rule-only mode, and an alert page's link.
+const BUILT = { version: 1, match: 'ALL', groups: [{ id: 'g1', match: 'ALL', conditions: [{ id: 'c1', kind: 'VALUE',
+  subject: { kind: 'PRICE', field: 'CLOSE' }, operator: 'ABOVE', compare: { kind: 'VALUE', value: 105 } }] }] };
+const FILINGS = { version: 1, match: 'ALL', groups: [{ id: 'g1', match: 'ALL', conditions: [{ id: 'c1', kind: 'INSIDER',
+  transaction: 'PURCHASE', days: 30, minCount: 1, roles: [] }] }] };
+const ALERTS = [{ id: 5, name: 'RSI dip', intervals: ['DAILY'], definition: BUILT }, { id: 6, name: 'Insider buys', intervals: ['DAILY'], definition: FILINGS }];
+
+test('a rule the builder hands back opens in the "Your rule" tab once, runs as it is, and leaves the address clean', async () => {
+  const handed = JSON.stringify({ savedAt: Date.now(), name: 'Close above 105', definition: BUILT });
+  const { window, document, requests } = load({ url: 'https://stockwatch.test/screener?from=builder', data: 'data-from-builder="on"',
+    local: { 'stockwatch.screener.rule': handed },
+    routes: { 'GET /api/custom-alerts': () => ({ status: 200, body: [] }), 'POST /api/screens/runs': () => ({ status: 200, body: doneRun() }) } });
+  await ready(window);
+  assert.equal(document.querySelector('[data-sc-tab="alert"]').getAttribute('aria-selected'), 'true');
+  const select = document.querySelector('[data-sc-alert]');
+  assert.equal(select.value, 'builder');
+  assert.deepEqual([...select.options].map(option => option.textContent), ['Choose a rule', 'Close above 105 (from the builder)']);
+  assert.match(document.querySelector('[data-sc-rule]').textContent, /Rule:.*Edit rule/);
+  assert.equal(window.localStorage.getItem('stockwatch.screener.rule'), null, 'read once');
+  assert.equal(window.location.search, '', 'a reload does not bring it back');
+  document.querySelector('[data-sc-run]').click();
+  await settle(window, 5);
+  const run = requests.find(request => request.key === 'POST /api/screens/runs');
+  assert.deepEqual(run.body.definition, BUILT);
+});
+
+test('a rule left by an earlier visit is ignored; an alert page opens its own alert, or says why a screen can\'t use it', async () => {
+  const stale = JSON.stringify({ savedAt: Date.now() - 11 * 60_000, name: 'Old', definition: BUILT });
+  const old = load({ url: 'https://stockwatch.test/screener?from=builder', data: 'data-from-builder="on"', local: { 'stockwatch.screener.rule': stale } });
+  await ready(old.window);
+  assert.equal(old.document.querySelector('[data-sc-tab="presets"]').getAttribute('aria-selected'), 'true');
+  assert.equal(old.window.localStorage.getItem('stockwatch.screener.rule'), null);
+
+  const routes = { 'GET /api/custom-alerts': () => ({ status: 200, body: ALERTS }) };
+  const mine = load({ url: 'https://stockwatch.test/screener?alert=5', data: 'data-alert="5"', routes });
+  await ready(mine.window);
+  assert.equal(mine.document.querySelector('[data-sc-alert]').value, '5');
+  assert.match(mine.document.querySelector('[data-sc-rule]').textContent, /Rule:/);
+  assert.match(mine.document.querySelector('[data-sc-alert-note]').textContent, /default detection settings/);
+
+  const filings = load({ url: 'https://stockwatch.test/screener?alert=6', data: 'data-alert="6"', routes });
+  await settle(filings.window, 20);
+  assert.equal(filings.document.querySelector('[data-sc-alert]').value, '');
+  assert.match(filings.document.querySelector('[data-sc-alert-note]').textContent, /Insider buys \(can't be screened: /);
+  assert.ok(filings.document.querySelector('[data-sc-run]').disabled);
+});
+
+test('"Edit rule" opens the builder on the chosen rule for this screen only, with the outlook where it is prepared', async () => {
+  const page = load();
+  await ready(page.window);
+  const visited = [];
+  page.window.StockWatchScreener.navigate = url => visited.push(url);
+  assert.equal(page.document.querySelector('[data-sc-builder-link]').getAttribute('href'), '/custom-alerts/new?for=screen');
+  page.document.querySelector('.sc-rule-edit').click();
+  assert.deepEqual(visited, ['/custom-alerts/new?for=screen&from=screen']);
+  const draft = JSON.parse(page.window.sessionStorage.getItem('stockwatch.screen.draft'));
+  assert.deepEqual(draft.definition, CATALOG.presets[0].definition);
+  assert.ok(draft.name, 'the preset\'s name goes with it');
+
+  const outlook = load({ routes: { 'GET /api/screens/catalog': () => ({ status: 200, body: { ...CATALOG, kinds: [...CATALOG.kinds, 'OUTLOOK'] } }) } });
+  await ready(outlook.window);
+  assert.equal(outlook.document.querySelector('[data-sc-builder-link]').getAttribute('href'), '/custom-alerts/new?for=screen&outlook=1');
 });

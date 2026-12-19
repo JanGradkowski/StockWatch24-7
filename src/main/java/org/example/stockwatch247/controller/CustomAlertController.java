@@ -34,6 +34,15 @@ public class CustomAlertController {
     private final UserRepository users;
     private final tools.jackson.databind.ObjectMapper json;
     private org.example.stockwatch247.service.customalert.CustomAlertTradePlans tradePlans;
+    /** Screener plan, PR F: the builder edits a screen's rule ({@code for=screen}) only while the screener is on. */
+    @org.springframework.beans.factory.annotation.Value("${screener.enabled:false}")
+    private boolean screenerEnabled;
+    private org.example.stockwatch247.service.screener.ScreenRunService screens;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void configureScreens(org.example.stockwatch247.service.screener.ScreenRunService screens) {
+        this.screens = screens;
+    }
 
     public CustomAlertController(CustomAlertService alerts, CustomAlertPreview preview, CustomAlertTriggerChart triggerChart,
                                  UserRepository users, tools.jackson.databind.ObjectMapper json) {
@@ -128,17 +137,27 @@ public class CustomAlertController {
         // The hindsight comparison: how many completed triggers the alert has towards it.
         model.addAttribute("hindsight", exitComparison == null ? null : exitComparison.status(id));
         model.addAttribute("alertJson", json.writeValueAsString(header.alert()));
+        // Screener plan, PR F: the same rule on other stocks, offered only when a screen can run it.
+        model.addAttribute("screenable", screenerEnabled && screens != null
+                && screens.screenable(header.alert().intervals(), header.alert().definition()));
         model.addAttribute("ticker", ticker.length() <= 20 && ticker.matches("[A-Za-z0-9.^=_,\\s-]*") ? ticker.trim().toUpperCase() : "");
         return "custom-alert";
     }
 
-    /** The builder, optionally started from a template, for a stock or a watchlist, or from a chart alert. */
+    /**
+     * The builder, optionally started from a template, for a stock or a watchlist, or from a chart alert; with
+     * {@code for=screen}, the rule of a screen only, handed back to the screener instead of saved.
+     */
     @GetMapping("/custom-alerts/new")
     public String newPage(@RequestParam(required = false) String template, @RequestParam(required = false) String symbol,
                           @RequestParam(required = false) Long watchlistId, @RequestParam(required = false) Long chartAlert,
-                          Model model, Principal principal) {
+                          @RequestParam(name = "for", required = false) String purpose, Model model, Principal principal) {
         user(principal);
         model.addAttribute("alertId", null);
+        boolean forScreen = screenerEnabled && "screen".equals(purpose);
+        model.addAttribute("forScreen", forScreen);
+        // The rule of a screen belongs to the screener: the navigation says so, as the breadcrumb does.
+        if (forScreen) model.addAttribute("navigationSection", "screener");
         model.addAttribute("startTemplate", template != null && template.matches("[a-z0-9-]{1,40}") ? template : null);
         model.addAttribute("startSymbol", symbol != null && symbol.matches("[A-Za-z0-9.^=_-]{1,20}") ? symbol.toUpperCase() : null);
         model.addAttribute("startWatchlist", watchlistId);

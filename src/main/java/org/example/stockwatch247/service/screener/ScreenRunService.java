@@ -106,6 +106,21 @@ public class ScreenRunService {
         return enabled;
     }
 
+    /**
+     * PR F: whether a screen can run an alert's rule, so its page offers "Find other stocks that match now" only then:
+     * the alert checks daily closes, the rule has nothing screens can't read, and its outlook conditions have prepared
+     * outlooks.
+     */
+    public boolean screenable(List<String> intervals, JsonNode definition) {
+        if (!enabled || intervals == null || !intervals.contains("DAILY") || definition == null) return false;
+        try {
+            ScreenRules.ScreenRule rule = ScreenRules.parse(definition, catalog);
+            return !rule.usesOutlook() || universes.outlookDay().isPresent();
+        } catch (RuntimeException unreadable) {
+            return false;
+        }
+    }
+
     // ------------------------------------------------------------------ requests and views
 
     public record UniverseRequest(String kind, Long watchlistId, String id) { }
