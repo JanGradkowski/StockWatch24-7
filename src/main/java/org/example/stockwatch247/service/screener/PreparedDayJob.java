@@ -85,6 +85,9 @@ public class PreparedDayJob {
     private final String owner = "prepared-day-" + UUID.randomUUID();
     private BackgroundJobDispatcher dispatcher;
     private TechnicalOutlookService outlooks;
+    private boolean screenedLists;
+    private int screenedMax = 300;
+    private int screenedPerAccount = 100;
     /** The screener's minute was used: this instance's slices wait until then. */
     private volatile Instant nextMinute = Instant.EPOCH;
     private volatile Instant pauseLogged = Instant.EPOCH;
@@ -116,6 +119,24 @@ public class PreparedDayJob {
     @Autowired(required = false)
     void configureOutlooks(TechnicalOutlookService outlooks) {
         this.outlooks = outlooks;
+    }
+
+    /** Decision 8 (plan §2.11): the night also refreshes the members of watchlists screened in the last week. */
+    @Autowired
+    void configureScreenedLists(@Value("${screener.refresh.screened-lists.enabled:false}") boolean enabled,
+                                @Value("${screener.refresh.screened-lists.max-stocks:300}") int maxStocks,
+                                @Value("${screener.refresh.screened-lists.max-stocks-per-account:100}") int perAccount) {
+        this.screenedLists = enabled;
+        this.screenedMax = Math.max(0, maxStocks);
+        this.screenedPerAccount = Math.max(0, perAccount);
+    }
+
+    /** The universes a night prepares: the configured indexes, then the screened lists when they are on. */
+    private List<String> tonightsUniverses() {
+        if (!screenedLists) return universes;
+        List<String> all = new ArrayList<>(universes);
+        all.add(ScreenUniverseMembers.SCREENED);
+        return all;
     }
 
     static List<String> universes(String configured) {
@@ -160,6 +181,10 @@ public class PreparedDayJob {
         } else {
             log.info("Screener refresh on for {} ({} stocks; Twelve Data daily limit {}).", universes, stocks, requests.dailyLimit());
         }
+        if (screenedLists) {
+            log.info("Screener refresh also prepares screened watchlists: up to {} stocks, {} for any one account.", screenedMax,
+                    screenedPerAccount);
+        }
     }
 
     // ------------------------------------------------------------------ opening
@@ -176,6 +201,12 @@ public class PreparedDayJob {
 
     private Outcome openLocked(boolean finalPass) {
         members.rebuild(universes);
+        int screened = 0;
+        if (screenedLists) {
+            screened = members.rebuildScreened(universes, screenedMax, screenedPerAccount);
+        } else {
+            members.clearScreened();
+        }
         int reached = probeRefresh();
         if (reached < 2) {
             log.warn("Screener refresh: Twelve Data answered for {} of the probe stocks {}; the night is not opened and the {} pass tries again.",
@@ -188,14 +219,17 @@ public class PreparedDayJob {
             return Outcome.NO_DAY;
         }
         long timestamp = timestamp(day);
-        String[] ids = universes.toArray(String[]::new);
+        // Whether the day is new is the indexes' question; screened lists follow whichever day they open.
+        String[] indexIds = universes.toArray(String[]::new);
+        List<String> tonight = tonightsUniverses();
+        String[] ids = tonight.toArray(String[]::new);
         LocalDate today = requests.today();
         LocalDate prepared = jdbc.query("""
                 select min(newest) from (
                     select universe_id, max(trading_day) newest from screen_prepared_days
                     where universe_id = any (?) and status in ('READY', 'PARTIAL') group by universe_id
                 ) days having count(*) = ?
-                """, result -> result.next() ? result.getObject(1, LocalDate.class) : null, ids, universes.size());
+                """, result -> result.next() ? result.getObject(1, LocalDate.class) : null, indexIds, universes.size());
         boolean newDay = prepared == null || day.isAfter(prepared);
         int retried = 0;
         if (finalPass) {
@@ -214,7 +248,8 @@ public class PreparedDayJob {
         }
         if (newDay) refreshBenchmark(day);
         ScreenRefreshBudget.Allowance allowance = budget.measure();
-        for (String universe : universes) {
+        for (String universe : tonight) {
+            if (ScreenUniverseMembers.SCREENED.equals(universe) && screened == 0) continue;
             jdbc.update("""
                     insert into screen_prepared_days (universe_id, trading_day, status, members, reserve, headroom, final_pass)
                     values (?, ?, 'PREPARING', ?, ?, ?, ?)
@@ -236,9 +271,9 @@ public class PreparedDayJob {
                 where m.universe_id = any (?) and s.next_attempt_on > ?
                 on conflict (stock_asset_id, interval, candle_timestamp) do nothing
                 """, timestamp, ids, today);
-        log.info("Screener refresh for {} on {} ({} pass): {} members queued, {} retried, {} waiting for their retry date."
-                        + " Daily limit {}, used today {} (screener {}), reserve {} ({}), headroom {}, allowed {}.",
-                universes, day, finalPass ? "05:00" : "first", queued, retried, waiting, allowance.dailyLimit(), allowance.usedToday(),
+        log.info("Screener refresh for {} on {} ({} pass): {} members queued, {} stocks on screened lists, {} retried, {} waiting for"
+                        + " their retry date. Daily limit {}, used today {} (screener {}), reserve {} ({}), headroom {}, allowed {}.",
+                tonight, day, finalPass ? "05:00" : "first", queued, screened, retried, waiting, allowance.dailyLimit(), allowance.usedToday(),
                 allowance.screenerUsedToday(), allowance.reserve(), allowance.measured() ? "measured" : "set", allowance.headroom(),
                 allowance.allowed());
         return Outcome.OPENED;
@@ -393,7 +428,12 @@ public class PreparedDayJob {
                 where a.id = f.stock_asset_id and (f.stock_asset_id, f.interval, f.candle_timestamp) = (
                     select stock_asset_id, interval, candle_timestamp from screen_member_facts
                     where status = 'PENDING' and (lease_until is null or lease_until < now())
-                    order by candle_timestamp desc, stock_asset_id limit 1 for update skip locked)
+                    -- Index members first: screened lists use what the night has left (decision 8).
+                    order by candle_timestamp desc,
+                             not exists (select 1 from screen_universe_members u where u.stock_asset_id = screen_member_facts.stock_asset_id
+                                         and u.universe_id <> 'screened-lists'),
+                             stock_asset_id
+                    limit 1 for update skip locked)
                 returning f.stock_asset_id, upper(a.ticker_symbol), f.candle_timestamp
                 """, result -> result.next()
                 ? Optional.of(new Claimed(result.getLong(1), result.getString(2), ScreenDataDay.dayOf(result.getLong(3))))
@@ -641,7 +681,8 @@ public class PreparedDayJob {
      * day is PARTIAL. A READY day the 05:00 pass retried stays READY and gets new counts.
      */
     private void close(int spent, boolean outOfCredits, java.util.Set<LocalDate> worked) {
-        String[] ids = universes.toArray(String[]::new);
+        List<String> tonight = tonightsUniverses();
+        String[] ids = tonight.toArray(String[]::new);
         java.util.SortedSet<LocalDate> days = new java.util.TreeSet<>(worked);
         days.addAll(jdbc.queryForList("select distinct trading_day from screen_prepared_days where universe_id = any (?) and status = 'PREPARING'",
                 LocalDate.class, (Object) ids));
@@ -655,7 +696,7 @@ public class PreparedDayJob {
                         where interval = 'DAILY' and candle_timestamp = ? and status = 'PENDING'
                         """, OUT_OF_CREDITS, timestamp);
             }
-            for (String universe : universes) {
+            for (String universe : tonight) {
                 jdbc.update("""
                         update screen_prepared_days d set
                             fresh = counts.fresh, not_checked = d.members - counts.fresh, requests_used = d.requests_used + ?,

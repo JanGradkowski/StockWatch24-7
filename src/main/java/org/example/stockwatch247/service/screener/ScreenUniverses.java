@@ -48,16 +48,24 @@ public class ScreenUniverses {
     private final CandleCompletionService completion;
     /** The indexes this server prepares nightly (PR C1's {@code screener.refresh.*}); empty when the refresh is off. */
     private final List<String> prepared;
+    private final boolean screenedLists;
 
     public ScreenUniverses(JdbcTemplate jdbc, WatchlistIndexCatalog indexes, ScreenCandleLoader candles,
                            CandleCompletionService completion,
                            @Value("${screener.refresh.enabled:false}") boolean refreshEnabled,
-                           @Value("${screener.refresh.universes:dow}") String refreshUniverses) {
+                           @Value("${screener.refresh.universes:dow}") String refreshUniverses,
+                           @Value("${screener.refresh.screened-lists.enabled:false}") boolean screenedLists) {
         this.jdbc = jdbc;
         this.indexes = indexes;
         this.candles = candles;
         this.completion = completion;
         this.prepared = refreshEnabled ? PreparedDayJob.universes(refreshUniverses) : List.of();
+        this.screenedLists = refreshEnabled && screenedLists;
+    }
+
+    /** Decision 8: members of the watchlists people screen are refreshed nightly on this server. */
+    public boolean screenedListsRefreshed() {
+        return screenedLists;
     }
 
     /** {@code index:<id>}, the universe key of an index run (plan §1.8). */

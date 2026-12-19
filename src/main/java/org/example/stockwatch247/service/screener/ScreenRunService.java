@@ -144,7 +144,8 @@ public class ScreenRunService {
     public record Limits(int members, int listed, int pageSize, int computedPerDay, int runsPerDay) { }
 
     public record CatalogView(List<ScreenUniverses.IndexUniverse> indexes, List<ScreenUniverses.WatchlistUniverse> watchlists,
-                              List<ScreenPresets.Preset> presets, List<String> kinds, Limits limits, Quota quota, String settings) { }
+                              List<ScreenPresets.Preset> presets, List<String> kinds, Limits limits, Quota quota, String settings,
+                              boolean screenedListsRefreshed) { }
 
     // ------------------------------------------------------------------ catalog
 
@@ -155,7 +156,8 @@ public class ScreenRunService {
         List<ScreenPresets.Preset> offered = presets.all().stream()
                 .filter(preset -> kinds.contains("OUTLOOK") || !preset.kinds().contains("OUTLOOK")).toList();
         return new CatalogView(universes.indexUniverses(), universes.watchlistUniverses(user.getId()), offered, kinds,
-                new Limits(ScreenUniverses.MAX_MEMBERS, LISTED, PAGE_SIZE, computedPerDay, runsPerDay), quota(user.getId()), "FACTORY");
+                new Limits(ScreenUniverses.MAX_MEMBERS, LISTED, PAGE_SIZE, computedPerDay, runsPerDay), quota(user.getId()), "FACTORY",
+                universes.screenedListsRefreshed());
     }
 
     private Quota quota(long userId) {

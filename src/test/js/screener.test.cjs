@@ -102,10 +102,24 @@ test('the picker lists the watchlists with their size and says how current the c
   assert.match(note, /38 of 56 stocks have data for the close of Dec 14\./);
   assert.match(note, /Keep this list current/);
   assert.match(note, /4 of 60 stocks are outside the US/);
+  assert.doesNotMatch(note, /refreshed nightly/, 'only a server that refreshes screened lists says so');
   select.value = 'watchlist:8';
   select.dispatchEvent(new window.Event('change'));
   assert.match(document.querySelector('[data-sc-universe-note]').textContent, /no US stocks/);
   assert.ok(document.querySelector('[data-sc-run]').disabled, 'a list without US stocks cannot be screened');
+  dom.window.close();
+});
+
+test('a server that refreshes screened lists says so under a list with US stocks', async () => {
+  const { dom, window, document } = load({ routes: {
+    'GET /api/screens/catalog': () => ({ status: 200, body: { ...CATALOG, screenedListsRefreshed: true } })
+  } });
+  await ready(window);
+  assert.match(document.querySelector('[data-sc-universe-note]').textContent, /Once you screen this list, its stocks are refreshed nightly for a week, as capacity allows\./);
+  const select = document.querySelector('[data-sc-universe]');
+  select.value = 'watchlist:8';
+  select.dispatchEvent(new window.Event('change'));
+  assert.doesNotMatch(document.querySelector('[data-sc-universe-note]').textContent, /refreshed nightly/, 'not under a list with nothing to refresh');
   dom.window.close();
 });
 

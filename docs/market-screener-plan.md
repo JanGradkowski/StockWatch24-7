@@ -503,7 +503,7 @@ from the next night.
 ### 2.13 C2a as built (2026-12-18)
 
 C2 is built as three PRs: **C2a** (index screens, this section), **C2b** (the factory outlook with the `^GSPC` check,
-outlook presets and column, §2.14) and **C2c** (decision 8's screened lists).
+outlook presets and column, §2.14) and **C2c** (decision 8's screened lists, §2.15).
 
 **Picker states** (`ScreenUniverses.index`), for indexes in `screener.refresh.universes` while the refresh is on:
 
@@ -560,6 +560,27 @@ grows past a few ms a member, move it to the analysis pool).
 score in points on a scale of ±100 as on the stock page, so the order within one label is visible. The data line then
 adds "Outlook: default settings". On a phone the cell sits under the stock with its own label. The assistant's
 screener page now covers indexes and the outlook; the Polish screener prompt is close to the 65,000-character budget.
+
+### 2.15 C2c as built (2026-12-18)
+
+Decision 8, behind `screener.refresh.screened-lists.enabled` (default false; it also needs `screener.refresh.enabled`).
+
+**Members** (`ScreenUniverseMembers.rebuildScreened`, universe `screened-lists`, rebuilt when a night opens):
+- the US members of watchlists their owners screened in the last 7 days (`screen_runs`, kind WATCHLIST), leaving out
+  stocks the prepared indexes hold;
+- ranked by how many accounts screened a list holding the stock, then by asset id;
+- at most `max-stocks` (300) in all and `max-stocks-per-account` (100) for any one account. A stock several accounts
+  screen counts toward the one of them that has used least, so one account's 600-stock lists can't take the night;
+- switched off, the rows are removed when the next night opens.
+
+**Night:** the screened lists open on the day the indexes open (whether a day is new is the indexes' question), get
+their own `screen_prepared_days` row when they have members, and are claimed after every index member, so they use
+what the night's credits leave. Their members get the same refresh, snapshots, facts and outlook as index members.
+The picker, `readyIndexDay()` and `outlookDay()` read the indexes only.
+
+**Page:** with the switch on, the note under a watchlist with US stocks adds "Once you screen this list, its stocks are
+refreshed nightly for a week, as capacity allows." (catalog `screenedListsRefreshed`). The assistant's screener page doesn't mention it yet: add one
+sentence when the switch goes on (launch step 5), measuring the Polish prompt budget first.
 
 ## 3. Cost of one scan
 
