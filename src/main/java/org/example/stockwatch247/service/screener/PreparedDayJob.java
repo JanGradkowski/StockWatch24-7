@@ -62,6 +62,8 @@ public class PreparedDayJob {
     static final int WINDOW = 1_199;
     static final int DELTA_BARS = 30;
     static final int HOURLY_BARS = 5_000;
+    /** Weekly candles a download brings: more than the 1,199-row window spans (about 240 weeks). */
+    static final int WEEKLY_BARS = 260;
     static final int STALE_SESSIONS_BEFORE_WEEKLY = 10;
     static final int RETRY_DAYS = 30;
     static final String OUT_OF_CREDITS = "Out of the night's credits";
@@ -88,6 +90,7 @@ public class PreparedDayJob {
     private boolean screenedLists;
     private int screenedMax = 300;
     private int screenedPerAccount = 100;
+    private boolean weekly = true;
     /** The screener's minute was used: this instance's slices wait until then. */
     private volatile Instant nextMinute = Instant.EPOCH;
     private volatile Instant pauseLogged = Instant.EPOCH;
@@ -129,6 +132,12 @@ public class PreparedDayJob {
         this.screenedLists = enabled;
         this.screenedMax = Math.max(0, maxStocks);
         this.screenedPerAccount = Math.max(0, perAccount);
+    }
+
+    /** Decision of 2026-12-19: the night also keeps index members' weekly candles current, on any Twelve Data plan. */
+    @Autowired
+    void configureWeekly(@Value("${screener.refresh.weekly.enabled:true}") boolean enabled) {
+        this.weekly = enabled;
     }
 
     /** The universes a night prepares: the configured indexes, then the screened lists when they are on. */
@@ -180,6 +189,10 @@ public class PreparedDayJob {
                     requests.dailyLimit());
         } else {
             log.info("Screener refresh on for {} ({} stocks; Twelve Data daily limit {}).", universes, stocks, requests.dailyLimit());
+        }
+        if (weekly) {
+            log.info("Screener refresh also keeps the index stocks' weekly candles current: about {} more requests on each week's first"
+                    + " prepared day.", stocks);
         }
         if (screenedLists) {
             log.info("Screener refresh also prepares screened watchlists: up to {} stocks, {} for any one account.", screenedMax,
@@ -502,12 +515,13 @@ public class PreparedDayJob {
         record(member, window, status);
         if (status == Status.SOURCE && downloaded && whole) persistentSource(member, window);
         if (status == Status.FRESH) spent += hourly(member, window, state, creditsLeft - spent);
+        if (status == Status.FRESH) spent += weekly(member, window, state, creditsLeft - spent);
         return new Result(spent, Stop.NONE);
     }
 
     private Map<String, Object> state(long assetId) {
         List<Map<String, Object>> rows = jdbc.queryForList("""
-                select whole_download_on, hourly_retry_on from screen_member_state where stock_asset_id = ?
+                select whole_download_on, hourly_retry_on, weekly_retry_on from screen_member_state where stock_asset_id = ?
                 """, assetId);
         if (rows.isEmpty()) return Map.of();
         Map<String, Object> state = new HashMap<>();
@@ -518,8 +532,11 @@ public class PreparedDayJob {
         return state;
     }
 
-    /** The window's newest row, row count, whether it is on D, where the series' 1,000 rows start, and dates not from Twelve Data. */
-    record Window(Long newest, int rows, boolean onDay, Long oldestSeries, List<String> failing) { }
+    /**
+     * The window's newest row, row count, whether it is on D, where the series' 1,000 rows start, its oldest row, and
+     * dates not from Twelve Data.
+     */
+    record Window(Long newest, int rows, boolean onDay, Long oldestSeries, Long oldest, List<String> failing) { }
 
     Window window(String symbol, LocalDate day) {
         long cut = cut(day);
@@ -537,7 +554,7 @@ public class PreparedDayJob {
         // The 1,000 newest rows are the series; Elliott's hourly rows cover the same span (decision 9).
         Long oldestSeries = timestamps.isEmpty() ? null : timestamps.get(Math.min(timestamps.size(), 1_000) - 1);
         return new Window(newest, timestamps.size(), newest != null && ScreenDataDay.dayOf(newest).equals(day), oldestSeries,
-                failing.reversed());
+                timestamps.isEmpty() ? null : timestamps.getLast(), failing.reversed());
     }
 
     private long cut(LocalDate day) {
@@ -573,6 +590,52 @@ public class PreparedDayJob {
                 select exists (select 1 from candles where symbol = ? and time_interval = ? and timestamp >= ? and timestamp < ?
                                and (source is null or source <> 'TWELVE_DATA'))
                 """, Boolean.class, symbol, interval, from, before));
+    }
+
+    /**
+     * Plan §1.4: screens read a weekly indicator only from weekly candles that reach D's week and, over the window, come
+     * from Twelve Data. An index member (not one only on screened lists) whose weekly candles fall short gets one
+     * download of the newest 260 weeks (1 credit), so once a week: on the week's first prepared day. Rows still not
+     * from Twelve Data afterwards wait a month, as hourly rows do.
+     */
+    private int weekly(Claimed member, Window window, Map<String, Object> state, int creditsLeft) {
+        LocalDate retryOn = (LocalDate) state.get("weekly_retry_on");
+        if (!weekly || retryOn != null && retryOn.isAfter(requests.today()) || creditsLeft <= 0 || window.oldest() == null) return 0;
+        long before = cut(member.day());
+        long weekStart = timestamp(member.day().with(java.time.temporal.TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY)));
+        Map<String, Object> stored = weeklyRows(member.symbol(), window.oldest(), before);
+        Number newest = (Number) stored.get("newest");
+        boolean failing = Boolean.TRUE.equals(stored.get("failing"));
+        if (newest != null && newest.longValue() >= weekStart && !failing || !onIndex(member.assetId())) return 0;
+        MarketDataService.CandleSyncResult result;
+        try {
+            result = market.refreshForScreens(member.symbol(), "1wk", WEEKLY_BARS, false);
+        } catch (MarketDataProviderRequestBudget.BudgetUnavailableException refused) {
+            return 0;
+        }
+        boolean still = Boolean.TRUE.equals(weeklyRows(member.symbol(), window.oldest(), before).get("failing"));
+        if (still) log.info("Screener refresh: {} keeps weekly rows not from Twelve Data; retried in {} days.", member.symbol(), RETRY_DAYS);
+        jdbc.update("""
+                insert into screen_member_state (stock_asset_id, weekly_retry_on) values (?, ?)
+                on conflict (stock_asset_id) do update set weekly_retry_on = excluded.weekly_retry_on
+                """, member.assetId(), still ? requests.today().plusDays(RETRY_DAYS) : null);
+        return result.source() == MarketDataService.CandleSource.TWELVE_DATA || result.source() == MarketDataService.CandleSource.NONE ? 1 : 0;
+    }
+
+    /** The newest stored weekly candle before {@code before}, and whether any from {@code from} on is not from Twelve Data. */
+    private Map<String, Object> weeklyRows(String symbol, long from, long before) {
+        return jdbc.queryForMap("""
+                select max(timestamp) newest,
+                       coalesce(bool_or(source is null or source <> 'TWELVE_DATA') filter (where timestamp >= ?), false) failing
+                from candles where symbol = ? and time_interval = '1wk' and timestamp < ?
+                """, from, symbol, before);
+    }
+
+    /** On an index's list, not only on screened watchlists: weekly candles are kept current for index stocks. */
+    private boolean onIndex(long assetId) {
+        return Boolean.TRUE.equals(jdbc.queryForObject("""
+                select exists (select 1 from screen_universe_members where stock_asset_id = ? and universe_id <> ?)
+                """, Boolean.class, assetId, ScreenUniverseMembers.SCREENED));
     }
 
     private void record(Claimed member, Window window, Status status) {
