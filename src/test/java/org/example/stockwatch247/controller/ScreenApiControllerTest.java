@@ -53,7 +53,7 @@ class ScreenApiControllerTest {
         ScreenRunService runs = mock(ScreenRunService.class);
         when(runs.enabled()).thenReturn(false);
         ScreenerController page = new ScreenerController(runs);
-        assertThatThrownBy(() -> page.page(null, null, new org.springframework.ui.ExtendedModelMap()))
+        assertThatThrownBy(() -> page.page(null, null, null, null, new org.springframework.ui.ExtendedModelMap()))
                 .isInstanceOfSatisfying(ResponseStatusException.class,
                         refused -> org.assertj.core.api.Assertions.assertThat(refused.getStatusCode()).isEqualTo(HttpStatus.NOT_FOUND));
     }

@@ -15,7 +15,7 @@
 </head>
 <body class="ui-refresh">
 <div th:replace="~{fragments/navbar :: navbar}"></div>
-<main class="dashboard-container sc-page" data-screener th:attr="data-watchlist=${selectedWatchlist},data-run=${openedRun},data-saved=${openedSaved}">
+<main class="dashboard-container sc-page" data-screener th:attr="data-watchlist=${selectedWatchlist},data-run=${openedRun},data-saved=${openedSaved},data-alert=${openedAlert},data-from-builder=${fromBuilder == true ? 'on' : null}">
   <header class="sc-header">
     <div class="sc-title">
       <h1 th:text="#{screener.heading}">Screener</h1>
@@ -100,11 +100,12 @@
           </div>
 
           <div id="sc-panel-alert" class="sc-panel" role="tabpanel" aria-labelledby="sc-tab-alert" data-sc-panel="alert" hidden>
-            <label class="sc-field sc-field-wide"><span th:text="#{screener.alert.choose}">Use the rule of</span>
+            <label class="sc-field sc-field-wide"><span th:text="#{screener.alert.choose}">Screen with</span>
               <select class="sc-select" data-sc-alert disabled><option th:text="#{screener.loading}">Loading…</option></select></label>
             <p class="sc-note" data-sc-alert-note></p>
-            <p class="sc-note"><span th:text="#{screener.alert.builderHint}">Need another rule? Build it as a custom alert, then pick it here.</span>
-              <a th:href="@{/custom-alerts/new}" th:text="#{screener.alert.builderLink}">Open the rule builder</a></p>
+            <!-- PR F: the builder edits a rule for this screen only and hands it back here. -->
+            <p class="sc-note"><span th:text="#{screener.alert.builderHint}">Need another rule?</span>
+              <a href="/custom-alerts/new?for=screen" data-sc-builder-link th:text="#{screener.alert.builderLink}">Build one for this screen</a></p>
           </div>
 
           <!-- Saved screens (plan §7, PR D): choosing one picks its list and rule; Run screen runs it. -->

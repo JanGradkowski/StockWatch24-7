@@ -705,4 +705,45 @@ class ScreenRunIntegrationTest {
         String watchlists = mvc.perform(get("/watchlists").with(as(owner))).andReturn().getResponse().getContentAsString();
         assertThat(watchlists).contains("data-screener=\"on\"").contains("data-nav-section=\"screener\"");
     }
+
+    /** PR F: the builder's rule-only mode, its "Find stocks that match now", and an alert page's link to the screener. */
+    @Test
+    void theBuilderEditsAScreensRuleAndAlertsLeadToTheScreener() throws Exception {
+        User owner = account();
+        String forScreen = mvc.perform(get("/custom-alerts/new").param("for", "screen").with(as(owner))).andReturn().getResponse().getContentAsString();
+        assertThat(forScreen).contains("data-for-screen=\"on\"").contains("ca-for-screen").contains("data-ca-screen-run")
+                .contains("Rule for a screen").contains("href=\"/screener\"").doesNotContain("data-ca-find-stocks")
+                .containsPattern("data-nav-section=\"screener\"[^>]*aria-current=\"page\"");
+        String builder = mvc.perform(get("/custom-alerts/new").with(as(owner))).andReturn().getResponse().getContentAsString();
+        assertThat(builder).doesNotContain("data-for-screen").doesNotContain("data-ca-screen-run")
+                .contains("data-ca-find-stocks").contains("target=\"_blank\"");
+        String other = mvc.perform(get("/custom-alerts/new").param("for", "anything").with(as(owner))).andReturn().getResponse().getContentAsString();
+        assertThat(other).doesNotContain("data-for-screen");
+
+        String screener = mvc.perform(get("/screener").param("alert", "5").param("from", "builder").with(as(owner)))
+                .andReturn().getResponse().getContentAsString();
+        assertThat(screener).contains("data-alert=\"5\"").contains("data-from-builder=\"on\"").contains("data-sc-builder-link");
+        String plain = mvc.perform(get("/screener").param("from", "elsewhere").with(as(owner))).andReturn().getResponse().getContentAsString();
+        assertThat(plain).doesNotContain("data-from-builder").doesNotContain("data-alert=");
+
+        long alert = alert(owner, "Breakout", """
+                {"id":"c1","kind":"VALUE","subject":{"kind":"PRICE","field":"CLOSE"},"operator":"ABOVE","compare":{"kind":"VALUE","value":100},
+                 "window":{"mode":"LATEST"}}""");
+        String alertPage = mvc.perform(get("/custom-alerts/" + alert).with(as(owner))).andReturn().getResponse().getContentAsString();
+        assertThat(alertPage).contains("href=\"/screener?alert=" + alert + "\"").contains("Find other stocks that match now");
+        // A rule a screen can't read doesn't lead to the screener.
+        long filings = alert(owner, "Insider buys", """
+                {"id":"c1","kind":"INSIDER","transaction":"PURCHASE","days":30,"minCount":1,"roles":[]}""");
+        String filingsPage = mvc.perform(get("/custom-alerts/" + filings).with(as(owner))).andReturn().getResponse().getContentAsString();
+        assertThat(filingsPage).contains("Insider buys").doesNotContain("/screener?alert=");
+    }
+
+    private long alert(User owner, String name, String condition) {
+        return jdbc.queryForObject("""
+                insert into custom_alerts (user_id, name, description, intervals, definition, trigger_mode, quiet_candles, outcome_candles,
+                                           email_enabled, active)
+                values (?, ?, '', cast('{DAILY}' as varchar(16)[]), ?, 'BECOMES_TRUE', 0, 10, false, true) returning id
+                """, Long.class, owner.getId(), name,
+                "{\"version\":1,\"match\":\"ALL\",\"groups\":[{\"id\":\"g1\",\"match\":\"ALL\",\"conditions\":[" + condition.strip() + "]}]}");
+    }
 }

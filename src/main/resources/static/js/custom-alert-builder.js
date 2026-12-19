@@ -6,6 +6,10 @@
   const form = document.querySelector('[data-ca-builder]');
   if (!form) return;
   const page = document.querySelector('.ca-builder-page');
+  // Market screener plan, PR F: "for=screen" edits a screen's rule only. Nothing is saved as an alert; the rule goes back
+  // to the screener, which reads it once from SCREEN_RULE_KEY.
+  const forScreen = page?.dataset.forScreen === 'on';
+  const SCREEN_RULE_KEY = 'stockwatch.screener.rule';
   const i18n = window.StockWatchI18n;
   const text = window.StockWatchCustomAlerts;
   // The shared helpers (watchlist-picker.js) load with the navigation, after this script.
@@ -34,6 +38,7 @@
     summary: form.querySelector('[data-ca-summary]'), result: form.querySelector('[data-ca-result]'),
     coverage: form.querySelector('[data-ca-coverage]'), testSymbol: form.querySelector('[data-ca-test-symbol]'),
     status: form.querySelector('[data-ca-status]'), save: form.querySelector('[data-ca-save]'),
+    screenRun: form.querySelector('[data-ca-screen-run]'), findStocks: document.querySelector('[data-ca-find-stocks]'),
     plan: form.querySelector('[data-ca-plan]'), outcomeHint: form.querySelector('[data-ca-outcome-hint]')
   };
 
@@ -165,7 +170,7 @@
 
   function changed() {
     dirty = true;
-    nodes.summary.textContent = text.summary(snapshot(), catalog.byType);
+    nodes.summary.textContent = text.summary(snapshot(), catalog.byType, { screen: forScreen });
     renderSteps();
     refreshPlan();
     scheduleDraft();
@@ -204,6 +209,7 @@
   function footerSummary() {
     const count = conditions().length;
     const parts = [i18n.plural('ca.footer.conditions', count, count)];
+    if (forScreen) return [...parts, i18n.t('ca.screen.dailyDefault')].join(' · ');
     snapshot().targets.forEach(target => {
       const list = lists.find(item => item.id === target.watchlistId);
       if (!list) return;
@@ -230,17 +236,19 @@
     if (!summary) return;
     // The first thing still missing, with the step that fixes it; otherwise what the alert will watch.
     const problem = !conditions().length ? 'ca.footer.needCondition' : states.rule === 'problem' ? 'ca.footer.needSteps'
-      : states.where === 'problem' ? 'ca.footer.needStocks' : null;
+      : states.where === 'problem' && !forScreen ? 'ca.footer.needStocks' : null;
     summary.classList.toggle('is-problem', Boolean(problem && conditions().length));
     if (problem) {
-      const go = el('button', 'ca-footer-problem', i18n.t(problem));
+      // A screen's rule has no numbered steps to point at.
+      const go = el('button', 'ca-footer-problem', i18n.t(forScreen ? problem.replace('ca.footer.', 'ca.screen.footer.') : problem));
       go.type = 'button';
       go.addEventListener('click', () => problem === 'ca.footer.needStocks' ? goToStep('where', '[data-ca-targets] input:not(:disabled)')
         : problem === 'ca.footer.needSteps' ? goToStep('rule', '.ca-sequence-adders button') : goToStep('rule', '[data-ca-add-condition]'));
       summary.replaceChildren(go);
     } else summary.textContent = footerSummary();
-    nodes.save.setAttribute('aria-disabled', String(Boolean(problem)));
-    if (problem) nodes.save.setAttribute('aria-describedby', 'ca-footer-summary'); else nodes.save.removeAttribute('aria-describedby');
+    const primary = forScreen && nodes.screenRun ? nodes.screenRun : nodes.save;
+    primary.setAttribute('aria-disabled', String(Boolean(problem)));
+    if (problem) primary.setAttribute('aria-describedby', 'ca-footer-summary'); else primary.removeAttribute('aria-describedby');
     renderStepSummaries();
   }
 
@@ -376,7 +384,8 @@
   let draftTimer = null;
   let draftReady = false;
   function scheduleDraft() {
-    if (state.id || !draftReady) return;
+    // A screen's rule is not an unsaved alert: it isn't kept as one.
+    if (state.id || !draftReady || forScreen) return;
     clearTimeout(draftTimer);
     draftTimer = setTimeout(() => {
       try {
@@ -1695,7 +1704,8 @@
     searchBox.append(text.icon('search'), search);
     const sectionsBox = el('div', 'ca-picker-sections');
     let picked = false;
-    const offered = choices().filter(choice => !ordered || !['outlook', 'insider', 'congress'].includes(choice.key));
+    const offered = choices().filter(choice => (!ordered || !['outlook', 'insider', 'congress'].includes(choice.key))
+      && (!forScreen || screenable(choice.key)));
     // A new sequence: the target itself while it is empty, otherwise a new group after it.
     if (!ordered && (!target.conditions.length || groups.length < catalog.maxGroups)) offered.push({ key: 'sequence', sequence: true });
     const optionFor = choice => {
@@ -2611,6 +2621,62 @@
     return alert.symbol;
   }
 
+  // ------------------------------------------------------------------ screening with the rule (screener PR F)
+
+  /** Whether the condition picker offers a choice in a screen's rule: no filings, and the outlook only where screens have it. */
+  function screenable(key) {
+    if (key === 'insider' || key === 'congress') return false;
+    if (key === 'outlook') return new URLSearchParams(window.location.search).get('outlook') === '1';
+    return true;
+  }
+
+  /** Conditions a screen cannot read (ScreenRules.parse): filings, and a price's top or bottom over all its history. */
+  function unscreenable() {
+    return conditions().filter(condition => condition.kind === 'INSIDER' || condition.kind === 'CONGRESS'
+      || (condition.kind === 'VALUE' && FROM_EXTREME.includes(condition.operator) && condition.candles == null
+        && condition.subject?.kind === 'PRICE' && condition.subject?.field !== 'VOLUME'));
+  }
+
+  /**
+   * Leaves the rule for the screener (read once there, within ten minutes). False, with the reason in the footer, when
+   * the rule is not ready or a screen cannot read it.
+   */
+  function handOverRule() {
+    if (!conditions().length) {
+      nodes.status.textContent = i18n.t('ca.screen.needCondition');
+      goToStep('rule', '[data-ca-add-condition]');
+      return false;
+    }
+    if (state.definition.groups.some(group => group.match === 'THEN' && group.conditions.length < 2)) {
+      nodes.status.textContent = i18n.t('ca.save.needSteps');
+      goToStep('rule', '.ca-sequence-adders button');
+      return false;
+    }
+    if (unscreenable().length) {
+      nodes.status.textContent = i18n.t('ca.screen.unsupported');
+      return false;
+    }
+    const name = nodes.name.value.trim() || text.describe(conditions()[0], catalog.byType).slice(0, 80);
+    try {
+      localStorage.setItem(SCREEN_RULE_KEY, JSON.stringify({ savedAt: Date.now(), name, definition: state.definition }));
+    } catch (ignored) {
+      nodes.status.textContent = i18n.t('ca.screen.noStorage');
+      return false;
+    }
+    nodes.status.textContent = '';
+    return true;
+  }
+
+  /** "Screen with this rule": back to the screener in this tab, which picks the rule up. */
+  function screenWithRule() {
+    if (!handOverRule()) return;
+    dirty = false;
+    window.StockWatchAlertBuilder.navigate('/screener?from=builder');
+  }
+
+  // navigate is how the rule-only mode leaves for the screener; tests replace it, as a test page cannot follow a link.
+  window.StockWatchAlertBuilder = { navigate: url => window.location.assign(url), ...(window.StockWatchAlertBuilder || {}) };
+
   // ------------------------------------------------------------------ setup and saving
 
   const INTERVALS = ['DAILY', 'WEEKLY', 'MONTHLY'];
@@ -2691,10 +2757,17 @@
     nodes.testSymbol.addEventListener('keydown', event => { if (event.key === 'Enter') { event.preventDefault(); runPreview(); } });
     window.addEventListener('beforeunload', event => { if (dirty) { event.preventDefault(); event.returnValue = ''; } });
     form.addEventListener('submit', save);
+    nodes.screenRun?.addEventListener('click', () => screenWithRule());
+    // From an alert's builder the screener opens in a new tab (the link's own target), so the alert stays as it is.
+    nodes.findStocks?.addEventListener('click', event => { if (!handOverRule()) event.preventDefault(); });
   }
 
   async function save(event) {
     event.preventDefault();
+    if (forScreen) {
+      screenWithRule();
+      return;
+    }
     const draft = snapshot();
     if (!conditions().length) {
       nodes.status.textContent = i18n.t('ca.save.needCondition');
@@ -2755,7 +2828,7 @@
         applyDraft(assistantDraft, { ask: false });
       } else if (screenDraft) {
         applyDraft(screenDraft, { ask: false, announce: false });
-        showScreenNote(screenDraft);
+        if (!forScreen) showScreenNote(screenDraft);
       } else if (state.id) {
         const alert = await api(`/api/custom-alerts/${state.id}`);
         nodes.name.value = alert.name;
@@ -2801,12 +2874,14 @@
     // the server validates it like any plan).
     const proposed = proposedPlan();
     if (proposed) state.exitPlan = proposed;
+    // Screens read daily closes only.
+    if (forScreen) setIntervals(['DAILY']);
     syncBasics();
     renderStart();
     renderGroups();
     renderTargets();
     nodes.save.disabled = false;
-    nodes.summary.textContent = text.summary(snapshot(), catalog.byType);
+    nodes.summary.textContent = text.summary(snapshot(), catalog.byType, { screen: forScreen });
     renderSteps();
     foldFinishedSteps();
     if (proposed) {
@@ -2817,11 +2892,12 @@
       // the browser's own smooth scroll before the steps fill in, and that scroll would win.)
       goToStep('plan', 'input[name="ca-plan-side"]:checked');
     }
-    dirty = Boolean(page.dataset.startTemplate || page.dataset.startChartAlert || assistantDraft || screenDraft || proposed);
+    // A screen's rule opened for editing only asks before leaving once it has been changed.
+    dirty = !forScreen && Boolean(page.dataset.startTemplate || page.dataset.startChartAlert || assistantDraft || screenDraft || proposed);
     draftReady = true;
     const blank = !state.id && !page.dataset.startTemplate && !page.dataset.startChartAlert && !page.dataset.startSymbol
       && !page.dataset.startWatchlist && !assistantDraft && !screenDraft;
-    if (blank) offerDraft();
+    if (blank && !forScreen) offerDraft();
     runPreview();
   }
 

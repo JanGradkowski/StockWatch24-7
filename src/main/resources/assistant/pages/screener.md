@@ -22,17 +22,17 @@ matching, the user creates a custom alert, which the page starts from the screen
   catalog, plus a few screen-only ones), **{{msg:screener.tab.quick}}** (one pattern family or RSI divergence with a
   direction and **{{msg:screener.quick.within}}**, the close above or below the 50- or 200-day simple average, or the
   outlook once prepared) and
-  **{{msg:screener.tab.alert}}** (the rule of one of the user's daily custom alerts; rules with insider or Congress
+  **{{msg:screener.tab.alert}}** (a daily custom alert's rule, or one built for the screen; rules with insider or Congress
   trades, or all-time highs and lows, cannot be screened), and **{{msg:screener.tab.saved}}** (the user's saved
   screens, pinned first; choosing one picks its list and rule, and it runs in its saved sort). Each has a menu to pin,
   rename or delete it; one whose list was deleted can't run. The rule shows as chips
-  under the tabs.
+  under the tabs; **{{msg:js.screener.rule.edit}}** opens it in the rule builder for this screen only.
 - **{{msg:screener.run}}**, with how many new screens are left today.
 - Results: "{{msg:js.screener.col.stock}}", "{{msg:js.screener.col.close}}", "{{msg:js.screener.col.change}}",
   "{{msg:js.screener.col.outlook}}" (if prepared), "{{msg:js.screener.col.why}}"
   (the conditions that passed) and a row menu (open the stock,
   **{{msg:js.screener.action.addToList}}**, or create an alert for that one stock).
-  Click a column heading to sort; it re-sorts the same results without running again. At most 100 matches are
+  Column headings sort the same results without running again. At most 100 matches are
   listed, 50 per page; with more, narrow the rule.
 - **{{msg:js.screener.actions.alert}}** under the summary: an alert with the screen's rule, either on the listed
   matches (they go on a new watchlist first) or on the whole list that was screened. Each choice shows how many stocks
@@ -51,9 +51,8 @@ matching, the user creates a custom alert, which the page starts from the screen
 All stocks of a screen are read on one close, named in the data line above the results ("close of" a date, US). A rule with
 chart patterns reads stored pattern detections; stocks without them are prepared in the background
 ("{{msg:js.screener.notChecked.PREPARING}}"), and running the screen again a few minutes later checks them.
-That re-run within the hour doesn't count toward the daily limit. Screens use the default detection settings, not
-the user's own, so they can differ from the user's alerts. Outlooks come overnight, for index stocks only, with default
-settings and no personal signals.
+That re-run within the hour doesn't count toward the daily limit. Screens use default settings (see below). Outlooks
+come overnight, for index stocks only, with no personal signals.
 
 ## Limits
 

@@ -601,3 +601,114 @@ test('a screen\'s rule fills a new alert once, with its note and the way back, a
   assert.ok(plain.window.sessionStorage.getItem('stockwatch.screen.draft'), 'left for a builder opened from the screen');
   plain.dom.window.close();
 });
+
+// ------------------------------------------------------------------ a screen's rule only (market screener plan, PR F)
+
+const ALL_TIME_TOP = { version: 1, match: 'ALL', groups: [{ id: 'g1', match: 'ALL', conditions: [{ id: 'c1', kind: 'VALUE',
+  subject: { kind: 'PRICE', field: 'CLOSE' }, operator: 'DOWN_FROM_HIGH', percent: 20, window: { mode: 'LATEST' } }] }] };
+
+async function ruleOnlyBuilder({ search = '?for=screen&from=screen', draft = null, forScreen = true } = {}) {
+  const footer = '<p data-ca-footer-summary></p>' + (forScreen ? '<button type="button" data-ca-screen-run>Screen with this rule</button>' : '');
+  const find = forScreen ? '' : '<p><a href="/screener?from=builder" target="_blank" rel="noopener" data-ca-find-stocks>Find stocks that match now</a></p>';
+  const top = '<div data-ca-draft hidden><p data-ca-draft-text></p><button type="button" data-ca-draft-restore>Restore</button>'
+    + '<button type="button" data-ca-draft-discard>Discard</button></div>'
+    + '<div data-ca-screen-note hidden><p>The rule comes from your screen.</p><a href="/screener" data-ca-screen-back>Back to the screen</a></div>';
+  const page = PAGE.replace(' data-start-template="TEMPLATE"', forScreen ? ' data-for-screen="on"' : '')
+    .replace('<form', `${top}<form`).replace('</form>', `${footer}</form>${find}`);
+  const dom = new JSDOM(page, { runScripts: 'outside-only', url: `https://stockwatch.test/custom-alerts/new${search}` });
+  const window = dom.window;
+  window.HTMLDialogElement.prototype.showModal = function () { this.open = true; };
+  window.HTMLDialogElement.prototype.close = function () { this.open = false; this.dispatchEvent(new window.Event('close')); };
+  window.CSS = { escape: value => String(value).replace(/["\\]/g, '\\$&') };
+  window.Element.prototype.scrollIntoView = () => {};
+  if (draft) window.sessionStorage.setItem('stockwatch.screen.draft', JSON.stringify(draft));
+  window.localStorage.setItem('stockwatch.customAlertDraft', JSON.stringify({ savedAt: Date.now(),
+    alert: { name: 'Left behind', definition: SCREEN_RULE }, testSymbol: '' }));
+  const requests = [];
+  window.fetch = async (url, options = {}) => {
+    requests.push(`${options.method || 'GET'} ${url}`);
+    const value = url.includes('/catalog') ? CATALOG : url.includes('/preview')
+      ? { available: false, unavailableReason: 'Choose a stock to test the rule on.', coverage: null, conditions: [], groups: [] } : [];
+    return { ok: true, status: 200, json: async () => JSON.parse(JSON.stringify(value)) };
+  };
+  const visited = [];
+  window.StockWatchAlertBuilder = { navigate: url => visited.push(url) };
+  window.StockWatchI18n = StockWatchI18n;
+  for (const file of ['watchlist-picker', 'custom-alert-text', 'custom-alert-builder']) {
+    window.eval(fs.readFileSync(`src/main/resources/static/js/${file}.js`, 'utf8'));
+  }
+  await settle();
+  const doc = window.document;
+  const handed = () => JSON.parse(window.localStorage.getItem('stockwatch.screener.rule') || 'null');
+  return { dom, window, doc, requests, visited, handed, status: () => doc.querySelector('[data-ca-status]').textContent };
+}
+
+test('for a screen, the builder edits the rule only and hands it back to the screener instead of saving an alert', async () => {
+  const page = await ruleOnlyBuilder({ draft: { name: 'Oversold bounce', definition: SCREEN_RULE } });
+  assert.equal(page.doc.querySelectorAll('[data-ca-groups] .ca-condition').length, 1, 'the screen\'s rule is filled in');
+  assert.equal(page.doc.querySelector('[data-ca-screen-note]').hidden, true, 'the alert note about own settings is not for screens');
+  assert.equal(page.doc.querySelector('[data-ca-draft]').hidden, true, 'no unsaved alert is offered over it');
+  assert.equal(page.doc.querySelector('[data-ca-footer-summary]').textContent, '1 condition · Daily closes, default settings');
+  assert.equal(page.doc.querySelector('[data-ca-summary]').textContent, 'A stock matches when, on its latest daily close, close price is above 105.',
+    'read as a screen reads it, without a checking clock or a firing mode');
+
+  // The picker leaves out what a screen can't read, and the outlook where screens don't have it.
+  page.doc.querySelector('[data-ca-add-condition]').click();
+  const picker = page.doc.querySelector('dialog.ca-picker[open]');
+  assert.equal(picker.querySelector('.ca-picker-insider'), null);
+  assert.equal(picker.querySelector('.ca-picker-congress'), null);
+  assert.equal(picker.querySelector('.ca-picker-outlook'), null);
+  assert.ok(picker.querySelector('.ca-picker-rsi'));
+  picker.close();
+
+  page.doc.querySelector('[data-ca-builder]').dispatchEvent(new page.window.Event('submit', { cancelable: true }));
+  await settle();
+  assert.deepEqual(page.visited, ['/screener?from=builder'], 'Enter screens too');
+  assert.ok(!page.requests.includes('POST /api/custom-alerts'), 'nothing is saved as an alert');
+  const rule = page.handed();
+  assert.equal(rule.name, 'Oversold bounce');
+  assert.deepEqual(rule.definition.groups[0].conditions.map(condition => condition.operator), ['ABOVE']);
+  assert.ok(Date.now() - rule.savedAt < 5_000);
+  assert.equal(page.window.localStorage.getItem('stockwatch.customAlertDraft') !== null, true, 'the other tab\'s alert draft is left alone');
+  page.dom.window.close();
+
+  // With outlooks prepared the outlook is offered; an all-time top can't be screened and says so.
+  const top = await ruleOnlyBuilder({ search: '?for=screen&from=screen&outlook=1', draft: { name: 'From the top', definition: ALL_TIME_TOP } });
+  top.doc.querySelector('[data-ca-add-condition]').click();
+  assert.ok(top.doc.querySelector('dialog.ca-picker[open] .ca-picker-outlook'));
+  top.doc.querySelector('dialog.ca-picker[open]').close();
+  top.doc.querySelector('[data-ca-screen-run]').click();
+  assert.deepEqual(top.visited, []);
+  assert.match(top.status(), /Screens can't use all-time highs and lows/);
+  assert.equal(top.handed(), null);
+  top.dom.window.close();
+
+  // Started empty: the rule needs a condition first.
+  const empty = await ruleOnlyBuilder({ search: '?for=screen' });
+  empty.doc.querySelector('[data-ca-screen-run]').click();
+  assert.deepEqual(empty.visited, []);
+  assert.equal(empty.status(), 'Add at least one condition to screen with.');
+  assert.equal(empty.doc.querySelector('[data-ca-footer-summary]').textContent, 'Add a condition to start');
+  empty.dom.window.close();
+});
+
+test('"Find stocks that match now" leaves an alert\'s rule for the screener tab it opens, unless a screen can\'t read it', async () => {
+  const page = await ruleOnlyBuilder({ search: '?from=screen', forScreen: false, draft: { name: 'Oversold bounce', definition: SCREEN_RULE } });
+  const find = page.doc.querySelector('[data-ca-find-stocks]');
+  const click = () => {
+    const event = new page.window.MouseEvent('click', { bubbles: true, cancelable: true });
+    find.dispatchEvent(event);
+    return event.defaultPrevented;
+  };
+  assert.equal(click(), false, 'the link opens its new tab');
+  assert.equal(page.handed().name, 'Oversold bounce');
+  assert.deepEqual(page.visited, [], 'this tab stays on the alert');
+  page.dom.window.close();
+
+  const top = await ruleOnlyBuilder({ search: '?from=screen', forScreen: false, draft: { name: 'From the top', definition: ALL_TIME_TOP } });
+  const blocked = new top.window.MouseEvent('click', { bubbles: true, cancelable: true });
+  top.doc.querySelector('[data-ca-find-stocks]').dispatchEvent(blocked);
+  assert.equal(blocked.defaultPrevented, true);
+  assert.match(top.status(), /Screens can't use all-time highs and lows/);
+  top.dom.window.close();
+});
