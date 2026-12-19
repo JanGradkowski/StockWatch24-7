@@ -8,6 +8,7 @@ import org.example.stockwatch247.repository.CandleRepository;
 import org.example.stockwatch247.service.CandleCompletionService;
 import org.example.stockwatch247.service.ChartTechnicalIndicatorService;
 import org.example.stockwatch247.service.ElliottAlertInputs;
+import org.example.stockwatch247.service.HomeStocksService;
 import org.example.stockwatch247.service.customalert.CustomAlertEvaluator;
 import org.example.stockwatch247.service.customalert.CustomAlertFactsLoader;
 import org.slf4j.Logger;
@@ -92,9 +93,11 @@ public class ScreenEvaluator {
      * its evaluation took, its rows already loaded.
      */
     public record MemberResult(String symbol, MemberStatus status, boolean matched, LocalDate lastData, List<String> details,
-                               CustomAlertEvaluator.Result result, Double close, Double changePercent, long micros) {
+                               CustomAlertEvaluator.Result result, Double close, Double changePercent, Integer signalAge,
+                               List<Double> recentCloses, long micros) {
         public MemberResult {
             details = List.copyOf(details);
+            recentCloses = recentCloses == null ? List.of() : List.copyOf(recentCloses);
         }
 
         public boolean checked() {
@@ -102,7 +105,8 @@ public class ScreenEvaluator {
         }
 
         MemberResult timed(long micros) {
-            return new MemberResult(symbol, status, matched, lastData, details, result, close, changePercent, micros);
+            return new MemberResult(symbol, status, matched, lastData, details, result, close, changePercent, signalAge, recentCloses,
+                    micros);
         }
     }
 
@@ -201,11 +205,48 @@ public class ScreenEvaluator {
         Double close = series.getLast().getClosePrice();
         Double previous = series.size() < 2 ? null : series.get(series.size() - 2).getClosePrice();
         Double change = close == null || previous == null || previous == 0 ? null : (close / previous - 1) * 100;
-        return new MemberResult(symbol, MemberStatus.CHECKED, evaluated.matched(), lastData, List.of(), evaluated, close, change, 0);
+        return new MemberResult(symbol, MemberStatus.CHECKED, evaluated.matched(), lastData, List.of(), evaluated, close, change,
+                signalAge(series, latestSignal(evaluated)), recentCloses(series), 0);
+    }
+
+    /**
+     * When the newest signal among the passed conditions happened: a pattern's detection or confirmation, a divergence's
+     * confirmation, or the candle a window condition held on. Null when no passed condition says.
+     */
+    static Long latestSignal(CustomAlertEvaluator.Result result) {
+        Long latest = null;
+        for (CustomAlertEvaluator.ConditionResult condition : result.conditions()) {
+            if (!condition.passed()) continue;
+            for (String key : List.of("detectedAt", "confirmedAt", "at")) {
+                if (condition.facts().get(key) instanceof Number number) {
+                    long at = number.longValue();
+                    if (latest == null || at > latest) latest = at;
+                }
+            }
+        }
+        return latest;
+    }
+
+    /** PR G: the closes a row's sparkline draws, as the watchlist's (the last 30 with a price). */
+    static List<Double> recentCloses(List<Candle> series) {
+        List<Double> closes = new ArrayList<>();
+        for (int index = Math.max(0, series.size() - HomeStocksService.SPARKLINE_CLOSES); index < series.size(); index++) {
+            Double close = series.get(index).getClosePrice();
+            if (close != null && Double.isFinite(close)) closes.add(close);
+        }
+        return closes;
+    }
+
+    /** Candles that closed after the signal's: 0 when it is the latest close. */
+    static Integer signalAge(List<Candle> series, Long signalAt) {
+        if (signalAt == null) return null;
+        int age = 0;
+        for (int index = series.size() - 1; index >= 0 && series.get(index).getTimestamp() > signalAt; index--) age++;
+        return age;
     }
 
     private static MemberResult result(String symbol, MemberStatus status, LocalDate lastData, List<String> details) {
-        return new MemberResult(symbol, status, false, lastData, details, null, null, null, 0);
+        return new MemberResult(symbol, status, false, lastData, details, null, null, null, null, List.of(), 0);
     }
 
     /** Days of {@code rows} from {@code from} on and before {@code before} whose source the universe does not accept. */

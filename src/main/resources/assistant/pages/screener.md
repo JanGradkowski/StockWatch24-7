@@ -29,7 +29,8 @@ matching, the user creates a custom alert, which the page starts from the screen
   under the tabs; **{{msg:js.screener.rule.edit}}** opens it in the rule builder for this screen only.
 - **{{msg:screener.run}}**, with how many new screens are left today.
 - Results: "{{msg:js.screener.col.stock}}", "{{msg:js.screener.col.close}}", "{{msg:js.screener.col.change}}",
-  "{{msg:js.screener.col.outlook}}" (if prepared), "{{msg:js.screener.col.why}}"
+  "{{msg:js.screener.col.outlook}}" (if prepared), "{{msg:js.screener.col.signal}}" (when the rule last held),
+  "{{msg:js.screener.col.why}}"
   (the conditions that passed) and a row menu (open the stock,
   **{{msg:js.screener.action.addToList}}**, or create an alert for that one stock).
   Column headings sort the same results without running again. At most 100 matches are

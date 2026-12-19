@@ -4,6 +4,7 @@ import jakarta.annotation.PreDestroy;
 import org.example.stockwatch247.model.StockAsset;
 import org.example.stockwatch247.model.enums.TimeInterval;
 import org.example.stockwatch247.repository.StockAssetRepository;
+import org.example.stockwatch247.service.HomeStocksService;
 import org.example.stockwatch247.service.InfrastructureRecovery;
 import org.example.stockwatch247.service.chartindicator.ChartIndicatorCatalog;
 import org.example.stockwatch247.service.customalert.CustomAlertEvaluator;
@@ -199,6 +200,38 @@ public class ScreenRunExecutor {
         }
     }
 
+    /**
+     * PR G: computes a set that no run asked for (the nightly preset warm-up), unless it is current or being computed. A
+     * run that asks for it meanwhile waits for it, as for another run's. Returns whether this computed the set.
+     */
+    boolean warm(String universeKey, LocalDate dataDay, JsonNode definition, String cacheKey) {
+        Claimed set = new Claimed(UUID.randomUUID(), 0, null, dataDay, definition, cacheKey, universeKey);
+        if (!claimSet(set)) return false;
+        try {
+            compute(set);
+            return true;
+        } catch (Cancelled released) {
+            return false;
+        } catch (RuntimeException failure) {
+            if (InfrastructureRecovery.isDatabaseUnavailable(failure)) throw failure;
+            log.warn("Preset warm-up of {} for {} failed", universeKey, dataDay, failure);
+            fail(set, FAILED);
+            return false;
+        }
+    }
+
+    /** Runs a task on a screener thread, never on the shared scheduler; false when this server runs no screener work. */
+    boolean onScreenerThread(Runnable task) {
+        if (!enabled || !background) return false;
+        try {
+            pool.submit(task);
+            return true;
+        } catch (RuntimeException rejected) {
+            log.warn("Screener task not queued: {}", rejected.toString());
+            return false;
+        }
+    }
+
     private Optional<Claimed> claim(UUID id) {
         return jdbc.query("""
                 update screen_runs r set status = 'RUNNING', lease_owner = ?, lease_until = ?, started_at = coalesce(started_at, current_timestamp)
@@ -372,9 +405,20 @@ public class ScreenRunExecutor {
         row.put("conditionsMet", result.matchedConditions());
         row.put("totalConditions", result.totalConditions());
         row.set("conditions", finite(json.valueToTree(result.conditions())));
-        Long latest = latestSignal(result);
+        Long latest = ScreenEvaluator.latestSignal(result);
         if (latest == null) row.putNull("latestSignalAt");
         else row.put("latestSignalAt", latest);
+        // Plan §6.6, PR G: how many daily candles closed after the signal (0: on the latest close).
+        if (outcome.signalAge() == null) row.putNull("signalAge");
+        else row.put("signalAge", outcome.signalAge());
+        // PR G: the last 30 closes as the watchlist draws them, coloured by the move they show.
+        List<Double> closes = outcome.recentCloses();
+        String sparkline = HomeStocksService.sparkline(closes);
+        if (sparkline != null) {
+            ObjectNode spark = row.putObject("sparkline");
+            spark.put("path", sparkline);
+            spark.put("rising", closes.getLast() >= closes.getFirst());
+        }
         row.put("lastData", outcome.lastData() == null ? null : outcome.lastData().toString());
         return new Row(member.assetId(), member.symbol(), true, null, outcome.changePercent(), latest, result.matchedConditions(),
                 outlookScore, row);
@@ -405,21 +449,6 @@ public class ScreenRunExecutor {
 
     private static tools.jackson.databind.node.JsonNodeFactory json() {
         return tools.jackson.databind.node.JsonNodeFactory.instance;
-    }
-
-    /** When the newest of the passed conditions' signals happened (pattern detections and crossings carry it). */
-    static Long latestSignal(CustomAlertEvaluator.Result result) {
-        Long latest = null;
-        for (CustomAlertEvaluator.ConditionResult condition : result.conditions()) {
-            if (!condition.passed()) continue;
-            for (String key : List.of("detectedAt", "at")) {
-                if (condition.facts().get(key) instanceof Number number) {
-                    long at = number.longValue();
-                    if (latest == null || at > latest) latest = at;
-                }
-            }
-        }
-        return latest;
     }
 
     /** Replaces the set's rows and marks every run waiting for it done, all in one transaction, if the set is still ours. */
