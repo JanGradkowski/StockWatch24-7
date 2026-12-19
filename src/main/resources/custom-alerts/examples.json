@@ -1,0 +1,675 @@
+[
+  {
+    "id": "oversold-bounce",
+    "intervals": [
+      "DAILY"
+    ],
+    "triggerMode": "BECOMES_TRUE",
+    "side": "LONG",
+    "screenable": true,
+    "definition": {
+      "version": 1,
+      "match": "ALL",
+      "groups": [
+        {
+          "id": "g1",
+          "match": "ALL",
+          "conditions": [
+            {
+              "id": "c1",
+              "negate": false,
+              "kind": "VALUE",
+              "subject": {
+                "kind": "INDICATOR",
+                "type": "RSI",
+                "parameters": {
+                  "period": 14
+                },
+                "output": "value"
+              },
+              "operator": "BELOW",
+              "compare": {
+                "kind": "VALUE",
+                "value": 30
+              },
+              "window": {
+                "mode": "ANY",
+                "candles": 5
+              }
+            },
+            {
+              "id": "c2",
+              "negate": false,
+              "kind": "PATTERN",
+              "family": "CANDLESTICK",
+              "status": "CONFIRMED",
+              "direction": "BULLISH",
+              "patterns": [],
+              "window": {
+                "mode": "ANY",
+                "candles": 5
+              }
+            }
+          ]
+        }
+      ]
+    }
+  },
+  {
+    "id": "rsi-divergence",
+    "intervals": [
+      "DAILY"
+    ],
+    "triggerMode": "BECOMES_TRUE",
+    "side": "LONG",
+    "screenable": true,
+    "definition": {
+      "version": 1,
+      "match": "ALL",
+      "groups": [
+        {
+          "id": "g1",
+          "match": "ALL",
+          "conditions": [
+            {
+              "id": "c1",
+              "negate": false,
+              "kind": "DIVERGENCE",
+              "indicator": {
+                "kind": "INDICATOR",
+                "type": "RSI",
+                "parameters": {
+                  "period": 14
+                },
+                "output": "value"
+              },
+              "direction": "BULLISH",
+              "kinds": [
+                "REGULAR"
+              ],
+              "minCandles": 5,
+              "maxCandles": 60,
+              "swing": 5,
+              "zone": true,
+              "confirm": "TURN",
+              "confirmWithin": 10,
+              "window": {
+                "mode": "LATEST"
+              }
+            }
+          ]
+        }
+      ]
+    }
+  },
+  {
+    "id": "golden-cross",
+    "intervals": [
+      "DAILY"
+    ],
+    "triggerMode": "BECOMES_TRUE",
+    "side": null,
+    "screenable": true,
+    "definition": {
+      "version": 1,
+      "match": "ALL",
+      "groups": [
+        {
+          "id": "g1",
+          "match": "ALL",
+          "conditions": [
+            {
+              "id": "c1",
+              "negate": false,
+              "kind": "VALUE",
+              "subject": {
+                "kind": "INDICATOR",
+                "type": "EMA",
+                "parameters": {
+                  "period": 50
+                },
+                "output": "value"
+              },
+              "operator": "CROSSES_ABOVE",
+              "compare": {
+                "kind": "INDICATOR",
+                "type": "EMA",
+                "parameters": {
+                  "period": 200
+                },
+                "output": "value"
+              },
+              "window": {
+                "mode": "ANY",
+                "candles": 3
+              }
+            },
+            {
+              "id": "c2",
+              "negate": false,
+              "kind": "VALUE",
+              "subject": {
+                "kind": "INDICATOR",
+                "type": "RELATIVE_VOLUME",
+                "parameters": {
+                  "period": 20
+                },
+                "output": "value"
+              },
+              "operator": "ABOVE",
+              "compare": {
+                "kind": "VALUE",
+                "value": 1.5
+              },
+              "window": {
+                "mode": "LATEST"
+              }
+            }
+          ]
+        }
+      ]
+    }
+  },
+  {
+    "id": "insider-cluster",
+    "intervals": [
+      "DAILY"
+    ],
+    "triggerMode": "BECOMES_TRUE",
+    "side": null,
+    "screenable": false,
+    "definition": {
+      "version": 1,
+      "match": "ALL",
+      "groups": [
+        {
+          "id": "g1",
+          "match": "ALL",
+          "conditions": [
+            {
+              "id": "c1",
+              "negate": false,
+              "kind": "INSIDER",
+              "transaction": "PURCHASE",
+              "days": 30,
+              "minCount": 2,
+              "minTotal": 250000,
+              "roles": []
+            },
+            {
+              "id": "c2",
+              "negate": true,
+              "kind": "INSIDER",
+              "transaction": "SALE",
+              "days": 30,
+              "minCount": 1,
+              "roles": []
+            }
+          ]
+        }
+      ]
+    }
+  },
+  {
+    "id": "congress-trend",
+    "intervals": [
+      "DAILY"
+    ],
+    "triggerMode": "BECOMES_TRUE",
+    "side": null,
+    "screenable": false,
+    "definition": {
+      "version": 1,
+      "match": "ALL",
+      "groups": [
+        {
+          "id": "g1",
+          "match": "ALL",
+          "conditions": [
+            {
+              "id": "c1",
+              "negate": false,
+              "kind": "CONGRESS",
+              "transaction": "PURCHASE",
+              "days": 45,
+              "minCount": 1,
+              "chambers": []
+            },
+            {
+              "id": "c2",
+              "negate": false,
+              "kind": "VALUE",
+              "subject": {
+                "kind": "PRICE",
+                "field": "CLOSE"
+              },
+              "operator": "ABOVE",
+              "compare": {
+                "kind": "INDICATOR",
+                "type": "SMA",
+                "parameters": {
+                  "period": 200
+                },
+                "output": "value"
+              },
+              "window": {
+                "mode": "LATEST"
+              }
+            }
+          ]
+        }
+      ]
+    }
+  },
+  {
+    "id": "elliott-wave-three",
+    "intervals": [
+      "DAILY"
+    ],
+    "triggerMode": "BECOMES_TRUE",
+    "side": "LONG",
+    "screenable": true,
+    "definition": {
+      "version": 1,
+      "match": "ALL",
+      "groups": [
+        {
+          "id": "g1",
+          "match": "ALL",
+          "conditions": [
+            {
+              "id": "c1",
+              "negate": false,
+              "kind": "PATTERN",
+              "family": "ELLIOTT_WAVE",
+              "direction": "BULLISH",
+              "patterns": [
+                "WAVE_II_END"
+              ],
+              "window": {
+                "mode": "ANY",
+                "candles": 5
+              }
+            },
+            {
+              "id": "c2",
+              "negate": false,
+              "kind": "VALUE",
+              "subject": {
+                "kind": "INDICATOR",
+                "type": "MACD",
+                "parameters": {},
+                "output": "histogram"
+              },
+              "operator": "RISING",
+              "candles": 2,
+              "window": {
+                "mode": "LATEST"
+              }
+            }
+          ]
+        }
+      ]
+    }
+  },
+  {
+    "id": "breakout-volume",
+    "intervals": [
+      "DAILY"
+    ],
+    "triggerMode": "BECOMES_TRUE",
+    "side": "LONG",
+    "screenable": true,
+    "definition": {
+      "version": 1,
+      "match": "ALL",
+      "groups": [
+        {
+          "id": "g1",
+          "match": "ALL",
+          "conditions": [
+            {
+              "id": "c1",
+              "negate": false,
+              "kind": "VALUE",
+              "subject": {
+                "kind": "PRICE",
+                "field": "CLOSE"
+              },
+              "operator": "NEW_HIGH",
+              "candles": 20,
+              "window": {
+                "mode": "LATEST"
+              }
+            },
+            {
+              "id": "c2",
+              "negate": false,
+              "kind": "VALUE",
+              "subject": {
+                "kind": "INDICATOR",
+                "type": "RELATIVE_VOLUME",
+                "parameters": {
+                  "period": 20
+                },
+                "output": "value"
+              },
+              "operator": "ABOVE",
+              "compare": {
+                "kind": "VALUE",
+                "value": 2
+              },
+              "window": {
+                "mode": "LATEST"
+              }
+            }
+          ]
+        }
+      ]
+    }
+  },
+  {
+    "id": "harmonic-reversal",
+    "intervals": [
+      "DAILY"
+    ],
+    "triggerMode": "BECOMES_TRUE",
+    "side": "LONG",
+    "screenable": true,
+    "definition": {
+      "version": 1,
+      "match": "ALL",
+      "groups": [
+        {
+          "id": "g1",
+          "match": "ALL",
+          "conditions": [
+            {
+              "id": "c1",
+              "negate": false,
+              "kind": "PATTERN",
+              "family": "HARMONIC_FORMATION",
+              "direction": "BULLISH",
+              "patterns": [],
+              "stillValid": true,
+              "window": {
+                "mode": "ANY",
+                "candles": 3
+              }
+            },
+            {
+              "id": "c2",
+              "negate": false,
+              "kind": "VALUE",
+              "subject": {
+                "kind": "INDICATOR",
+                "type": "STOCHASTIC",
+                "parameters": {},
+                "output": "k"
+              },
+              "operator": "BELOW",
+              "compare": {
+                "kind": "VALUE",
+                "value": 20
+              },
+              "window": {
+                "mode": "ANY",
+                "candles": 3
+              }
+            }
+          ]
+        }
+      ]
+    }
+  },
+  {
+    "id": "uptrend-pullback",
+    "intervals": [
+      "DAILY"
+    ],
+    "triggerMode": "BECOMES_TRUE",
+    "side": null,
+    "screenable": false,
+    "definition": {
+      "version": 1,
+      "match": "ALL",
+      "groups": [
+        {
+          "id": "g1",
+          "match": "ALL",
+          "conditions": [
+            {
+              "id": "c1",
+              "negate": false,
+              "kind": "VALUE",
+              "subject": {
+                "kind": "PRICE",
+                "field": "CLOSE"
+              },
+              "operator": "ABOVE",
+              "compare": {
+                "kind": "INDICATOR",
+                "type": "SMA",
+                "parameters": {
+                  "period": 30,
+                  "timeframe": "1wk"
+                },
+                "output": "value"
+              },
+              "window": {
+                "mode": "LATEST"
+              }
+            },
+            {
+              "id": "c2",
+              "negate": false,
+              "kind": "VALUE",
+              "subject": {
+                "kind": "INDICATOR",
+                "type": "RSI",
+                "parameters": {
+                  "period": 14
+                },
+                "output": "value"
+              },
+              "operator": "CROSSES_ABOVE",
+              "compare": {
+                "kind": "VALUE",
+                "value": 40
+              },
+              "window": {
+                "mode": "ANY",
+                "candles": 2
+              }
+            }
+          ]
+        }
+      ]
+    }
+  },
+  {
+    "id": "oversold-recovery",
+    "intervals": [
+      "DAILY"
+    ],
+    "triggerMode": "BECOMES_TRUE",
+    "side": null,
+    "screenable": true,
+    "definition": {
+      "version": 1,
+      "match": "ALL",
+      "groups": [
+        {
+          "id": "g1",
+          "match": "THEN",
+          "span": 20,
+          "window": {
+            "mode": "ANY",
+            "candles": 3
+          },
+          "conditions": [
+            {
+              "id": "c1",
+              "negate": false,
+              "kind": "VALUE",
+              "subject": {
+                "kind": "INDICATOR",
+                "type": "RSI",
+                "parameters": {
+                  "period": 14
+                },
+                "output": "value"
+              },
+              "operator": "BELOW",
+              "compare": {
+                "kind": "VALUE",
+                "value": 30
+              },
+              "window": {
+                "mode": "LATEST"
+              },
+              "step": {
+                "candles": 5
+              }
+            },
+            {
+              "id": "c2",
+              "negate": false,
+              "kind": "VALUE",
+              "subject": {
+                "kind": "INDICATOR",
+                "type": "RSI",
+                "parameters": {
+                  "period": 14
+                },
+                "output": "value"
+              },
+              "operator": "ABOVE",
+              "compare": {
+                "kind": "VALUE",
+                "value": 30
+              },
+              "window": {
+                "mode": "LATEST"
+              },
+              "step": {
+                "candles": 1,
+                "within": 3
+              }
+            }
+          ]
+        },
+        {
+          "id": "g2",
+          "match": "ALL",
+          "conditions": [
+            {
+              "id": "c3",
+              "negate": false,
+              "kind": "PATTERN",
+              "family": "CANDLESTICK",
+              "status": "CONFIRMED",
+              "direction": "BULLISH",
+              "patterns": [],
+              "window": {
+                "mode": "ANY",
+                "candles": 3
+              }
+            }
+          ]
+        }
+      ]
+    }
+  },
+  {
+    "id": "oversold-recovery-then-candle",
+    "intervals": [
+      "DAILY"
+    ],
+    "triggerMode": "BECOMES_TRUE",
+    "side": null,
+    "screenable": true,
+    "definition": {
+      "version": 1,
+      "match": "ALL",
+      "groups": [
+        {
+          "id": "g1",
+          "match": "THEN",
+          "span": 25,
+          "window": {
+            "mode": "LATEST"
+          },
+          "conditions": [
+            {
+              "id": "c1",
+              "negate": false,
+              "kind": "VALUE",
+              "subject": {
+                "kind": "INDICATOR",
+                "type": "RSI",
+                "parameters": {
+                  "period": 14
+                },
+                "output": "value"
+              },
+              "operator": "BELOW",
+              "compare": {
+                "kind": "VALUE",
+                "value": 30
+              },
+              "window": {
+                "mode": "LATEST"
+              },
+              "step": {
+                "candles": 5
+              }
+            },
+            {
+              "id": "c2",
+              "negate": false,
+              "kind": "VALUE",
+              "subject": {
+                "kind": "INDICATOR",
+                "type": "RSI",
+                "parameters": {
+                  "period": 14
+                },
+                "output": "value"
+              },
+              "operator": "ABOVE",
+              "compare": {
+                "kind": "VALUE",
+                "value": 30
+              },
+              "window": {
+                "mode": "LATEST"
+              },
+              "step": {
+                "candles": 1,
+                "within": 3
+              }
+            },
+            {
+              "id": "c3",
+              "negate": false,
+              "kind": "PATTERN",
+              "family": "CANDLESTICK",
+              "status": "CONFIRMED",
+              "direction": "BULLISH",
+              "patterns": [],
+              "window": {
+                "mode": "ANY",
+                "candles": 1
+              },
+              "step": {
+                "candles": 1,
+                "within": 5
+              }
+            }
+          ]
+        }
+      ]
+    }
+  }
+]

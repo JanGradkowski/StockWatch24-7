@@ -4,6 +4,7 @@ const fs = require('node:fs');
 const { JSDOM } = require('jsdom');
 const { StockWatchI18n, createI18n } = require('./i18n-stub.cjs');
 const source = fs.readFileSync('src/main/resources/static/js/custom-alert-text.js', 'utf8');
+const EXAMPLES = JSON.parse(fs.readFileSync('src/main/resources/custom-alerts/examples.json', 'utf8'));
 
 const definitions = new Map([
   ['RSI', { type: 'RSI', shortName: 'RSI', inputs: [{ key: 'period', kind: 'INTEGER', defaultValue: 14 }, { key: 'upper', kind: 'DECIMAL', defaultValue: 70 },
@@ -17,6 +18,8 @@ function load() {
   const dom = new JSDOM('<body></body>', { runScripts: 'outside-only', url: 'https://stockwatch.test/custom-alerts' });
   dom.window.StockWatchI18n = StockWatchI18n;
   dom.window.eval(source);
+  // The examples arrive with the builder's catalog; these tests read the shared file the server sends.
+  dom.window.StockWatchCustomAlerts.useExamples(EXAMPLES);
   return { dom, text: dom.window.StockWatchCustomAlerts };
 }
 
@@ -252,5 +255,20 @@ test('a divergence reads in Polish with the glossary terms', () => {
   assert.equal(text.describe(divergence({ direction: 'ANY', confirm: 'NONE', window: { mode: 'ANY', candles: 5 } }), definitions),
     'Dywergencja RSI (14), wzrostowa lub spadkowa, w ostatnich 5 świecach (klasyczna; dołki lub szczyty w odstępie 5–60 świec; '
     + 'pierwszy dołek przy RSI 30 lub niżej, pierwszy szczyt przy RSI 70 lub wyżej; bez potwierdzenia)');
+  dom.window.close();
+});
+
+test('the examples come from the server catalog, with their trade plan sides', async () => {
+  const dom = new JSDOM('<body></body>', { runScripts: 'outside-only', url: 'https://stockwatch.test/custom-alerts' });
+  dom.window.StockWatchI18n = StockWatchI18n;
+  dom.window.fetch = async () => ({ ok: true, json: async () => ({ indicators: [], patterns: {}, examples: EXAMPLES }) });
+  dom.window.eval(source);
+  const text = dom.window.StockWatchCustomAlerts;
+  assert.equal(text.templates.length, 0, 'nothing before the catalog has loaded');
+  assert.equal(text.fromTemplate('oversold-bounce'), null);
+  await text.catalog();
+  assert.deepEqual(Array.from(text.templates, template => template.id), EXAMPLES.map(example => example.id));
+  assert.equal(text.fromTemplate('breakout-volume').exitPlan.side, 'LONG');
+  assert.equal(text.fromTemplate('insider-cluster').exitPlan, null);
   dom.window.close();
 });

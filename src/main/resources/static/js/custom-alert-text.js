@@ -106,6 +106,7 @@
         })
         .then(body => {
           body.byType = new Map(body.indicators.map(item => [item.type, item]));
+          useExamples(body.examples);
           return body;
         })
         .catch(error => { catalogRequest = null; throw error; });
@@ -759,80 +760,22 @@
     return box;
   }
 
-  const condition = (id, body) => Object.assign({ id, negate: false }, body);
-  const indicator = (type, parameters, output) => ({ kind: 'INDICATOR', type, parameters, output });
-  const value = v => ({ kind: 'VALUE', value: v });
-  const price = field => ({ kind: 'PRICE', field });
-  const rule = (...conditions) => ({ version: 1, match: 'ALL', groups: [{ id: 'g1', match: 'ALL', conditions }] });
-  const step = (condition, candles, within) => ({ ...condition, step: within ? { candles, within } : { candles } });
-  const oversold = id => condition(id, { kind: 'VALUE', subject: indicator('RSI', { period: 14 }, 'value'), operator: 'BELOW', compare: value(30),
-    window: { mode: 'LATEST' } });
-  const recovered = id => condition(id, { kind: 'VALUE', subject: indicator('RSI', { period: 14 }, 'value'), operator: 'ABOVE', compare: value(30),
-    window: { mode: 'LATEST' } });
-  const bullishDivergence = id => condition(id, { kind: 'DIVERGENCE', indicator: indicator('RSI', { period: 14 }, 'value'), direction: 'BULLISH',
-    kinds: ['REGULAR'], minCandles: 5, maxCandles: 60, swing: 5, zone: true, confirm: 'TURN', confirmWithin: 10, window: { mode: 'LATEST' } });
-  const bullishCandle = (id, candles) => condition(id, { kind: 'PATTERN', family: 'CANDLESTICK', status: 'CONFIRMED', direction: 'BULLISH',
-    patterns: [], window: { mode: 'ANY', candles } });
-
-  /** Starter rules. Educational examples, never recommendations. */
-  const templates = [
-    { id: 'oversold-bounce', intervals: ['DAILY'], triggerMode: 'BECOMES_TRUE', definition: rule(
-      condition('c1', { kind: 'VALUE', subject: indicator('RSI', { period: 14 }, 'value'), operator: 'BELOW', compare: value(30),
-        window: { mode: 'ANY', candles: 5 } }),
-      condition('c2', { kind: 'PATTERN', family: 'CANDLESTICK', status: 'CONFIRMED', direction: 'BULLISH', patterns: [],
-        window: { mode: 'ANY', candles: 5 } })) },
-    // Price makes a lower low from oversold while RSI makes a higher low, and a candle then closes above the second low's high.
-    { id: 'rsi-divergence', intervals: ['DAILY'], triggerMode: 'BECOMES_TRUE', definition: rule(bullishDivergence('c1')) },
-    { id: 'golden-cross', intervals: ['DAILY'], triggerMode: 'BECOMES_TRUE', definition: rule(
-      condition('c1', { kind: 'VALUE', subject: indicator('EMA', { period: 50 }, 'value'), operator: 'CROSSES_ABOVE',
-        compare: indicator('EMA', { period: 200 }, 'value'), window: { mode: 'ANY', candles: 3 } }),
-      condition('c2', { kind: 'VALUE', subject: indicator('RELATIVE_VOLUME', { period: 20 }, 'value'), operator: 'ABOVE', compare: value(1.5),
-        window: { mode: 'LATEST' } })) },
-    { id: 'insider-cluster', intervals: ['DAILY'], triggerMode: 'BECOMES_TRUE', definition: rule(
-      condition('c1', { kind: 'INSIDER', transaction: 'PURCHASE', days: 30, minCount: 2, minTotal: 250000, roles: [] }),
-      condition('c2', { kind: 'INSIDER', negate: true, transaction: 'SALE', days: 30, minCount: 1, roles: [] })) },
-    { id: 'congress-trend', intervals: ['DAILY'], triggerMode: 'BECOMES_TRUE', definition: rule(
-      condition('c1', { kind: 'CONGRESS', transaction: 'PURCHASE', days: 45, minCount: 1, chambers: [] }),
-      condition('c2', { kind: 'VALUE', subject: price('CLOSE'), operator: 'ABOVE', compare: indicator('SMA', { period: 200 }, 'value'),
-        window: { mode: 'LATEST' } })) },
-    { id: 'elliott-wave-three', intervals: ['DAILY'], triggerMode: 'BECOMES_TRUE', definition: rule(
-      condition('c1', { kind: 'PATTERN', family: 'ELLIOTT_WAVE', direction: 'BULLISH', patterns: ['WAVE_II_END'],
-        window: { mode: 'ANY', candles: 5 } }),
-      condition('c2', { kind: 'VALUE', subject: indicator('MACD', {}, 'histogram'), operator: 'RISING', candles: 2,
-        window: { mode: 'LATEST' } })) },
-    { id: 'breakout-volume', intervals: ['DAILY'], triggerMode: 'BECOMES_TRUE', definition: rule(
-      condition('c1', { kind: 'VALUE', subject: price('CLOSE'), operator: 'NEW_HIGH', candles: 20, window: { mode: 'LATEST' } }),
-      condition('c2', { kind: 'VALUE', subject: indicator('RELATIVE_VOLUME', { period: 20 }, 'value'), operator: 'ABOVE', compare: value(2),
-        window: { mode: 'LATEST' } })) },
-    { id: 'harmonic-reversal', intervals: ['DAILY'], triggerMode: 'BECOMES_TRUE', definition: rule(
-      condition('c1', { kind: 'PATTERN', family: 'HARMONIC_FORMATION', direction: 'BULLISH', patterns: [], stillValid: true,
-        window: { mode: 'ANY', candles: 3 } }),
-      condition('c2', { kind: 'VALUE', subject: indicator('STOCHASTIC', {}, 'k'), operator: 'BELOW', compare: value(20),
-        window: { mode: 'ANY', candles: 3 } })) },
-    { id: 'uptrend-pullback', intervals: ['DAILY'], triggerMode: 'BECOMES_TRUE', definition: rule(
-      condition('c1', { kind: 'VALUE', subject: price('CLOSE'), operator: 'ABOVE',
-        compare: indicator('SMA', { period: 30, timeframe: '1wk' }, 'value'), window: { mode: 'LATEST' } }),
-      condition('c2', { kind: 'VALUE', subject: indicator('RSI', { period: 14 }, 'value'), operator: 'CROSSES_ABOVE', compare: value(40),
-        window: { mode: 'ANY', candles: 2 } })) },
-    // The same idea with the candle around the recovery (its own group) or after it (the last step).
-    { id: 'oversold-recovery', intervals: ['DAILY'], triggerMode: 'BECOMES_TRUE', definition: { version: 1, match: 'ALL', groups: [
-      { id: 'g1', match: 'THEN', span: 20, window: { mode: 'ANY', candles: 3 }, conditions: [step(oversold('c1'), 5), step(recovered('c2'), 1, 3)] },
-      { id: 'g2', match: 'ALL', conditions: [bullishCandle('c3', 3)] }] } },
-    { id: 'oversold-recovery-then-candle', intervals: ['DAILY'], triggerMode: 'BECOMES_TRUE', definition: { version: 1, match: 'ALL', groups: [
-      { id: 'g1', match: 'THEN', span: 25, window: { mode: 'LATEST' }, conditions: [step(oversold('c1'), 5), step(recovered('c2'), 1, 3),
-        step(bullishCandle('c3', 1), 1, 5)] }] } }
-  ];
-
   /**
-   * Templates that look for a move in one direction start with a trade plan on that side: a stop 2 × ATR away and no
-   * target (the trade closes at the end of the follow-up window). The user can switch it off.
+   * Starter rules, from the shared example catalog (custom-alerts/examples.json, served with the builder's catalog):
+   * educational examples, never recommendations. Empty until {@link catalog} has loaded; {@link useExamples} fills it.
+   * An example with a side starts with a trade plan on that side: a stop 2 × ATR away and no target (the trade closes
+   * at the end of the follow-up window). The user can switch it off.
    */
-  const TEMPLATE_SIDES = { 'oversold-bounce': 'LONG', 'rsi-divergence': 'LONG', 'elliott-wave-three': 'LONG', 'harmonic-reversal': 'LONG', 'breakout-volume': 'LONG' };
+  const templates = [];
+
+  function useExamples(examples) {
+    templates.splice(0, templates.length, ...(examples || []).map(example => ({ ...example, intervals: [...example.intervals] })));
+  }
 
   function fromTemplate(id) {
     const template = templates.find(item => item.id === id);
     if (!template) return null;
-    const side = TEMPLATE_SIDES[id];
+    const side = template.side;
     return {
       name: i18n.t(`ca.template.${id}.name`), description: i18n.t(`ca.template.${id}.text`), intervals: [...template.intervals],
       triggerMode: template.triggerMode, definition: JSON.parse(JSON.stringify(template.definition)),
@@ -912,7 +855,7 @@
   window.StockWatchCustomAlerts = Object.freeze({
     catalog, describe, describeStep, stepCandles, divergenceZones, defaultSpan, progressText, stateLabel, summary, chips, chip, operandLabel, patternName, patternTerm, indicatorName, indicatorShort,
     inputLabel, outputLabel, choiceLabel, intervalLabel, intervalsLabel, number, money, signed, date, dateTime, relativeDay, icon, conditionIcon,
-    menu, toggleSwitch, askButton, templates, fromTemplate, element, shortcuts, escapeClears, modalOpen,
+    menu, toggleSwitch, askButton, templates, useExamples, fromTemplate, element, shortcuts, escapeClears, modalOpen,
     defaultPlan, expectedMove, suggestedSide, planSentence, planLabel
   });
 })();
