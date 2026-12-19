@@ -83,7 +83,14 @@ public class ScreenEvaluator {
         /** It already has a newer candle, so the screen's day has no pattern scan any more. */
         NEWER_DATA,
         /** A condition or an indicator could not be worked out. */
-        UNAVAILABLE
+        UNAVAILABLE,
+        /**
+         * A weekly indicator reads stored weekly candles that end before the screen day's week (plan §1.4): its value
+         * would be a week old.
+         */
+        WEEKLY_OUTDATED,
+        /** As {@link #WEEKLY_OUTDATED}, for monthly candles and the screen day's month. */
+        MONTHLY_OUTDATED
     }
 
     /**
@@ -197,6 +204,9 @@ public class ScreenEvaluator {
         if (misses > 0) return result(symbol, MemberStatus.NOT_PREPARED, lastData, List.copyOf(data.notPreparedFamilies()));
         List<String> external = reads.failingExternalRows(series.getFirst().getTimestamp());
         if (!external.isEmpty()) return result(symbol, MemberStatus.SOURCE, lastData, external);
+        // The not-checked list shows the newest weekly or monthly candle: the daily ones are current.
+        MemberReads.Outdated outdated = reads.outdatedPeriods(run.dataDay());
+        if (outdated != null) return result(symbol, outdated.status(), outdated.newest(), List.of());
         List<String> unavailable = new ArrayList<>(data.failedIndicators());
         for (CustomAlertEvaluator.ConditionResult condition : evaluated.conditions()) {
             if (Boolean.TRUE.equals(condition.facts().get("unavailable"))) unavailable.add(condition.id());
@@ -330,6 +340,39 @@ public class ScreenEvaluator {
         public CustomAlertEvaluator.OutlookFact outlook() {
             return outlook;
         }
+
+        /**
+         * Whether a weekly or monthly series read ends before the period of {@code day}. A higher timeframe's value on a
+         * daily candle is the one of the period before the candle's (the candle's own is still forming), and which period
+         * that is comes from where the stored periods begin: without the day's own week, the value would be the week
+         * before last. Null when every weekly and monthly series read reaches {@code day}'s period; a weekly series that
+         * falls short is named before a monthly one.
+         */
+        Outdated outdatedPeriods(LocalDate day) {
+            Outdated outdated = null;
+            for (Map.Entry<String, Long> read : readUpTo.entrySet()) {
+                String interval = read.getKey().substring(read.getKey().indexOf('|') + 1);
+                LocalDate start = switch (interval) {
+                    case "1wk" -> day.with(java.time.temporal.TemporalAdjusters.previousOrSame(java.time.DayOfWeek.MONDAY));
+                    case "1mo" -> day.withDayOfMonth(1);
+                    default -> null;
+                };
+                if (start == null) continue;
+                Long newest = null;
+                for (Candle row : run.stored.getOrDefault(read.getKey(), List.of())) {
+                    if (row.getTimestamp() > read.getValue()) break;
+                    newest = row.getTimestamp();
+                }
+                if (newest != null && newest >= start.atStartOfDay(java.time.ZoneOffset.UTC).toEpochSecond()) continue;
+                LocalDate newestDay = newest == null ? null : ScreenDataDay.dayOf(newest);
+                if ("1wk".equals(interval)) return new Outdated(MemberStatus.WEEKLY_OUTDATED, newestDay);
+                outdated = new Outdated(MemberStatus.MONTHLY_OUTDATED, newestDay);
+            }
+            return outdated;
+        }
+
+        /** A weekly or monthly series that ends too early, and the day its newest candle begins (null: none stored). */
+        record Outdated(MemberStatus status, LocalDate newest) { }
 
         /** Failing rows among those read, from the member's first candle on: "SYMBOL interval date". */
         List<String> failingExternalRows(long from) {
