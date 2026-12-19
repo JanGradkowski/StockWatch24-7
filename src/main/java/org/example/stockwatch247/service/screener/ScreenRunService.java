@@ -65,6 +65,7 @@ public class ScreenRunService {
     private final ScreenUniverses universes;
     private final ChartIndicatorCatalog catalog;
     private final ScreenPresets presets;
+    private final SavedScreenService saved;
     private final TrackedInstrumentGuard tracked;
     private final ScreenRunExecutor executor;
     private final ObjectMapper json;
@@ -76,7 +77,7 @@ public class ScreenRunService {
     private final int maxQueued;
 
     public ScreenRunService(JdbcTemplate jdbc, ScreenUniverses universes, ChartIndicatorCatalog catalog, ScreenPresets presets,
-                            TrackedInstrumentGuard tracked, ScreenRunExecutor executor, ObjectMapper json,
+                            SavedScreenService saved, TrackedInstrumentGuard tracked, ScreenRunExecutor executor, ObjectMapper json,
                             ObjectProvider<BuildProperties> build,
                             @Value("${screener.enabled:false}") boolean enabled,
                             @Value("${screener.computed-runs-per-day:30}") int computedPerDay,
@@ -87,6 +88,7 @@ public class ScreenRunService {
         this.universes = universes;
         this.catalog = catalog;
         this.presets = presets;
+        this.saved = saved;
         this.tracked = tracked;
         this.executor = executor;
         this.json = json;
@@ -108,7 +110,9 @@ public class ScreenRunService {
 
     public record UniverseRequest(String kind, Long watchlistId, String id) { }
 
-    public record StartRequest(UniverseRequest universe, String interval, String sort, JsonNode definition, String presetId) { }
+    /** {@code savedScreenId}: the account's saved screen this run comes from, if any (PR D). */
+    public record StartRequest(UniverseRequest universe, String interval, String sort, JsonNode definition, String presetId,
+                               Long savedScreenId) { }
 
     public record Progress(int done, int total) { }
 
@@ -123,7 +127,8 @@ public class ScreenRunService {
     public record RunView(UUID id, String status, boolean computed, Progress progress, Integer queueAhead, Integer pollAfterMs,
                           LocalDate dataDay, String settings, String sort, String presetId, UniverseView universe, Integer checked,
                           Integer matched, Integer listed, Integer newerData, Integer preparing, NotChecked notChecked,
-                          int page, int pages, List<Map<String, Object>> rows, String error, boolean expired, JsonNode definition) {
+                          int page, int pages, List<Map<String, Object>> rows, String error, boolean expired, JsonNode definition,
+                          Long savedScreenId) {
         public boolean finished() {
             return !"QUEUED".equals(status) && !"RUNNING".equals(status);
         }
@@ -132,7 +137,7 @@ public class ScreenRunService {
     public record NotCheckedPage(int page, int pages, int total, List<Map<String, Object>> rows) { }
 
     public record RecentRun(UUID id, String status, OffsetDateTime createdAt, UniverseView universe, LocalDate dataDay, String presetId,
-                            String sort, Integer matched, Integer checked, JsonNode definition) { }
+                            String sort, Integer matched, Integer checked, JsonNode definition, String savedName) { }
 
     public record Quota(int computedLeft, int runsLeft, OffsetDateTime resetsAt) { }
 
@@ -233,12 +238,13 @@ public class ScreenRunService {
             }
         }
 
+        Long savedScreenId = saved.markRun(user, request.savedScreenId());
         UUID id = UUID.randomUUID();
         jdbc.update("""
-                insert into screen_runs (id, user_id, universe_kind, universe_key, watchlist_id, interval, data_day, definition, preset_id,
-                                         sort, cache_key, status, computed, free_rerun, finished_at)
-                values (?, ?, 'WATCHLIST', ?, ?, 'DAILY', ?, ?::jsonb, ?, ?, ?, ?, ?, ?, ?)
-                """, id, user.getId(), universeKey, list.id(), dataDay, rule.canonicalJson(), presetId, sort, cacheKey,
+                insert into screen_runs (id, user_id, saved_screen_id, universe_kind, universe_key, watchlist_id, interval, data_day,
+                                         definition, preset_id, sort, cache_key, status, computed, free_rerun, finished_at)
+                values (?, ?, ?, 'WATCHLIST', ?, ?, 'DAILY', ?, ?::jsonb, ?, ?, ?, ?, ?, ?, ?)
+                """, id, user.getId(), savedScreenId, universeKey, list.id(), dataDay, rule.canonicalJson(), presetId, sort, cacheKey,
                 reusable ? "DONE" : "QUEUED", computed, freeRerun, reusable ? Timestamp.from(Instant.now()) : null);
         if (reusable) {
             keep(cacheKey);
@@ -323,17 +329,17 @@ public class ScreenRunService {
 
     private record RunRow(UUID id, long userId, String status, boolean computed, int done, int total, LocalDate dataDay, String sort,
                           String presetId, String universeKind, Long watchlistId, String cacheKey, String error, Instant createdAt,
-                          JsonNode definition) { }
+                          JsonNode definition, Long savedScreenId) { }
 
     private Optional<RunRow> run(long userId, UUID id) {
         return jdbc.query("""
                 select id, user_id, status, computed, progress_done, progress_total, data_day, sort, preset_id, universe_kind,
-                       watchlist_id, cache_key, error, created_at, definition::text
+                       watchlist_id, cache_key, error, created_at, definition::text, saved_screen_id
                 from screen_runs where id = ? and user_id = ?
                 """, (row, index) -> new RunRow(row.getObject(1, UUID.class), row.getLong(2), row.getString(3), row.getBoolean(4),
                 row.getInt(5), row.getInt(6), row.getObject(7, LocalDate.class), row.getString(8), row.getString(9), row.getString(10),
                 (Long) row.getObject(11), row.getString(12), row.getString(13), row.getTimestamp(14).toInstant(),
-                json.readTree(row.getString(15))), id, userId).stream().findFirst();
+                json.readTree(row.getString(15)), (Long) row.getObject(16)), id, userId).stream().findFirst();
     }
 
     private RunRow owned(User user, UUID id) {
@@ -357,7 +363,8 @@ public class ScreenRunService {
             Integer poll = active ? pollAfter(run.createdAt()) : null;
             String error = run.error() == null ? null : ServerMessages.translate(run.error());
             return new RunView(id, run.status(), run.computed(), progress, queueAhead, poll, run.dataDay(), "FACTORY", run.sort(),
-                    run.presetId(), universe, null, null, null, null, null, null, 0, 0, List.of(), error, false, run.definition());
+                    run.presetId(), universe, null, null, null, null, null, null, 0, 0, List.of(), error, false, run.definition(),
+                    run.savedScreenId());
         }
         Map<String, Object> set = jdbc.queryForList("""
                 select member_count, checked_count, matched_count, not_checked_count, preparing_count, newer_count
@@ -365,7 +372,7 @@ public class ScreenRunService {
                 """, run.cacheKey()).stream().findFirst().orElse(null);
         if (set == null) {
             return new RunView(id, run.status(), run.computed(), progress, null, null, run.dataDay(), "FACTORY", run.sort(), run.presetId(),
-                    universe, null, null, null, null, null, null, 0, 0, List.of(), null, true, run.definition());
+                    universe, null, null, null, null, null, null, 0, 0, List.of(), null, true, run.definition(), run.savedScreenId());
         }
         int matched = number(set, "matched_count");
         int listed = Math.min(matched, LISTED);
@@ -378,7 +385,7 @@ public class ScreenRunService {
         return new RunView(id, run.status(), run.computed(), new Progress(run.total(), run.total()), null, null, run.dataDay(), "FACTORY",
                 run.sort(), run.presetId(), sized, number(set, "checked_count"), matched, listed, number(set, "newer_count"),
                 number(set, "preparing_count"), new NotChecked(number(set, "not_checked_count"), byReason), page, pages,
-                listedRows(user, run.cacheKey(), run.sort(), page, listed), null, false, run.definition());
+                listedRows(user, run.cacheKey(), run.sort(), page, listed), null, false, run.definition(), run.savedScreenId());
     }
 
     private static int number(Map<String, Object> row, String column) {
@@ -551,9 +558,10 @@ public class ScreenRunService {
         return jdbc.query("""
                 select * from (
                     select distinct on (r.cache_key) r.id, r.status, r.created_at, r.universe_kind, r.watchlist_id, w.name, r.data_day,
-                           r.preset_id, r.sort, s.matched_count, s.checked_count, r.definition::text
+                           r.preset_id, r.sort, s.matched_count, s.checked_count, r.definition::text, ss.name saved_name
                     from screen_runs r
                     left join watchlists w on w.id = r.watchlist_id
+                    left join saved_screens ss on ss.id = r.saved_screen_id
                     left join screen_result_sets s on s.cache_key = r.cache_key and r.status = 'DONE'
                     where r.user_id = ? and r.created_at > current_timestamp - interval '7 days'
                     order by r.cache_key, r.created_at desc
@@ -561,6 +569,6 @@ public class ScreenRunService {
                 """, (row, index) -> new RecentRun(row.getObject(1, UUID.class), row.getString(2),
                 row.getObject(3, OffsetDateTime.class), new UniverseView(row.getString(4), row.getObject(5), row.getString(6), 0),
                 row.getObject(7, LocalDate.class), row.getString(8), row.getString(9), (Integer) row.getObject(10),
-                (Integer) row.getObject(11), json.readTree(row.getString(12))), user.getId());
+                (Integer) row.getObject(11), json.readTree(row.getString(12)), row.getString(13)), user.getId());
     }
 }

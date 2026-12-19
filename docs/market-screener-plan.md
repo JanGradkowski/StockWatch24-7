@@ -891,6 +891,31 @@ After B2, C and F: screenshots light, dark, phone; then the design critique loop
 
 Preset cards use the existing note "Examples to learn from and adjust, not recommendations." (`js.ca.templates.note`).
 
+#### D as built (2026-12-18)
+
+- **Paths.** The API lives under `/api/screens/saved`, not `/api/screens`, so it can't be confused with
+  `/api/screens/runs` and `/api/screens/catalog`:
+  - `GET` lists the account's screens, pinned first, then the most recently changed, with `max` (25);
+  - `GET /{id}` reads one screen;
+  - `POST` saves one (201);
+  - `PUT /{id}` renames one;
+  - `PUT /{id}/pinned` pins or unpins one (pinning doesn't count as a change);
+  - `DELETE /{id}` deletes one (204).
+
+  They count in the `screen-read` bucket. Another account's screen answers 404.
+- **What is saved.** A screen is saved from a run's results ("Save screen…"), with the run's list, canonical rule,
+  example id and sort. The rule is checked as a run checks it, so a saved screen always runs.
+- **Running one.** A run takes `savedScreenId`. The screen must belong to the account (404 otherwise); the run stores
+  the link and sets the screen's `last_run_at`. Re-sorts keep the link, and Recent shows the screen's name.
+- **A deleted list** leaves the screen in place, without a list. Its card is disabled and says so; it can still be
+  renamed or deleted.
+- **Page.** A fourth rule tab, "Saved", has cards like the examples. Choosing a card picks its list as well as its
+  rule. Each card has a menu: Pin, Rename…, Delete…. `/screener/saved/{id}` opens the tab on that screen without
+  running it.
+- **Export.** The account export has a `savedScreens` section.
+- **Found on the way:** the Recent menu never showed, because the page read `GET /api/screens/runs` as a bare array.
+  It was fixed on B2 (#119).
+
 **Assistant prompt budget.** Shared knowledge files go into every page's prompt (`AssistantKnowledge.java:49`: system,
 site map, custom alert reference and recipes), capped by `AssistantKnowledgeTest.java:41` at 65,000 characters; the
 Polish custom-alert page is about 64.3 k (project notes). The catalog PR changes no shared text; the screener gets its

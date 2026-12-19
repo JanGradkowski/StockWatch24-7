@@ -15,7 +15,7 @@
 </head>
 <body class="ui-refresh">
 <div th:replace="~{fragments/navbar :: navbar}"></div>
-<main class="dashboard-container sc-page" data-screener th:attr="data-watchlist=${selectedWatchlist},data-run=${openedRun}">
+<main class="dashboard-container sc-page" data-screener th:attr="data-watchlist=${selectedWatchlist},data-run=${openedRun},data-saved=${openedSaved}">
   <header class="sc-header">
     <div class="sc-title">
       <h1 th:text="#{screener.heading}">Screener</h1>
@@ -49,6 +49,7 @@
             <button type="button" role="tab" id="sc-tab-presets" aria-controls="sc-panel-presets" aria-selected="true" data-sc-tab="presets" th:text="#{screener.tab.presets}">Examples</button>
             <button type="button" role="tab" id="sc-tab-quick" aria-controls="sc-panel-quick" aria-selected="false" tabindex="-1" data-sc-tab="quick" th:text="#{screener.tab.quick}">Quick filter</button>
             <button type="button" role="tab" id="sc-tab-alert" aria-controls="sc-panel-alert" aria-selected="false" tabindex="-1" data-sc-tab="alert" th:text="#{screener.tab.alert}">Rule of my alert</button>
+            <button type="button" role="tab" id="sc-tab-saved" aria-controls="sc-panel-saved" aria-selected="false" tabindex="-1" data-sc-tab="saved" th:text="#{screener.tab.saved}">Saved</button>
           </div>
 
           <div id="sc-panel-presets" class="sc-panel" role="tabpanel" aria-labelledby="sc-tab-presets" data-sc-panel="presets">
@@ -96,6 +97,12 @@
             <p class="sc-note" data-sc-alert-note></p>
             <p class="sc-note"><span th:text="#{screener.alert.builderHint}">Need another rule? Build it as a custom alert, then pick it here.</span>
               <a th:href="@{/custom-alerts/new}" th:text="#{screener.alert.builderLink}">Open the rule builder</a></p>
+          </div>
+
+          <!-- Saved screens (plan §7, PR D): choosing one picks its list and rule; Run screen runs it. -->
+          <div id="sc-panel-saved" class="sc-panel" role="tabpanel" aria-labelledby="sc-tab-saved" data-sc-panel="saved" hidden>
+            <p class="sc-note" data-sc-saved-note></p>
+            <div class="sc-presets sc-saved" role="radiogroup" th:aria-label="#{screener.tab.saved}" aria-label="Saved" data-sc-saved></div>
           </div>
 
           <div class="sc-rule" data-sc-rule aria-live="off"></div>

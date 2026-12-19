@@ -4,6 +4,7 @@ import org.example.stockwatch247.i18n.ServerMessages;
 import org.example.stockwatch247.model.User;
 import org.example.stockwatch247.repository.UserRepository;
 import org.example.stockwatch247.security.CurrentAccount;
+import org.example.stockwatch247.service.screener.SavedScreenService;
 import org.example.stockwatch247.service.screener.ScreenActionsService;
 import org.example.stockwatch247.service.screener.ScreenRefusedException;
 import org.example.stockwatch247.service.screener.ScreenRules;
@@ -11,10 +12,12 @@ import org.example.stockwatch247.service.screener.ScreenRunService;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
+import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
@@ -37,17 +40,23 @@ import java.util.UUID;
 public class ScreenApiController {
     private final ScreenRunService runs;
     private final ScreenActionsService actions;
+    private final SavedScreenService saved;
     private final UserRepository users;
 
-    public ScreenApiController(ScreenRunService runs, ScreenActionsService actions, UserRepository users) {
+    public ScreenApiController(ScreenRunService runs, ScreenActionsService actions, SavedScreenService saved, UserRepository users) {
         this.runs = runs;
         this.actions = actions;
+        this.saved = saved;
         this.users = users;
     }
 
     public record SortRequest(String sort) { }
 
     public record ListRequest(String name) { }
+
+    public record RenameRequest(String name) { }
+
+    public record PinRequest(boolean pinned) { }
 
     @GetMapping("/catalog")
     public ScreenRunService.CatalogView catalog(Principal principal) {
@@ -105,6 +114,44 @@ public class ScreenApiController {
                                                                        Principal principal) {
         User user = user(principal);
         return ResponseEntity.status(HttpStatus.CREATED).body(actions.createList(user, runId(id), request == null ? null : request.name()));
+    }
+
+    // ------------------------------------------------------------------ saved screens (PR D)
+
+    @GetMapping("/saved")
+    public Map<String, Object> saved(Principal principal) {
+        return Map.of("screens", saved.list(user(principal)), "max", SavedScreenService.MAX_PER_ACCOUNT);
+    }
+
+    @GetMapping("/saved/{id}")
+    public SavedScreenService.SavedScreen savedScreen(@PathVariable long id, Principal principal) {
+        User user = user(principal);
+        return saved.get(user, id);
+    }
+
+    @PostMapping(value = "/saved", consumes = MediaType.APPLICATION_JSON_VALUE)
+    public ResponseEntity<SavedScreenService.SavedScreen> save(@RequestBody SavedScreenService.SaveRequest request, Principal principal) {
+        User user = user(principal);
+        return ResponseEntity.status(HttpStatus.CREATED).body(saved.create(user, request));
+    }
+
+    @PutMapping(value = "/saved/{id}", consumes = MediaType.APPLICATION_JSON_VALUE)
+    public SavedScreenService.SavedScreen rename(@PathVariable long id, @RequestBody RenameRequest request, Principal principal) {
+        User user = user(principal);
+        return saved.rename(user, id, request == null ? null : request.name());
+    }
+
+    @PutMapping(value = "/saved/{id}/pinned", consumes = MediaType.APPLICATION_JSON_VALUE)
+    public SavedScreenService.SavedScreen pin(@PathVariable long id, @RequestBody PinRequest request, Principal principal) {
+        User user = user(principal);
+        return saved.pin(user, id, request != null && request.pinned());
+    }
+
+    @DeleteMapping("/saved/{id}")
+    public ResponseEntity<Void> deleteSaved(@PathVariable long id, Principal principal) {
+        User user = user(principal);
+        saved.delete(user, id);
+        return ResponseEntity.noContent().build();
     }
 
     @ExceptionHandler(ScreenRules.UnsupportedConditionsException.class)

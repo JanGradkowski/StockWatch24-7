@@ -21,14 +21,16 @@
     progress: $('[data-sc-progress]'), progressBar: $('[data-sc-progress-bar]'), progressText: $('[data-sc-progress-text]'), cancel: $('[data-sc-cancel]'),
     notices: $('[data-sc-notices]'), summary: $('[data-sc-summary]'), actions: $('[data-sc-actions]'), table: $('[data-sc-table]'), pager: $('[data-sc-pager]'),
     notChecked: $('[data-sc-not-checked]'), notCheckedSummary: $('[data-sc-not-checked-summary]'), notCheckedBody: $('[data-sc-not-checked-body]'),
-    recentSlot: $('[data-sc-recent-slot]')
+    recentSlot: $('[data-sc-recent-slot]'), saved: $('[data-sc-saved]'), savedNote: $('[data-sc-saved-note]')
   };
 
   const state = {
     catalog: null, definitions: null, alerts: null, tab: 'presets', presetId: null, alertId: null,
     run: null, page: 0, poll: null, statusAt: 0, pendingStatus: null, statusTimer: null, notCheckedPage: -1,
     // The alert a run screened by, by run id: a new alert or list made from it starts with that name.
-    names: {}
+    names: {},
+    // Saved screens (PR D): null until loaded; the chosen one; runs saved from this page, by run id.
+    saved: null, savedMax: 25, savedId: null, savedFromRun: {}
   };
   const phone = window.matchMedia('(max-width: 639px)');
 
@@ -153,6 +155,10 @@
     });
     nodes.panels.forEach(panel => { panel.hidden = panel.dataset.scPanel !== tab; });
     if (tab === 'alert') loadAlerts();
+    if (tab === 'saved') {
+      if (state.saved) renderSaved();
+      else loadSaved();
+    }
     renderRule();
   }
 
@@ -294,6 +300,10 @@
   function currentDefinition() {
     if (state.tab === 'presets') return state.catalog?.presets.find(preset => preset.id === state.presetId)?.definition || null;
     if (state.tab === 'quick') return quickDefinition();
+    if (state.tab === 'saved') {
+      const screen = savedScreen();
+      return screen && runnable(screen) ? screen.definition : null;
+    }
     return state.alerts?.find(alert => String(alert.id) === state.alertId)?.definition || null;
   }
 
@@ -303,6 +313,7 @@
       return preset ? presetName(preset) : '';
     }
     if (state.tab === 'quick') return i18n.t('screener.tab.quick');
+    if (state.tab === 'saved') return savedScreen()?.name || '';
     return state.alerts?.find(alert => String(alert.id) === state.alertId)?.name || '';
   }
 
@@ -361,13 +372,17 @@
     updateRunButton();
     nodes.status.replaceChildren();
     announce(i18n.t('screener.status.starting'), true);
+    // A saved screen runs in its own sort, and is linked to the run while its own list is the one screened.
+    const saved = state.tab === 'saved' ? savedScreen() : null;
     try {
       const { body } = await api('/api/screens/runs', { method: 'POST', body: JSON.stringify({
-        universe: { kind: 'WATCHLIST', watchlistId: list.id }, interval: 'DAILY', sort: state.run?.sort || null, definition,
-        presetId: state.tab === 'presets' ? state.presetId : null
+        universe: { kind: 'WATCHLIST', watchlistId: list.id }, interval: 'DAILY', sort: saved?.sort || state.run?.sort || null, definition,
+        presetId: state.tab === 'presets' ? state.presetId : saved?.presetId || null,
+        savedScreenId: saved && saved.watchlistId === list.id ? saved.id : null
       }) });
       state.page = 0;
-      if (state.tab === 'alert') state.names[body.id] = currentRuleName();
+      if (state.tab === 'alert' || saved) state.names[body.id] = currentRuleName();
+      if (saved) loadSaved();
       showRun(body, true);
       refreshCatalogQuota();
       refreshRecent();
@@ -636,14 +651,24 @@
   }
 
   function renderActions(run) {
-    if (!(run.listed > 0) || !run.definition) return;
-    const alert = el('button', 'btn-secondary sc-action', i18n.t('screener.actions.alert'));
-    alert.type = 'button';
-    alert.addEventListener('click', () => alertDialog(run, alert));
-    const list = el('button', 'btn-secondary sc-action', i18n.t('screener.actions.list'));
-    list.type = 'button';
-    list.addEventListener('click', () => listDialog(run, list));
-    nodes.actions.append(alert, list);
+    if (!run.definition) return;
+    const button = (label, open) => {
+      const node = el('button', 'btn-secondary sc-action', label);
+      node.type = 'button';
+      node.addEventListener('click', () => open(node));
+      return node;
+    };
+    const buttons = [];
+    if (run.listed > 0) {
+      buttons.push(button(i18n.t('screener.actions.alert'), opener => alertDialog(run, opener)),
+        button(i18n.t('screener.actions.list'), opener => listDialog(run, opener)));
+    }
+    // A screen with no matches today can still be worth keeping; one that ran from a saved screen already is.
+    if (run.universe?.kind === 'WATCHLIST' && run.universe.id != null && !run.savedScreenId && !state.savedFromRun[run.id]) {
+      buttons.push(button(i18n.t('screener.actions.save'), opener => saveDialog(run, opener)));
+    }
+    if (!buttons.length) return;
+    nodes.actions.append(...buttons);
     nodes.actions.hidden = false;
   }
 
@@ -673,15 +698,21 @@
     return { box, body, problem, confirm, cancel };
   }
 
-  /** The name field of a list made from the screen. */
-  function nameField(run) {
+  /** A dialog's name field (a new list's, a saved screen's); Enter in it presses the dialog's confirm button. */
+  function nameField(value, labelText, confirm) {
     const label = el('label', 'ca-field sc-dialog-field');
     const input = el('input');
     input.type = 'text';
     input.maxLength = 100;
     input.required = true;
-    input.value = listName(run);
-    label.append(el('span', 'ca-field-label', i18n.t('screener.list.nameLabel')), input);
+    input.value = value;
+    input.addEventListener('keydown', event => {
+      if (event.key === 'Enter' && !event.isComposing && !confirm.disabled) {
+        event.preventDefault();
+        confirm.click();
+      }
+    });
+    label.append(el('span', 'ca-field-label', labelText), input);
     return { label, input };
   }
 
@@ -738,7 +769,7 @@
       group.append(choice('sc-alert-target', 'whole', i18n.plural('screener.alert.whole', whole.alert.stocks, whole.name, i18n.number(whole.alert.stocks)),
         `${i18n.t('screener.alert.wholeHint')} ${fresh(whole.alert)}`, problem));
     }
-    const name = nameField(run);
+    const name = nameField(listName(run), i18n.t('screener.list.nameLabel'), view.confirm);
     view.body.append(group, name.label);
     const chosen = () => group.querySelector('input:checked')?.value || null;
     const update = () => {
@@ -769,7 +800,7 @@
   function listDialog(run, opener) {
     const view = dialog(i18n.t('screener.list.title'), i18n.t('screener.list.create'), opener);
     view.body.append(el('p', 'ca-dialog-text', i18n.t('screener.list.text', listedLabel(run))));
-    const name = nameField(run);
+    const name = nameField(listName(run), i18n.t('screener.list.nameLabel'), view.confirm);
     view.body.append(name.label);
     name.input.focus();
     name.input.select();
@@ -782,6 +813,206 @@
         const done = el('span', 'sc-done', i18n.plural('screener.list.created', body.stocks, body.name, i18n.number(body.stocks)));
         nodes.status.replaceChildren(done, ' ', link(i18n.t('screener.list.open'), `/watchlists/${body.id}`));
         refreshCatalogQuota({ lists: true });
+      } catch (error) {
+        view.problem.textContent = error.message;
+        view.confirm.disabled = false;
+      }
+    });
+  }
+
+  // ------------------------------------------------------------------ saved screens (plan §7, PR D)
+
+  const savedScreen = () => state.saved?.find(screen => screen.id === state.savedId) || null;
+  /** A screen whose list was deleted can be renamed or deleted, not run. */
+  const runnable = screen => screen.watchlistId != null && screen.watchlistName != null;
+  const shortTime = value => i18n.date(new Date(value), { day: 'numeric', month: 'short' });
+
+  async function loadSaved() {
+    try {
+      const { body } = await api('/api/screens/saved');
+      state.saved = body.screens;
+      state.savedMax = body.max;
+    } catch (error) {
+      if (!state.saved) nodes.savedNote.textContent = error.message;
+      return;
+    }
+    if (state.savedId != null && !savedScreen()) state.savedId = null;
+    renderSaved();
+  }
+
+  /** The /screener/saved/{id} link: the Saved tab with that screen chosen, not run. */
+  async function openSaved(id) {
+    state.savedId = id;
+    await loadSaved();
+    selectTab('saved');
+    // A screen whose list was deleted is there, disabled, with the reason on its card.
+    if (state.saved && !state.saved.some(screen => screen.id === id)) showProblem(i18n.t('screener.saved.notFound'));
+  }
+
+  function renderSaved() {
+    const box = nodes.saved;
+    box.replaceChildren();
+    if (!state.saved) {
+      nodes.savedNote.textContent = i18n.t('screener.loading');
+      return;
+    }
+    if (!state.saved.length) {
+      nodes.savedNote.textContent = i18n.t('screener.saved.empty');
+      renderRule();
+      return;
+    }
+    nodes.savedNote.textContent = i18n.t('screener.saved.count', i18n.number(state.saved.length), i18n.number(state.savedMax));
+    if (savedScreen() && !runnable(savedScreen())) state.savedId = null;
+    if (state.savedId == null) state.savedId = state.saved.find(runnable)?.id ?? null;
+    state.saved.forEach(screen => box.append(savedCard(screen)));
+    if (state.tab === 'saved') applySaved();
+    renderRule();
+  }
+
+  function savedCard(screen) {
+    const card = el('div', `sc-preset sc-saved-card${runnable(screen) ? '' : ' is-disabled'}`);
+    card.dataset.savedId = String(screen.id);
+    const pick = el('label', 'sc-saved-pick');
+    const radio = el('input');
+    radio.type = 'radio';
+    radio.name = 'sc-saved';
+    radio.value = String(screen.id);
+    radio.className = 'sc-preset-radio';
+    radio.checked = screen.id === state.savedId;
+    radio.disabled = !runnable(screen);
+    radio.addEventListener('change', () => {
+      state.savedId = screen.id;
+      applySaved();
+      renderRule();
+    });
+    const body = el('span', 'sc-preset-body');
+    const top = el('span', 'sc-preset-top');
+    top.append(el('strong', 'sc-preset-name', screen.name));
+    if (screen.pinned) top.append(el('span', 'sc-badge', i18n.t('screener.saved.pinned')));
+    const conditions = (screen.definition?.groups || []).reduce((sum, group) => sum + (group.conditions?.length || 0), 0);
+    const facts = runnable(screen)
+      ? [screen.watchlistName, i18n.plural('ca.footer.conditions', conditions, i18n.number(conditions)),
+        screen.lastRunAt ? i18n.t('screener.saved.lastRun', shortTime(screen.lastRunAt)) : null]
+      : [i18n.t('screener.saved.listDeleted')];
+    body.append(top, el('span', 'sc-preset-text', facts.filter(Boolean).join(' · ')));
+    pick.append(radio, body);
+    const menu = text.menu(i18n.t('screener.saved.actions', screen.name), [
+      { label: i18n.t(screen.pinned ? 'screener.saved.unpin' : 'screener.saved.pin'), icon: 'pin', run: () => pinSaved(screen) },
+      { label: i18n.t('screener.saved.rename'), icon: 'edit', run: () => renameSaved(screen, menu.querySelector('summary')) },
+      'divider',
+      { label: i18n.t('screener.saved.delete'), icon: 'trash', danger: true, run: () => deleteSaved(screen, menu.querySelector('summary')) }
+    ], 'sc-saved-menu');
+    card.append(pick, menu);
+    return card;
+  }
+
+  /** A saved screen brings its list: the picker moves to it. */
+  function applySaved() {
+    const screen = savedScreen();
+    if (!screen || !runnable(screen)) return;
+    const value = `watchlist:${screen.watchlistId}`;
+    if (nodes.universe.value !== value && [...nodes.universe.options].some(option => option.value === value)) {
+      nodes.universe.value = value;
+      renderUniverseNote();
+    }
+  }
+
+  /** After a change re-renders the cards, focus returns to the same screen's menu button, or to the tab. */
+  function focusSaved(id) {
+    const target = nodes.saved.querySelector(`[data-saved-id="${id}"] summary`) || nodes.tabs.find(tab => tab.dataset.scTab === 'saved');
+    target?.focus();
+  }
+
+  async function pinSaved(screen) {
+    try {
+      await api(`/api/screens/saved/${screen.id}/pinned`, { method: 'PUT', body: JSON.stringify({ pinned: !screen.pinned }) });
+      await loadSaved();
+      announce(i18n.t(screen.pinned ? 'screener.saved.unpinned' : 'screener.saved.pinnedDone', screen.name), true);
+      focusSaved(screen.id);
+    } catch (error) {
+      showProblem(error.message);
+    }
+  }
+
+  function renameSaved(screen, opener) {
+    const view = dialog(i18n.t('screener.saved.renameTitle'), i18n.t('screener.saved.renameConfirm'), opener);
+    const name = nameField(screen.name, i18n.t('screener.saved.nameLabel'), view.confirm);
+    view.body.append(name.label);
+    name.input.focus();
+    name.input.select();
+    view.confirm.addEventListener('click', async () => {
+      view.confirm.disabled = true;
+      view.problem.textContent = '';
+      try {
+        const { body } = await api(`/api/screens/saved/${screen.id}`, { method: 'PUT', body: JSON.stringify({ name: name.input.value }) });
+        view.box.close();
+        await loadSaved();
+        announce(i18n.t('screener.saved.renamed', body.name), true);
+        focusSaved(screen.id);
+      } catch (error) {
+        view.problem.textContent = error.message;
+        view.confirm.disabled = false;
+      }
+    });
+  }
+
+  function deleteSaved(screen, opener) {
+    const view = dialog(i18n.t('screener.saved.deleteTitle', screen.name), i18n.t('screener.saved.deleteConfirm'), opener);
+    view.confirm.className = 'ca-btn-danger';
+    view.body.append(el('p', 'ca-dialog-text', i18n.t('screener.saved.deleteText')));
+    view.confirm.addEventListener('click', async () => {
+      view.confirm.disabled = true;
+      view.problem.textContent = '';
+      try {
+        await api(`/api/screens/saved/${screen.id}`, { method: 'DELETE' });
+        view.box.close();
+        if (state.savedId === screen.id) state.savedId = null;
+        await loadSaved();
+        announce(i18n.t('screener.saved.deleted', screen.name), true);
+        focusSaved(state.savedId);
+      } catch (error) {
+        view.problem.textContent = error.message;
+        view.confirm.disabled = false;
+      }
+    });
+  }
+
+  /** "Save screen": the list, the rule and the sort, under a name; it runs again from the Saved tab. */
+  function saveDialog(run, opener) {
+    const view = dialog(i18n.t('screener.save.title'), i18n.t('screener.save.confirm'), opener);
+    if (state.saved && state.saved.length >= state.savedMax) {
+      view.body.append(el('p', 'ca-dialog-text', i18n.t('screener.save.full', i18n.number(state.savedMax))));
+      view.confirm.hidden = true;
+      view.cancel.textContent = i18n.t('common.close');
+      view.cancel.focus();
+      return;
+    }
+    view.body.append(el('p', 'ca-dialog-text', i18n.t('screener.save.text')));
+    const name = nameField(clip(draftName(run), 100), i18n.t('screener.saved.nameLabel'), view.confirm);
+    view.body.append(name.label, el('p', 'sc-note', i18n.t('screener.save.alertHint')));
+    name.input.focus();
+    name.input.select();
+    view.confirm.addEventListener('click', async () => {
+      view.confirm.disabled = true;
+      view.problem.textContent = '';
+      try {
+        const { body } = await api('/api/screens/saved', { method: 'POST', body: JSON.stringify({
+          name: name.input.value, universe: { kind: 'WATCHLIST', watchlistId: run.universe.id }, definition: run.definition,
+          presetId: run.presetId || null, sort: run.sort || null
+        }) });
+        state.savedFromRun[run.id] = body.id;
+        view.box.close();
+        opener.remove();
+        await loadSaved();
+        const show = el('button', 'ca-text-button sc-show-saved', i18n.t('screener.save.show'));
+        show.type = 'button';
+        show.addEventListener('click', () => {
+          state.savedId = body.id;
+          unfoldSetup();
+          selectTab('saved', true);
+        });
+        nodes.status.replaceChildren(el('span', 'sc-done', i18n.t('screener.save.done', body.name)), ' ', show);
+        show.focus();
       } catch (error) {
         view.problem.textContent = error.message;
         view.confirm.disabled = false;
@@ -937,7 +1168,7 @@
       const button = el('button', 'sc-recent-item');
       button.type = 'button';
       const preset = state.catalog?.presets.find(entry => entry.id === run.presetId);
-      button.append(el('strong', null, [run.universe?.name, preset ? presetName(preset) : i18n.t('screener.recentCustom')].filter(Boolean).join(' · ')),
+      button.append(el('strong', null, [run.universe?.name, run.savedName || (preset ? presetName(preset) : i18n.t('screener.recentCustom'))].filter(Boolean).join(' · ')),
         el('span', 'sc-muted', [run.dataDay ? shortDay(run.dataDay) : null, run.matched != null ? i18n.plural('screener.recentMatched', run.matched, i18n.number(run.matched)) : null,
           time(run.createdAt)].filter(Boolean).join(' · ')));
       button.addEventListener('click', () => {
@@ -994,7 +1225,12 @@
     renderUniverses();
     renderPresets();
     renderQuota();
-    selectTab('presets');
+    if (root.dataset.saved) {
+      openSaved(Number(root.dataset.saved));
+    } else {
+      selectTab('presets');
+      loadSaved();
+    }
     refreshRecent();
     if (root.dataset.run) openRun(root.dataset.run);
   }

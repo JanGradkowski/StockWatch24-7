@@ -21,20 +21,27 @@ class ScreenApiControllerTest {
         ScreenRunService runs = mock(ScreenRunService.class);
         UserRepository users = mock(UserRepository.class);
         when(runs.enabled()).thenReturn(false);
-        ScreenApiController controller = new ScreenApiController(runs, mock(org.example.stockwatch247.service.screener.ScreenActionsService.class), users);
+        ScreenApiController controller = new ScreenApiController(runs, mock(org.example.stockwatch247.service.screener.ScreenActionsService.class),
+                mock(org.example.stockwatch247.service.screener.SavedScreenService.class), users);
         Principal principal = () -> "someone@example.com";
         String id = UUID.randomUUID().toString();
 
         for (Runnable call : new Runnable[]{
                 () -> controller.catalog(principal),
-                () -> controller.start(new ScreenRunService.StartRequest(null, null, null, null, null), principal),
+                () -> controller.start(new ScreenRunService.StartRequest(null, null, null, null, null, null), principal),
                 () -> controller.recent(principal),
                 () -> controller.get(id, 0, principal),
                 () -> controller.notChecked(id, 0, principal),
                 () -> controller.sort(id, new ScreenApiController.SortRequest("symbol,asc"), principal),
                 () -> controller.cancel(id, principal),
                 () -> controller.alertRoom(id, principal),
-                () -> controller.createList(id, new ScreenApiController.ListRequest("Mine"), principal)}) {
+                () -> controller.createList(id, new ScreenApiController.ListRequest("Mine"), principal),
+                () -> controller.saved(principal),
+                () -> controller.savedScreen(1, principal),
+                () -> controller.save(new org.example.stockwatch247.service.screener.SavedScreenService.SaveRequest(null, null, null, null, null), principal),
+                () -> controller.rename(1, new ScreenApiController.RenameRequest("New"), principal),
+                () -> controller.pin(1, new ScreenApiController.PinRequest(true), principal),
+                () -> controller.deleteSaved(1, principal)}) {
             assertThatThrownBy(call::run).isInstanceOfSatisfying(ResponseStatusException.class,
                     refused -> org.assertj.core.api.Assertions.assertThat(refused.getStatusCode()).isEqualTo(HttpStatus.NOT_FOUND));
         }

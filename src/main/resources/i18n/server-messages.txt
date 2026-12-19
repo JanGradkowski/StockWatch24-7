@@ -2491,6 +2491,13 @@ pl: Z wyników skanu można skorzystać dopiero po jego zakończeniu.
 en: This screen listed no stocks.
 pl: Ten skan nie wymienił żadnych akcji.
 
+# SavedScreenService (PR D)
+en: Name the screen in 1–100 characters without control characters.
+pl: Nazwij skan (1–100 znaków, bez znaków sterujących).
+
+en: You can keep at most {0} saved screens. Delete one first.
+pl: Możesz mieć najwyżej {0} zapisanych skanów. Najpierw usuń jeden z nich.
+
 en: The screen could not be completed.
 pl: Nie udało się ukończyć skanu.
 

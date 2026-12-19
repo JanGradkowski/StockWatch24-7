@@ -5,13 +5,15 @@ import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Controller;
 import org.springframework.ui.Model;
 import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.server.ResponseStatusException;
 
 /**
  * The market screener page (docs/market-screener-plan.md §6). The page loads its lists, presets and runs from
  * {@code /api/screens}; {@code ?watchlist=} picks a list (the watchlist page's "Screen this list"), {@code ?run=} opens
- * a recent screen. It answers 404 while {@code screener.enabled} is off.
+ * a recent screen, and {@code /screener/saved/{id}} one of the account's saved screens (chosen, not run). It answers
+ * 404 while {@code screener.enabled} is off.
  */
 @Controller
 public class ScreenerController {
@@ -26,6 +28,14 @@ public class ScreenerController {
         if (!runs.enabled()) throw new ResponseStatusException(HttpStatus.NOT_FOUND);
         model.addAttribute("selectedWatchlist", watchlist);
         model.addAttribute("openedRun", run != null && run.matches("[0-9a-fA-F-]{36}") ? run : null);
+        return "screener";
+    }
+
+    /** The page with the Saved tab open on this screen; the page finds it among the account's own saved screens. */
+    @GetMapping("/screener/saved/{id}")
+    public String saved(@PathVariable long id, Model model) {
+        if (!runs.enabled()) throw new ResponseStatusException(HttpStatus.NOT_FOUND);
+        model.addAttribute("openedSaved", id);
         return "screener";
     }
 }
