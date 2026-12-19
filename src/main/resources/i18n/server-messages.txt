@@ -2485,6 +2485,12 @@ pl: Skan można posortować na nowo dopiero po jego zakończeniu.
 en: These results are no longer kept. Run the screen again.
 pl: Te wyniki nie są już przechowywane. Uruchom skan ponownie.
 
+en: Use a screen's matches once it has finished.
+pl: Z wyników skanu można skorzystać dopiero po jego zakończeniu.
+
+en: This screen listed no stocks.
+pl: Ten skan nie wymienił żadnych akcji.
+
 en: The screen could not be completed.
 pl: Nie udało się ukończyć skanu.
 

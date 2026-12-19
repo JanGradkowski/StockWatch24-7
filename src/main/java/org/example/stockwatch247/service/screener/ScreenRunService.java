@@ -447,6 +447,38 @@ public class ScreenRunService {
         }
     }
 
+    /** The stocks a finished run lists: its first {@link #LISTED} matches in its own sort, ties by symbol. */
+    public record ListedMatches(UUID runId, LocalDate dataDay, String presetId, Long watchlistId, int matched,
+                                List<Long> assetIds, List<String> symbols) { }
+
+    /**
+     * The listed matches of one of the account's finished runs, while its results are kept: what an alert or a new
+     * list made from a screen covers (plan §8). Never recomputes.
+     */
+    public ListedMatches listedMatches(User user, UUID id) {
+        RunRow run = owned(user, id);
+        if (!"DONE".equals(run.status())) throw new ConflictException("Use a screen's matches once it has finished.");
+        Map<String, Object> set = set(run.cacheKey()).orElse(null);
+        if (set == null || !"READY".equals(set.get("status")) || !Boolean.TRUE.equals(set.get("kept"))) {
+            throw new ConflictException("These results are no longer kept. Run the screen again.");
+        }
+        Integer matched = jdbc.queryForObject("select matched_count from screen_result_sets where cache_key = ?", Integer.class,
+                run.cacheKey());
+        String[] parts = run.sort().split(",");
+        String column = SORT_COLUMNS.get(parts[0]);
+        String direction = "asc".equals(parts[1]) ? "asc" : "desc";
+        List<Long> assetIds = new ArrayList<>();
+        List<String> symbols = new ArrayList<>();
+        jdbc.query("select stock_asset_id, symbol from screen_result_rows where cache_key = ? and matched order by " + column + " "
+                        + direction + " nulls last, symbol limit ?",
+                row -> {
+                    assetIds.add(row.getLong(1));
+                    symbols.add(row.getString(2));
+                }, run.cacheKey(), LISTED);
+        return new ListedMatches(id, run.dataDay(), run.presetId(), run.watchlistId(), matched == null ? 0 : matched,
+                List.copyOf(assetIds), List.copyOf(symbols));
+    }
+
     /** The members a run could not check, with why, by reason and symbol. */
     public NotCheckedPage notChecked(User user, UUID id, int requestedPage) {
         RunRow run = owned(user, id);

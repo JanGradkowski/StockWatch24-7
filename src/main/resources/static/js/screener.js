@@ -19,14 +19,16 @@
     setupBody: $('[data-sc-setup-body]'), folded: $('[data-sc-folded]'), foldedText: $('[data-sc-folded-text]'), unfold: $('[data-sc-unfold]'),
     results: $('[data-sc-results]'), heading: $('#sc-results-heading'), dataLine: $('[data-sc-data-line]'),
     progress: $('[data-sc-progress]'), progressBar: $('[data-sc-progress-bar]'), progressText: $('[data-sc-progress-text]'), cancel: $('[data-sc-cancel]'),
-    notices: $('[data-sc-notices]'), summary: $('[data-sc-summary]'), table: $('[data-sc-table]'), pager: $('[data-sc-pager]'),
+    notices: $('[data-sc-notices]'), summary: $('[data-sc-summary]'), actions: $('[data-sc-actions]'), table: $('[data-sc-table]'), pager: $('[data-sc-pager]'),
     notChecked: $('[data-sc-not-checked]'), notCheckedSummary: $('[data-sc-not-checked-summary]'), notCheckedBody: $('[data-sc-not-checked-body]'),
     recentSlot: $('[data-sc-recent-slot]')
   };
 
   const state = {
     catalog: null, definitions: null, alerts: null, tab: 'presets', presetId: null, alertId: null,
-    run: null, page: 0, poll: null, statusAt: 0, pendingStatus: null, statusTimer: null, notCheckedPage: -1
+    run: null, page: 0, poll: null, statusAt: 0, pendingStatus: null, statusTimer: null, notCheckedPage: -1,
+    // The alert a run screened by, by run id: a new alert or list made from it starts with that name.
+    names: {}
   };
   const phone = window.matchMedia('(max-width: 639px)');
 
@@ -365,6 +367,7 @@
         presetId: state.tab === 'presets' ? state.presetId : null
       }) });
       state.page = 0;
+      if (state.tab === 'alert') state.names[body.id] = currentRuleName();
       showRun(body, true);
       refreshCatalogQuota();
       refreshRecent();
@@ -450,6 +453,7 @@
       nodes.notices.replaceChildren();
       nodes.summary.textContent = '';
       nodes.table.replaceChildren();
+      nodes.actions.hidden = true;
       nodes.pager.hidden = true;
       nodes.notChecked.hidden = true;
       schedulePoll(run);
@@ -495,6 +499,8 @@
   function renderFinished(run) {
     nodes.notices.replaceChildren();
     nodes.table.replaceChildren();
+    nodes.actions.replaceChildren();
+    nodes.actions.hidden = true;
     nodes.pager.hidden = true;
     nodes.notChecked.hidden = true;
     if (run.status === 'FAILED' || run.status === 'CANCELLED') {
@@ -525,6 +531,7 @@
     } else if (!run.matched && run.checked) {
       nodes.summary.append(' ', i18n.t('screener.results.noneHint'));
     }
+    renderActions(run);
     if (run.rows?.length) nodes.table.append(table(run));
     renderPager(run);
     renderNotChecked(run);
@@ -586,10 +593,200 @@
     const actions = el('td', 'sc-col-actions');
     actions.append(text.menu(i18n.t('screener.rowActions', row.symbol), [
       { label: i18n.t('screener.action.open', row.symbol), icon: 'arrow', run: () => { window.location.href = `/stock/${encodeURIComponent(row.symbol)}`; } },
-      window.StockWatchLists && { label: i18n.t('screener.action.addToList'), icon: 'plus', run: () => window.StockWatchLists.choose(row.symbol, { mode: 'add' }) }
+      window.StockWatchLists && { label: i18n.t('screener.action.addToList'), icon: 'plus', run: () => window.StockWatchLists.choose(row.symbol, { mode: 'add' }) },
+      // The builder puts the stock on each of its lists that allow custom alerts, or asks for a list.
+      { label: i18n.t('screener.action.alert', row.symbol), icon: 'mail', run: () => openBuilder(state.run, `symbol=${encodeURIComponent(row.symbol)}`) }
     ]));
     tr.append(stock, close, change, why, actions);
     return tr;
+  }
+
+  // ------------------------------------------------------------------ from a screen to an alert or a list (plan §8)
+
+  const clip = (value, length) => value.length > length ? `${value.slice(0, length - 1)}…` : value;
+
+  /** The name a new alert starts with: the example's, the alert's the screen used, or its first condition's. */
+  function draftName(run) {
+    const preset = run.presetId && state.catalog?.presets.find(item => item.id === run.presetId);
+    if (preset) return presetName(preset);
+    if (state.names[run.id]) return state.names[run.id];
+    const first = run.definition?.groups?.[0]?.conditions?.[0];
+    return (first && state.definitions ? text.describe(first, state.definitions) : '') || i18n.t('screener.draft.name', run.universe?.name || '');
+  }
+
+  /** "Oversold bounce, 14 Dec": the name a list made from a screen starts with. */
+  const listName = run => clip(i18n.t('screener.list.defaultName', draftName(run), shortDay(run.dataDay)), 100);
+
+  /** "the 16 listed stocks", or "the 100 listed stocks (of 314 matches)" when the screen listed only the first 100. */
+  function listedLabel(run) {
+    const listed = i18n.plural('screener.actions.listed', run.listed, i18n.number(run.listed));
+    return run.matched > run.listed ? i18n.t('screener.actions.listedOf', listed, i18n.number(run.matched)) : listed;
+  }
+
+  /** The builder, started with the screen's rule from this tab's session storage; the stocks come from {@code query}. */
+  function openBuilder(run, query) {
+    const draft = {
+      name: clip(draftName(run), 80), description: clip(i18n.t('screener.draft.description', run.universe?.name || '', shortDay(run.dataDay)), 500),
+      definition: run.definition, intervals: ['DAILY'], triggerMode: 'BECOMES_TRUE', runId: run.id
+    };
+    try {
+      sessionStorage.setItem('stockwatch.screen.draft', JSON.stringify(draft));
+    } catch { /* without session storage the builder starts empty, with the stocks chosen */ }
+    window.StockWatchScreener.navigate(`/custom-alerts/new?from=screen&${query}`);
+  }
+
+  function renderActions(run) {
+    if (!(run.listed > 0) || !run.definition) return;
+    const alert = el('button', 'btn-secondary sc-action', i18n.t('screener.actions.alert'));
+    alert.type = 'button';
+    alert.addEventListener('click', () => alertDialog(run, alert));
+    const list = el('button', 'btn-secondary sc-action', i18n.t('screener.actions.list'));
+    list.type = 'button';
+    list.addEventListener('click', () => listDialog(run, list));
+    nodes.actions.append(alert, list);
+    nodes.actions.hidden = false;
+  }
+
+  /** A modal dialog with Cancel and one confirm button; focus goes back to {@code opener} when it closes. */
+  function dialog(title, confirmLabel, opener) {
+    const box = el('dialog', 'ca-dialog ca-confirm sc-dialog');
+    const heading = el('h2', null, title);
+    heading.id = `sc-dialog-${Date.now()}`;
+    box.setAttribute('aria-labelledby', heading.id);
+    const body = el('div', 'sc-dialog-body');
+    const problem = el('p', 'ca-dialog-status');
+    problem.setAttribute('role', 'status');
+    const actions = el('div', 'ca-dialog-actions');
+    const cancel = el('button', 'btn-secondary ca-btn-ghost', i18n.t('common.cancel'));
+    cancel.type = 'button';
+    cancel.addEventListener('click', () => box.close());
+    const confirm = el('button', 'btn-accent', confirmLabel);
+    confirm.type = 'button';
+    actions.append(cancel, confirm);
+    box.append(heading, body, problem, actions);
+    box.addEventListener('close', () => {
+      box.remove();
+      if (opener?.isConnected) opener.focus();
+    });
+    document.body.append(box);
+    box.showModal?.();
+    return { box, body, problem, confirm, cancel };
+  }
+
+  /** The name field of a list made from the screen. */
+  function nameField(run) {
+    const label = el('label', 'ca-field sc-dialog-field');
+    const input = el('input');
+    input.type = 'text';
+    input.maxLength = 100;
+    input.required = true;
+    input.value = listName(run);
+    label.append(el('span', 'ca-field-label', i18n.t('screener.list.nameLabel')), input);
+    return { label, input };
+  }
+
+  /** Why an alert on these stocks would not fit, in numbers; null when it fits. */
+  function roomProblem(option) {
+    if (option.newForYou > option.roomForYou) {
+      return i18n.plural('screener.alert.noRoom', option.newForYou, i18n.number(option.newForYou), i18n.number(option.roomForYou));
+    }
+    return option.fits ? null : i18n.t('screener.alert.noRoomGlobal');
+  }
+
+  function choice(name, value, title, hint, problem) {
+    const label = el('label', `sc-choice${problem ? ' is-disabled' : ''}`);
+    const input = el('input');
+    input.type = 'radio';
+    input.name = name;
+    input.value = value;
+    input.disabled = Boolean(problem);
+    const body = el('span', 'sc-choice-body');
+    body.append(el('span', 'sc-choice-title', title));
+    if (hint) body.append(el('span', 'sc-choice-hint', hint));
+    if (problem) body.append(el('span', 'sc-choice-problem', problem));
+    label.append(input, body);
+    return label;
+  }
+
+  /** "Create alert": on the listed matches (through a new list) or on the whole list screened, where each fits. */
+  async function alertDialog(run, opener) {
+    const view = dialog(i18n.t('screener.alert.title'), i18n.t('screener.alert.continue'), opener);
+    view.confirm.disabled = true;
+    view.body.append(el('p', 'ca-dialog-text', i18n.t('screener.loading')));
+    let room;
+    try {
+      ({ body: room } = await api(`/api/screens/runs/${encodeURIComponent(run.id)}/alert-room`));
+    } catch (error) {
+      view.body.replaceChildren();
+      view.problem.textContent = error.message;
+      return;
+    }
+    view.body.replaceChildren();
+    if (!room.alertsLeft) {
+      view.body.append(el('p', 'ca-dialog-text', i18n.t('screener.alert.noAlertsLeft', i18n.number(room.maximumAlerts))));
+      return;
+    }
+    const fresh = option => option.newForYou > 0 ? i18n.plural('screener.alert.newForYou', option.newForYou, i18n.number(option.newForYou)) : i18n.t('screener.alert.allFollowed');
+    const group = el('div', 'sc-choices');
+    group.setAttribute('role', 'radiogroup');
+    group.setAttribute('aria-label', i18n.t('screener.alert.choose'));
+    group.append(choice('sc-alert-target', 'listed', i18n.t('screener.alert.listed', listedLabel(run)),
+      `${i18n.t('screener.alert.listedHint')} ${fresh(room.listedMatches)}`, roomProblem(room.listedMatches)));
+    const whole = room.watchlist;
+    if (whole) {
+      const problem = !whole.allowsCustomAlerts ? i18n.t('screener.alert.notAllowed') : roomProblem(whole.alert);
+      group.append(choice('sc-alert-target', 'whole', i18n.plural('screener.alert.whole', whole.alert.stocks, whole.name, i18n.number(whole.alert.stocks)),
+        `${i18n.t('screener.alert.wholeHint')} ${fresh(whole.alert)}`, problem));
+    }
+    const name = nameField(run);
+    view.body.append(group, name.label);
+    const chosen = () => group.querySelector('input:checked')?.value || null;
+    const update = () => {
+      name.label.hidden = chosen() !== 'listed';
+      view.confirm.disabled = !chosen();
+    };
+    group.querySelector('input:not(:disabled)')?.click();
+    group.addEventListener('change', update);
+    update();
+    view.confirm.addEventListener('click', async () => {
+      view.confirm.disabled = true;
+      view.problem.textContent = '';
+      try {
+        if (chosen() === 'whole') {
+          openBuilder(run, `watchlistId=${whole.id}`);
+          return;
+        }
+        const { body } = await api(`/api/screens/runs/${encodeURIComponent(run.id)}/watchlist`, { method: 'POST', body: JSON.stringify({ name: name.input.value }) });
+        openBuilder(run, `watchlistId=${body.id}`);
+      } catch (error) {
+        view.problem.textContent = error.message;
+        view.confirm.disabled = false;
+      }
+    });
+  }
+
+  /** "Make a list": a new watchlist of the listed matches, then a link to it. */
+  function listDialog(run, opener) {
+    const view = dialog(i18n.t('screener.list.title'), i18n.t('screener.list.create'), opener);
+    view.body.append(el('p', 'ca-dialog-text', i18n.t('screener.list.text', listedLabel(run))));
+    const name = nameField(run);
+    view.body.append(name.label);
+    name.input.focus();
+    name.input.select();
+    view.confirm.addEventListener('click', async () => {
+      view.confirm.disabled = true;
+      view.problem.textContent = '';
+      try {
+        const { body } = await api(`/api/screens/runs/${encodeURIComponent(run.id)}/watchlist`, { method: 'POST', body: JSON.stringify({ name: name.input.value }) });
+        view.box.close();
+        const done = el('span', 'sc-done', i18n.plural('screener.list.created', body.stocks, body.name, i18n.number(body.stocks)));
+        nodes.status.replaceChildren(done, ' ', link(i18n.t('screener.list.open'), `/watchlists/${body.id}`));
+        refreshCatalogQuota({ lists: true });
+      } catch (error) {
+        view.problem.textContent = error.message;
+        view.confirm.disabled = false;
+      }
+    });
   }
 
   /** Why a stock matched: the passed conditions as chips, at most two, then "+N". */
@@ -613,6 +810,7 @@
     try {
       const { body } = await api(`/api/screens/runs/${encodeURIComponent(state.run.id)}/sort`, { method: 'POST', body: JSON.stringify({ sort }) });
       state.page = 0;
+      if (state.names[state.run.id]) state.names[body.id] = state.names[state.run.id];
       showRun(body, false);
       announce(summaryText(body), true);
       nodes.table.querySelector('th[aria-sort]:not([aria-sort="none"]) button')?.focus();
@@ -765,10 +963,18 @@
     if (recentMenu?.open && !recentMenu.contains(event.target)) recentMenu.open = false;
   });
 
-  async function refreshCatalogQuota() {
+  /** The quota line, and with {@code lists} the list picker too (a list was just made); the chosen list stays chosen. */
+  async function refreshCatalogQuota({ lists = false } = {}) {
     try {
       const { body } = await api('/api/screens/catalog');
       state.catalog.quota = body.quota;
+      if (lists) {
+        const chosen = nodes.universe.value;
+        state.catalog.watchlists = body.watchlists;
+        renderUniverses();
+        if ([...nodes.universe.options].some(option => option.value === chosen)) nodes.universe.value = chosen;
+        renderUniverseNote();
+      }
       renderQuota();
     } catch { /* the quota line keeps its last value */ }
   }
@@ -795,5 +1001,6 @@
 
   init();
 
-  window.StockWatchScreener = Object.freeze({ quickDefinition, alertProblem, kindBadge });
+  // navigate is how the page leaves for the builder; tests replace it, as a test page cannot follow a link.
+  window.StockWatchScreener = { quickDefinition, alertProblem, kindBadge, navigate: url => window.location.assign(url) };
 })();

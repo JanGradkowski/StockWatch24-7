@@ -173,6 +173,12 @@ class ScreenRunIntegrationTest {
         return read(user, "/api/screens/runs/" + started.id());
     }
 
+    private Response makeList(User user, UUID id, String body) throws Exception {
+        entityManager.flush();
+        return call(mvc.perform(post("/api/screens/runs/" + id + "/watchlist").with(as(user)).with(csrf())
+                .contentType(MediaType.APPLICATION_JSON).content(body)).andReturn());
+    }
+
     private static List<String> symbols(JsonNode rows) {
         return StreamSupport.stream(rows.spliterator(), false).map(row -> row.path("symbol").asString()).toList();
     }
@@ -459,6 +465,63 @@ class ScreenRunIntegrationTest {
         assertThat(sort(stranger, done.id(), "symbol,asc").status()).isEqualTo(404);
         assertThat(start(stranger, request(listId, rule(EVERY_STOCK), "change,desc")).status()).isEqualTo(404);
         assertThat(read(stranger, "/api/screens/runs").body().path("runs")).isEmpty();
+    }
+
+    /**
+     * Plan §8: the room an alert on a screen's listed matches needs counts only the stocks new to the account; the
+     * whole list screened is offered with its own room and whether it allows custom alerts. A list of the listed
+     * matches is made in one request. Another account's run, a run still working and results no longer kept are
+     * refused, as a re-sort is.
+     */
+    @Test
+    void aFinishedScreenShowsTheRoomAnAlertNeedsAndMakesAListOfItsMatches() throws Exception {
+        User owner = account();
+        StockAsset followed = stock(300, DAY), second = stock(300, DAY), third = stock(300, DAY);
+        StockAsset stale = stock(300, DAY.minusDays(14));
+        jdbc.update("insert into technical_outlook_subscriptions (user_id, stock_asset_id, interval, is_active) values (?, ?, 'DAILY', true)",
+                owner.getId(), followed.getId());
+        long listId = list(owner, followed, second, third, stale);
+        Response done = finish(owner, start(owner, request(listId, rule(EVERY_STOCK), "symbol,asc")));
+        assertThat(done.body().path("listed").asInt()).isEqualTo(3);
+        String roomPath = "/api/screens/runs/" + done.id() + "/alert-room";
+
+        JsonNode room = read(owner, roomPath).body();
+        assertThat(room.path("listed").asInt()).isEqualTo(3);
+        assertThat(room.path("matched").asInt()).isEqualTo(3);
+        assertThat(room.path("alertsLeft").asInt()).isEqualTo(25);
+        JsonNode listed = room.path("listedMatches");
+        assertThat(listed.path("stocks").asInt()).isEqualTo(3);
+        assertThat(listed.path("newForYou").asInt()).as("the followed stock costs nothing").isEqualTo(2);
+        assertThat(listed.path("roomForYou").asInt()).isEqualTo(299);
+        assertThat(listed.path("fits").asBoolean()).isTrue();
+        JsonNode whole = room.path("watchlist");
+        assertThat(whole.path("id").asLong()).isEqualTo(listId);
+        assertThat(whole.path("allowsCustomAlerts").asBoolean()).isTrue();
+        assertThat(whole.path("alert").path("stocks").asInt()).as("the stale member is watched too").isEqualTo(4);
+        assertThat(whole.path("alert").path("newForYou").asInt()).isEqualTo(3);
+        jdbc.update("insert into watchlist_disallowed_signals (watchlist_id, signal_type) values (?, 'CUSTOM')", listId);
+        assertThat(read(owner, roomPath).body().path("watchlist").path("allowsCustomAlerts").asBoolean()).isFalse();
+
+        Response made = makeList(owner, done.id(), "{\"name\":\"  Oversold bounce, 13 Nov \"}");
+        assertThat(made.status()).isEqualTo(201);
+        long created = made.body().path("id").asLong();
+        assertThat(made.body().path("name").asString()).isEqualTo("Oversold bounce, 13 Nov");
+        assertThat(made.body().path("stocks").asInt()).isEqualTo(3);
+        assertThat(jdbc.queryForList("select stock_asset_id from watchlist_members where watchlist_id = ?", Long.class, created))
+                .containsExactlyInAnyOrder(followed.getId(), second.getId(), third.getId());
+        assertThat(jdbc.queryForObject("select user_id from watchlists where id = ?", Long.class, created)).isEqualTo(owner.getId());
+        assertThat(makeList(owner, done.id(), "{\"name\":\" \"}").status()).isEqualTo(400);
+
+        User stranger = account();
+        assertThat(read(stranger, roomPath).status()).isEqualTo(404);
+        assertThat(makeList(stranger, done.id(), "{\"name\":\"Mine\"}").status()).isEqualTo(404);
+
+        Response working = start(owner, request(listId, rule(NO_RECENT_CANDLESTICK), "symbol,asc"));
+        assertThat(read(owner, "/api/screens/runs/" + working.id() + "/alert-room").status()).isEqualTo(409);
+        jdbc.update("update screen_result_sets set keep_until = current_timestamp - interval '1 minute'");
+        assertThat(read(owner, roomPath).status()).isEqualTo(409);
+        assertThat(makeList(owner, done.id(), "{\"name\":\"Late\"}").status()).isEqualTo(409);
+        verifyNoInteractions(twelveData, yahoo);
     }
 
     /** Plan §4, retention: stuck runs fail after half an hour, runs go after 7 days, sets once nobody read them for 7. */

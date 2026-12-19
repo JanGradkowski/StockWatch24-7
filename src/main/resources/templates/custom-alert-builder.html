@@ -32,6 +32,11 @@
     <button type="button" class="btn-secondary ca-btn-sm" data-ca-draft-restore th:text="#{customAlerts.builder.draftRestore}">Restore it</button>
     <button type="button" class="ca-text-button" data-ca-draft-discard th:text="#{customAlerts.builder.draftDiscard}">Discard</button>
   </div>
+  <!-- Started from a screen: the rule came from it, and the screen read factory settings. -->
+  <div class="ca-draft ca-screen-note" data-ca-screen-note hidden>
+    <p th:text="#{customAlerts.builder.fromScreen}">The rule comes from your screen. Your alert uses your own detection and outlook settings; the screen used the defaults, so results can differ.</p>
+    <a class="ca-text-button" href="/screener" data-ca-screen-back th:text="#{customAlerts.builder.backToScreen}">Back to the screen</a>
+  </div>
 
   <form class="ca-builder" data-ca-builder novalidate>
     <nav class="ca-steps" th:aria-label="#{customAlerts.builder.stepsAria}" aria-label="Steps">

@@ -9,7 +9,7 @@ suggestions: [assistant.suggest.screener.1, assistant.suggest.screener.2]
 
 {{msg:screener.lead}} {{msg:screener.disclaimer}} A screen checks every US stock of the chosen list once, on the
 latest daily close, with the same rule language as custom alerts. It sends nothing; to hear when a stock starts
-matching, the user creates a custom alert.
+matching, the user creates a custom alert, which the page starts from the screen.
 
 ## What's on it
 
@@ -24,9 +24,16 @@ matching, the user creates a custom alert.
   trades, or all-time highs and lows, cannot be screened). The rule shows as chips under the tabs.
 - **{{msg:screener.run}}**, with how many new screens are left today.
 - Results: "{{msg:js.screener.col.stock}}", "{{msg:js.screener.col.close}}", "{{msg:js.screener.col.change}}",
-  "{{msg:js.screener.col.why}}" (the conditions that passed) and a row menu (**{{msg:js.screener.action.addToList}}**).
+  "{{msg:js.screener.col.why}}" (the conditions that passed) and a row menu (open the stock,
+  **{{msg:js.screener.action.addToList}}**, or create an alert for that one stock).
   Click a column heading to sort; it re-sorts the same results without running again. At most 100 matches are
   listed, 50 per page; with more, narrow the rule.
+- **{{msg:js.screener.actions.alert}}** under the summary: an alert with the screen's rule, either on the listed
+  matches (they go on a new watchlist first) or on the whole list that was screened. Each choice shows how many stocks
+  are new to the user's monitoring; a choice that would pass the limit of 300 monitored stocks per account, or a list
+  that doesn't allow custom alerts, can't be picked and says why. It opens the custom alert builder with the rule and
+  the stocks filled in; nothing is saved until the user saves the alert there.
+- **{{msg:js.screener.actions.list}}**: a new watchlist of the listed matches, named by the user.
 - A "not checked" section: stocks the screen skipped and why. Not checked is never "no match".
 - **{{msg:js.screener.recent}}**: screens of the last 7 days; results are kept for a week.
 
@@ -46,4 +53,7 @@ reuses its results. One screen runs at a time per account.
 ## Things people get wrong
 
 - A screen is not an alert: it runs once when asked and sends no emails.
+- An alert made from a screen uses the user's own detection and outlook settings, while the screen used the defaults;
+  its first checks can disagree with the screen. It reports stocks when the rule becomes true, so stocks already
+  matching show as matched when it is saved.
 - Results are filters to learn from, not recommendations or advice.

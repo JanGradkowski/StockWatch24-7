@@ -183,13 +183,45 @@ public class TrackedInstrumentGuard {
      */
     public void enforceCapacity(User user, Collection<Long> assetIds, Long customAlertId) {
         if (assetIds.isEmpty()) return;
-        long except = customAlertId == null ? -1 : customAlertId;
         jdbcTemplate.queryForObject(
                 "select lock_name from security_resource_locks where lock_name = ? for update",
                 String.class, QUOTA_LOCK);
+        Room room = room(user, assetIds, customAlertId);
+        if (room.newForUser() > room.roomForUser()) {
+            throw new TechnicalOutlookCapacityException("This alert would track " + room.newForUser()
+                    + " more instruments, but your account has room for " + room.roomForUser()
+                    + ". Apply it to fewer stocks or stop following others.");
+        }
+        if (!room.fitsGlobally()) {
+            throw new TechnicalOutlookCapacityException("Global market-data tracking capacity has been reached.");
+        }
+    }
+
+    /**
+     * How many of these instruments would be new to the account's and the deployment's tracking, and how much room
+     * each has left. Instruments already tracked cost nothing.
+     */
+    public record Room(long newForUser, long roomForUser, long newGlobally, long roomGlobally) {
+        public boolean fitsGlobally() {
+            return newGlobally == 0 || newGlobally <= roomGlobally;
+        }
+
+        public boolean fits() {
+            return newForUser <= roomForUser && fitsGlobally();
+        }
+    }
+
+    /**
+     * The room these instruments need, without taking the quota lock: what a page shows before anything is saved.
+     * Saving still goes through {@link #enforceCapacity(User, Collection, Long)}. A custom alert's own stocks, when
+     * {@code customAlertId} is given, are left out of what is already tracked.
+     */
+    public Room room(User user, Collection<Long> assetIds, Long customAlertId) {
+        long except = customAlertId == null ? -1 : customAlertId;
         Long[] ids = assetIds.toArray(Long[]::new);
         String trackedExcept = TRACKED_FOR_USER.replace(CUSTOM_ALERT_BRANCH, CUSTOM_ALERT_BRANCH + " and alert.id <> ?");
-        long newForUser = count(connection -> {
+        String globallyExcept = TRACKED_GLOBALLY.replace("where alert.active", "where alert.active and alert.id <> ?");
+        long newForUser = ids.length == 0 ? 0 : count(connection -> {
             var statement = connection.prepareStatement("select count(*) from unnest(?) id where id not in (" + trackedExcept + ")");
             statement.setArray(1, connection.createArrayOf("bigint", ids));
             statement.setLong(2, user.getId());
@@ -202,28 +234,18 @@ public class TrackedInstrumentGuard {
             statement.setLong(2, except);
             return statement;
         });
-        long room = Math.max(0, maximumPerUser - tracked);
-        if (newForUser > room) {
-            throw new TechnicalOutlookCapacityException("This alert would track " + newForUser
-                    + " more instruments, but your account has room for " + room
-                    + ". Apply it to fewer stocks or stop following others.");
-        }
-        long newGlobally = count(connection -> {
-            var statement = connection.prepareStatement("select count(*) from unnest(?) id where id not in ("
-                    + TRACKED_GLOBALLY.replace("where alert.active", "where alert.active and alert.id <> ?") + ")");
+        long newGlobally = ids.length == 0 ? 0 : count(connection -> {
+            var statement = connection.prepareStatement("select count(*) from unnest(?) id where id not in (" + globallyExcept + ")");
             statement.setArray(1, connection.createArrayOf("bigint", ids));
             statement.setLong(2, except);
             return statement;
         });
         long globallyTracked = count(connection -> {
-            var statement = connection.prepareStatement("select count(*) from ("
-                    + TRACKED_GLOBALLY.replace("where alert.active", "where alert.active and alert.id <> ?") + ") tracked");
+            var statement = connection.prepareStatement("select count(*) from (" + globallyExcept + ") tracked");
             statement.setLong(1, except);
             return statement;
         });
-        if (newGlobally > 0 && globallyTracked + newGlobally > maximumGlobal) {
-            throw new TechnicalOutlookCapacityException("Global market-data tracking capacity has been reached.");
-        }
+        return new Room(newForUser, Math.max(0, maximumPerUser - tracked), newGlobally, Math.max(0, maximumGlobal - globallyTracked));
     }
 
     private long count(org.springframework.jdbc.core.PreparedStatementCreator query) {

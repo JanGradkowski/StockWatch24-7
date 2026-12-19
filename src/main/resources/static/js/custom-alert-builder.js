@@ -2494,7 +2494,7 @@
    * A rule the assistant proposed (already checked by the server's validator), filled in like a template. The stocks
    * to watch stay as they are: the user always chooses them and saves. Replacing conditions asks first.
    */
-  function applyDraft(draft, { ask = true } = {}) {
+  function applyDraft(draft, { ask = true, announce = true } = {}) {
     if (!draft?.definition?.groups) return false;
     if (ask && conditions().length && !window.confirm(i18n.t('assistant.draft.replace'))) return false;
     if (!nodes.name.value.trim() && draft.name) nodes.name.value = draft.name;
@@ -2509,7 +2509,8 @@
     adoptSequences();
     syncBasics();
     renderStart(); renderGroups(); changed();
-    document.dispatchEvent(new CustomEvent('stockwatch:assistant-draft-applied'));
+    // The assistant adds its note when its rule is filled in; a screen's rule has its own note.
+    if (announce) document.dispatchEvent(new CustomEvent('stockwatch:assistant-draft-applied'));
     return true;
   }
 
@@ -2537,6 +2538,30 @@
     } catch (_) {
       return null;
     }
+  }
+
+  /**
+   * "Create alert" on the screener leaves the screen's rule in this tab's session storage (plan §8), read once. The
+   * stocks come from the start parameters, as for any start; a rule without groups is ignored.
+   */
+  function draftFromScreen() {
+    if (new URLSearchParams(window.location.search).get('from') !== 'screen') return null;
+    try {
+      const draft = JSON.parse(sessionStorage.getItem('stockwatch.screen.draft') || 'null');
+      sessionStorage.removeItem('stockwatch.screen.draft');
+      return draft?.definition?.groups ? draft : null;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /** The note under the heading: the rule came from a screen that read factory settings, and the way back to it. */
+  function showScreenNote(draft) {
+    const note = document.querySelector('[data-ca-screen-note]');
+    if (!note) return;
+    const back = note.querySelector('[data-ca-screen-back]');
+    if (back && /^[0-9a-fA-F-]{36}$/.test(String(draft.runId || ''))) back.href = `/screener?run=${draft.runId}`;
+    note.hidden = false;
   }
 
   /** What the assistant is told about this page: the rule as edited now and how it reads on the test stock. */
@@ -2723,9 +2748,14 @@
     }
     const startSymbol = page.dataset.startSymbol || null;
     const assistantDraft = state.id ? null : draftFromAssistant();
+    // A screen's rule; never over an alert being edited or a rule the assistant just proposed.
+    const screenDraft = state.id || assistantDraft ? null : draftFromScreen();
     try {
       if (assistantDraft) {
         applyDraft(assistantDraft, { ask: false });
+      } else if (screenDraft) {
+        applyDraft(screenDraft, { ask: false, announce: false });
+        showScreenNote(screenDraft);
       } else if (state.id) {
         const alert = await api(`/api/custom-alerts/${state.id}`);
         nodes.name.value = alert.name;
@@ -2787,10 +2817,10 @@
       // the browser's own smooth scroll before the steps fill in, and that scroll would win.)
       goToStep('plan', 'input[name="ca-plan-side"]:checked');
     }
-    dirty = Boolean(page.dataset.startTemplate || page.dataset.startChartAlert || assistantDraft || proposed);
+    dirty = Boolean(page.dataset.startTemplate || page.dataset.startChartAlert || assistantDraft || screenDraft || proposed);
     draftReady = true;
     const blank = !state.id && !page.dataset.startTemplate && !page.dataset.startChartAlert && !page.dataset.startSymbol
-      && !page.dataset.startWatchlist && !assistantDraft;
+      && !page.dataset.startWatchlist && !assistantDraft && !screenDraft;
     if (blank) offerDraft();
     runPreview();
   }

@@ -4,6 +4,7 @@ import org.example.stockwatch247.i18n.ServerMessages;
 import org.example.stockwatch247.model.User;
 import org.example.stockwatch247.repository.UserRepository;
 import org.example.stockwatch247.security.CurrentAccount;
+import org.example.stockwatch247.service.screener.ScreenActionsService;
 import org.example.stockwatch247.service.screener.ScreenRefusedException;
 import org.example.stockwatch247.service.screener.ScreenRules;
 import org.example.stockwatch247.service.screener.ScreenRunService;
@@ -35,14 +36,18 @@ import java.util.UUID;
 @RequestMapping("/api/screens")
 public class ScreenApiController {
     private final ScreenRunService runs;
+    private final ScreenActionsService actions;
     private final UserRepository users;
 
-    public ScreenApiController(ScreenRunService runs, UserRepository users) {
+    public ScreenApiController(ScreenRunService runs, ScreenActionsService actions, UserRepository users) {
         this.runs = runs;
+        this.actions = actions;
         this.users = users;
     }
 
     public record SortRequest(String sort) { }
+
+    public record ListRequest(String name) { }
 
     @GetMapping("/catalog")
     public ScreenRunService.CatalogView catalog(Principal principal) {
@@ -85,6 +90,21 @@ public class ScreenApiController {
     public ScreenRunService.RunView cancel(@PathVariable String id, Principal principal) {
         User user = user(principal);
         return runs.cancel(user, runId(id));
+    }
+
+    /** Room for an alert on the run's listed matches or on the whole list it screened (plan §8). */
+    @GetMapping("/runs/{id}/alert-room")
+    public ScreenActionsService.AlertRoom alertRoom(@PathVariable String id, Principal principal) {
+        User user = user(principal);
+        return actions.alertRoom(user, runId(id));
+    }
+
+    /** A new watchlist of the run's listed matches. */
+    @PostMapping(value = "/runs/{id}/watchlist", consumes = MediaType.APPLICATION_JSON_VALUE)
+    public ResponseEntity<ScreenActionsService.CreatedList> createList(@PathVariable String id, @RequestBody ListRequest request,
+                                                                       Principal principal) {
+        User user = user(principal);
+        return ResponseEntity.status(HttpStatus.CREATED).body(actions.createList(user, runId(id), request == null ? null : request.name()));
     }
 
     @ExceptionHandler(ScreenRules.UnsupportedConditionsException.class)

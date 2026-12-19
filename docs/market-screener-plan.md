@@ -926,6 +926,40 @@ so `offerDraft()` never offers an older local draft over it; it is ignored when 
   screen used defaults, so results can differ."
 - Labels always say "the 100 listed stocks (of 314 matches)".
 
+#### E as built (2026-12-18)
+
+- **Endpoints.**
+  - `GET …/alert-room` answers with:
+    - `listed` and `matched`;
+    - `alertsLeft` against `custom-alerts.max-active-per-user` (25);
+    - `listedMatches`;
+    - `watchlist`: the list screened, while it is still the account's, with `allowsCustomAlerts`.
+
+    `listedMatches` and the list's `alert` each give the stocks, how many are new to the account and to the
+    deployment, the room each has left, and `fits`.
+  - `POST …/watchlist {name}` answers 201 with `{ id, name, stocks }`.
+  - Both read the listed matches of a DONE run whose set is still kept: 409 otherwise, like a re-sort.
+  - The POST shares the `screen-run` rate-limit bucket.
+- **Room.** `TrackedInstrumentGuard.room` is the count `enforceCapacity` uses, without the quota lock.
+  `enforceCapacity` now calls it, so the two can't drift.
+- **One dialog instead of three actions.** "Create alert…" opens a dialog with two choices: the listed matches
+  (through a new list, named in the dialog) or the whole list.
+  - Each choice says how many stocks are new to the user's monitoring.
+  - A choice that doesn't fit, or a list without custom alerts, is disabled with the reason in numbers.
+  - With no active alerts left, the dialog says so and offers nothing.
+
+  "Make a list…" is its own dialog. Afterwards a status line links to the new list, and the list picker gains it.
+- **Row.** "Create alert for NVDA" opens the builder with `symbol=`.
+- **The draft** goes in `sessionStorage['stockwatch.screen.draft']`:
+  - `{ name, description, definition, intervals: ['DAILY'], triggerMode: 'BECOMES_TRUE', runId }`;
+  - the name is the example's, the alert's that was screened, or the first condition's.
+
+  The builder:
+  - applies it like the assistant's draft, but without the assistant's event;
+  - counts it as dirty and not blank, so `offerDraft()` stays quiet;
+  - ignores it when editing;
+  - shows the settings note with a "Back to the screen" link to `/screener?run=<id>`.
+
 ---
 
 ## 9. Security, abuse and licensing

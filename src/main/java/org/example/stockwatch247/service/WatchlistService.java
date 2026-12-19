@@ -114,6 +114,17 @@ public class WatchlistService {
                 user.getId(),validText(name,100,true),validText(description,500,false));
     }
 
+    /** A new list holding these stocks (a screen's listed matches); each one joins as Add to watchlist would. */
+    @Transactional
+    public long createWith(User user, String name, String description, List<Long> assetIds) {
+        long id = create(user, name, description);
+        for (Long asset : assetIds) {
+            boolean added = db.update("insert into watchlist_members(watchlist_id,stock_asset_id) values (?,?) on conflict do nothing", id, asset) > 0;
+            if (added && events != null) events.publishEvent(new WatchlistSignalSettingsService.MembershipChanged(user, asset, List.of(id)));
+        }
+        return id;
+    }
+
     @Transactional
     public void update(User user,long id,String name,String description,boolean pinned) {
         lock(user); requireOwned(user,id);

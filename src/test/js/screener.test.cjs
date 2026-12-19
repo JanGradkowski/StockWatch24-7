@@ -276,6 +276,129 @@ test('an empty result says so on the data day and suggests what to try', async (
   dom.window.close();
 });
 
+// ------------------------------------------------------------------ from a screen to an alert or a list (plan §8)
+
+const ROOM = {
+  listed: 100, matched: 314, alertsLeft: 3, maximumAlerts: 25,
+  listedMatches: { stocks: 100, newForYou: 12, roomForYou: 240, newGlobally: 5, roomGlobally: 100, fits: true },
+  watchlist: { id: 7, name: 'Tech', allowsCustomAlerts: true,
+    alert: { stocks: 60, newForYou: 50, roomForYou: 40, newGlobally: 0, roomGlobally: 100, fits: false } }
+};
+
+async function finished(routes = {}, run = doneRun({ matched: 314, listed: 100 })) {
+  const page = load({ routes: { 'POST /api/screens/runs': () => ({ status: 200, body: run }), ...routes } });
+  const { window, document } = page;
+  window.HTMLDialogElement.prototype.showModal = function () { this.open = true; };
+  window.HTMLDialogElement.prototype.close = function () { this.open = false; this.dispatchEvent(new window.Event('close')); };
+  page.visited = [];
+  await ready(window);
+  window.StockWatchScreener.navigate = url => page.visited.push(url);
+  document.querySelector('[data-sc-run]').click();
+  await settle(window, 5);
+  page.action = label => [...document.querySelectorAll('.sc-action')].find(button => button.textContent === label);
+  page.dialog = () => document.querySelector('dialog.sc-dialog');
+  return { ...page, run };
+}
+
+test('a screen leads to an alert on its listed matches through a new list, with the room each choice needs', async () => {
+  let created = null;
+  const page = await finished({
+    'GET /api/screens/runs/11111111-2222-3333-4444-555555555555/alert-room': () => ({ status: 200, body: ROOM }),
+    'POST /api/screens/runs/11111111-2222-3333-4444-555555555555/watchlist': options => {
+      created = JSON.parse(options.body);
+      return { status: 201, body: { id: 31, name: created.name, stocks: 100 } };
+    }
+  });
+  const { window, document } = page;
+  assert.ok(!document.querySelector('[data-sc-actions]').hidden);
+  page.action('Create alert…').click();
+  await settle(window, 5);
+  const dialog = page.dialog();
+  assert.ok(dialog.open);
+  const choices = [...dialog.querySelectorAll('.sc-choice')];
+  assert.equal(choices[0].querySelector('.sc-choice-title').textContent, 'The 100 listed stocks (of 314 matches)');
+  assert.match(choices[0].textContent, /12 of them are new to your monitoring/);
+  assert.ok(choices[0].querySelector('input').checked, 'the first choice that fits is chosen');
+  assert.equal(choices[1].querySelector('.sc-choice-title').textContent, 'The whole list “Tech” (60 stocks)');
+  assert.ok(choices[1].querySelector('input').disabled, 'a choice that does not fit cannot be picked');
+  assert.equal(choices[1].querySelector('.sc-choice-problem').textContent, 'Needs room for 50 more stocks; your account has room for 40.');
+  const name = dialog.querySelector('.sc-dialog-field input');
+  assert.ok(!name.closest('label').hidden, 'the new list is named here');
+  assert.match(name.value, /^Oversold bounce, /);
+  [...dialog.querySelectorAll('button')].find(button => button.textContent === 'Continue in the builder').click();
+  await settle(window, 5);
+  assert.equal(created.name, name.value);
+  assert.deepEqual(page.visited, ['/custom-alerts/new?from=screen&watchlistId=31']);
+  const draft = JSON.parse(window.sessionStorage.getItem('stockwatch.screen.draft'));
+  assert.equal(draft.name, 'Oversold bounce');
+  assert.equal(draft.runId, page.run.id);
+  assert.deepEqual(draft.intervals, ['DAILY']);
+  assert.deepEqual(draft.definition, page.run.definition);
+});
+
+test('the whole list is offered only where it allows custom alerts, and no choice shows past the alert limit', async () => {
+  const notAllowed = { ...ROOM, watchlist: { ...ROOM.watchlist, allowsCustomAlerts: false, alert: { ...ROOM.watchlist.alert, fits: true, newForYou: 0 } } };
+  let room = notAllowed;
+  const page = await finished({ 'GET /api/screens/runs/11111111-2222-3333-4444-555555555555/alert-room': () => ({ status: 200, body: room }) });
+  const { window, document } = page;
+  page.action('Create alert…').click();
+  await settle(window, 5);
+  let whole = page.dialog().querySelectorAll('.sc-choice')[1];
+  assert.ok(whole.querySelector('input').disabled);
+  assert.match(whole.textContent, /doesn't allow custom alerts/);
+  page.dialog().close();
+  assert.equal(document.activeElement, page.action('Create alert…'), 'focus goes back to the button');
+
+  room = { ...ROOM, watchlist: { ...ROOM.watchlist, alert: { ...ROOM.watchlist.alert, fits: true, newForYou: 0 } } };
+  page.action('Create alert…').click();
+  await settle(window, 5);
+  whole = page.dialog().querySelectorAll('.sc-choice')[1];
+  assert.match(whole.textContent, /You already follow all of them/);
+  whole.querySelector('input').click();
+  assert.ok(page.dialog().querySelector('.sc-dialog-field').hidden, 'no new list to name');
+  [...page.dialog().querySelectorAll('button')].find(button => button.textContent === 'Continue in the builder').click();
+  await settle(window, 5);
+  assert.deepEqual(page.visited, ['/custom-alerts/new?from=screen&watchlistId=7']);
+
+  room = { ...ROOM, alertsLeft: 0 };
+  page.dialog()?.close();
+  page.action('Create alert…').click();
+  await settle(window, 5);
+  assert.match(page.dialog().textContent, /You have 25 active custom alerts/);
+  assert.equal(page.dialog().querySelectorAll('.sc-choice').length, 0);
+  assert.ok([...page.dialog().querySelectorAll('button')].find(button => button.textContent === 'Continue in the builder').disabled);
+});
+
+test('"Make a list" saves the listed matches as a watchlist and links to it; a row starts an alert for its stock', async () => {
+  let catalogReads = 0;
+  const page = await finished({
+    'POST /api/screens/runs/11111111-2222-3333-4444-555555555555/watchlist': () => ({ status: 201, body: { id: 31, name: 'Oversold bounce, Dec 14', stocks: 100 } }),
+    'GET /api/screens/catalog': () => {
+      catalogReads++;
+      return { status: 200, body: catalogReads < 2 ? CATALOG : { ...CATALOG, watchlists: [...CATALOG.watchlists, { id: 31, name: 'Oversold bounce, Dec 14', members: 100, usMembers: 100, newestDay: '2026-12-14', current: 100 }] } };
+    }
+  });
+  const { window, document } = page;
+  page.action('Make a list…').click();
+  const dialog = page.dialog();
+  assert.match(dialog.textContent, /The new watchlist gets the 100 listed stocks \(of 314 matches\)\./);
+  [...dialog.querySelectorAll('button')].find(button => button.textContent === 'Create list').click();
+  await settle(window, 10);
+  assert.ok(!page.dialog(), 'the dialog closes');
+  const status = document.querySelector('[data-sc-status]');
+  assert.match(status.textContent, /Created “Oversold bounce, Dec 14” with 100 stocks\./);
+  assert.equal(status.querySelector('a').getAttribute('href'), '/watchlists/31');
+  await settle(window, 10);
+  assert.ok(document.querySelector('[data-sc-universe] option[value="watchlist:31"]'), 'the new list can be screened next');
+  assert.equal(document.querySelector('[data-sc-universe]').value, 'watchlist:7', 'the chosen list stays chosen');
+
+  const menu = document.querySelector('.sc-table tbody tr .sc-col-actions');
+  [...menu.querySelectorAll('button')].find(button => button.textContent === 'Create alert for NVDA').click();
+  await settle(window, 5);
+  assert.deepEqual(page.visited, ['/custom-alerts/new?from=screen&symbol=NVDA']);
+  assert.equal(JSON.parse(window.sessionStorage.getItem('stockwatch.screen.draft')).name, 'Oversold bounce');
+});
+
 test('the Recent menu lists the screens of the last 7 days and opens one', async () => {
   const run = doneRun();
   const recent = { id: run.id, status: 'DONE', createdAt: '2026-12-15T09:30:00Z', universe: { kind: 'WATCHLIST', id: 7, name: 'Tech', members: 0 },
