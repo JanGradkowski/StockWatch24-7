@@ -128,7 +128,7 @@ public class ScreenRunService {
                           LocalDate dataDay, String settings, String sort, String presetId, UniverseView universe, Integer checked,
                           Integer matched, Integer listed, Integer newerData, Integer preparing, NotChecked notChecked,
                           int page, int pages, List<Map<String, Object>> rows, String error, boolean expired, JsonNode definition,
-                          Long savedScreenId) {
+                          Long savedScreenId, Integer outlooks) {
         public boolean finished() {
             return !"QUEUED".equals(status) && !"RUNNING".equals(status);
         }
@@ -232,10 +232,10 @@ public class ScreenRunService {
         boolean reusable = set != null && "READY".equals(set.get("status")) && Boolean.TRUE.equals(set.get("reusable"));
         boolean computing = set != null && "COMPUTING".equals(set.get("status")) && Boolean.TRUE.equals(set.get("leased"));
         boolean computed = !reusable && !computing;
-        if (computed && index != null && "UPDATING".equals(index.state()) && rule.usesPatterns()) {
-            // Members refreshed tonight have moved past the ready day, and pattern scans are stored for a stock's
-            // newest window only: such a screen would leave them out. Stored results of the day are still served.
-            throw new UserInputException("Pattern screens on this index open again when tonight's data is ready.");
+        if (computed && index != null && "UPDATING".equals(index.state()) && (rule.usesPatterns() || rule.usesOutlook())) {
+            // Members refreshed tonight have moved past the ready day: pattern scans are stored for a stock's newest
+            // window only, and tonight's outlooks are not all written yet. Stored results of the day are still served.
+            throw new UserInputException("Pattern and outlook screens on this index open again when tonight's data is ready.");
         }
         // A screen that queued pattern preparations may be run again within the hour without counting as new.
         boolean freeRerun = computed && set != null && ((Number) set.get("preparing_count")).intValue() > 0
@@ -378,7 +378,7 @@ public class ScreenRunService {
             String error = run.error() == null ? null : ServerMessages.translate(run.error());
             return new RunView(id, run.status(), run.computed(), progress, queueAhead, poll, run.dataDay(), "FACTORY", run.sort(),
                     run.presetId(), universe, null, null, null, null, null, null, 0, 0, List.of(), error, false, run.definition(),
-                    run.savedScreenId());
+                    run.savedScreenId(), null);
         }
         Map<String, Object> set = jdbc.queryForList("""
                 select member_count, checked_count, matched_count, not_checked_count, preparing_count, newer_count
@@ -386,7 +386,7 @@ public class ScreenRunService {
                 """, run.cacheKey()).stream().findFirst().orElse(null);
         if (set == null) {
             return new RunView(id, run.status(), run.computed(), progress, null, null, run.dataDay(), "FACTORY", run.sort(), run.presetId(),
-                    universe, null, null, null, null, null, null, 0, 0, List.of(), null, true, run.definition(), run.savedScreenId());
+                    universe, null, null, null, null, null, null, 0, 0, List.of(), null, true, run.definition(), run.savedScreenId(), null);
         }
         int matched = number(set, "matched_count");
         int listed = Math.min(matched, LISTED);
@@ -396,10 +396,13 @@ public class ScreenRunService {
         jdbc.query("select reason, count(*) from screen_result_rows where cache_key = ? and not matched group by reason",
                 row -> { byReason.put(row.getString(1), row.getInt(2)); }, run.cacheKey());
         UniverseView sized = new UniverseView(universe.kind(), universe.id(), universe.name(), number(set, "member_count"));
+        // The Outlook column shows when a listed stock has a prepared outlook (plan §6.6, N14).
+        Integer outlooks = jdbc.queryForObject("select count(*) from screen_result_rows where cache_key = ? and matched and outlook_score is not null",
+                Integer.class, run.cacheKey());
         return new RunView(id, run.status(), run.computed(), new Progress(run.total(), run.total()), null, null, run.dataDay(), "FACTORY",
                 run.sort(), run.presetId(), sized, number(set, "checked_count"), matched, listed, number(set, "newer_count"),
                 number(set, "preparing_count"), new NotChecked(number(set, "not_checked_count"), byReason), page, pages,
-                listedRows(user, run.cacheKey(), run.sort(), page, listed), null, false, run.definition(), run.savedScreenId());
+                listedRows(user, run.cacheKey(), run.sort(), page, listed), null, false, run.definition(), run.savedScreenId(), outlooks);
     }
 
     private static int number(Map<String, Object> row, String column) {

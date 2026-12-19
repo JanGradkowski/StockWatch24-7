@@ -261,7 +261,7 @@ public class ScreenRunExecutor {
     }
 
     private record Row(long assetId, String symbol, boolean matched, String reason, Double changePercent, Long latestSignalAt,
-                       Integer conditionsMet, ObjectNode row) { }
+                       Integer conditionsMet, Double outlookScore, ObjectNode row) { }
 
     private void compute(Claimed run) {
         String index = ScreenUniverses.indexOf(run.universeKey());
@@ -294,6 +294,14 @@ public class ScreenRunExecutor {
         }
         Map<Long, StockAsset> entities = new HashMap<>();
         assets.findAllById(us.stream().map(ScreenUniverses.Member::assetId).toList()).forEach(asset -> entities.put(asset.getId(), asset));
+        // Factory outlooks of the screen's day (PR C2b): read by outlook conditions and shown in the Outlook column.
+        Map<Long, CustomAlertEvaluator.OutlookFact> outlookByAsset = universes.outlooks(us.stream().map(ScreenUniverses.Member::assetId).toList(),
+                run.dataDay());
+        Map<String, CustomAlertEvaluator.OutlookFact> outlookBySymbol = new HashMap<>();
+        us.forEach(member -> {
+            CustomAlertEvaluator.OutlookFact fact = outlookByAsset.get(member.assetId());
+            if (fact != null) outlookBySymbol.put(member.symbol(), fact);
+        });
         for (int start = 0; start < us.size(); start += BATCH) {
             renewSet(run, done, total);
             List<ScreenUniverses.Member> batch = us.subList(start, Math.min(us.size(), start + BATCH));
@@ -305,7 +313,7 @@ public class ScreenRunExecutor {
                 bySymbol.put(member.symbol(), member);
                 batchAssets.add(asset);
             }
-            ScreenEvaluator.RunResult result = evaluator.run(rule, kind, run.dataDay(), batchAssets, null);
+            ScreenEvaluator.RunResult result = evaluator.run(rule, kind, run.dataDay(), batchAssets, outlookBySymbol::get);
             for (ScreenEvaluator.MemberResult outcome : result.members()) {
                 ScreenUniverses.Member member = bySymbol.get(outcome.symbol());
                 if (member == null) continue;
@@ -313,7 +321,7 @@ public class ScreenRunExecutor {
                     checked++;
                     if (outcome.matched()) {
                         matched++;
-                        rows.add(match(member, outcome));
+                        rows.add(match(member, outcome, outlookByAsset.get(member.assetId())));
                     }
                 } else if (outcome.status() == ScreenEvaluator.MemberStatus.NOT_PREPARED && !outcome.details().contains("OUTLOOK")) {
                     // Fresh on the screen's day but its pattern scan is not stored: prepared in the background, no credits.
@@ -345,15 +353,22 @@ public class ScreenRunExecutor {
         details.forEach(list::add);
         if (lastData == null) row.putNull("lastData");
         else row.put("lastData", lastData.toString());
-        return new Row(member.assetId(), member.symbol(), false, reason, null, null, null, row);
+        return new Row(member.assetId(), member.symbol(), false, reason, null, null, null, null, row);
     }
 
-    private Row match(ScreenUniverses.Member member, ScreenEvaluator.MemberResult outcome) {
+    private Row match(ScreenUniverses.Member member, ScreenEvaluator.MemberResult outcome, CustomAlertEvaluator.OutlookFact outlook) {
         CustomAlertEvaluator.Result result = outcome.result();
         ObjectNode row = base(member);
         putNumber(row, "close", outcome.close());
         putNumber(row, "changePercent", outcome.changePercent());
-        row.putNull("outlook");
+        Double outlookScore = outlook == null || !Double.isFinite(outlook.score()) ? null : outlook.score();
+        if (outlook == null) {
+            row.putNull("outlook");
+        } else {
+            ObjectNode node = row.putObject("outlook");
+            node.put("classification", outlook.classification());
+            putNumber(node, "score", outlookScore);
+        }
         row.put("conditionsMet", result.matchedConditions());
         row.put("totalConditions", result.totalConditions());
         row.set("conditions", finite(json.valueToTree(result.conditions())));
@@ -361,7 +376,8 @@ public class ScreenRunExecutor {
         if (latest == null) row.putNull("latestSignalAt");
         else row.put("latestSignalAt", latest);
         row.put("lastData", outcome.lastData() == null ? null : outcome.lastData().toString());
-        return new Row(member.assetId(), member.symbol(), true, null, outcome.changePercent(), latest, result.matchedConditions(), row);
+        return new Row(member.assetId(), member.symbol(), true, null, outcome.changePercent(), latest, result.matchedConditions(),
+                outlookScore, row);
     }
 
     private static void putNumber(ObjectNode row, String field, Double value) {
@@ -424,9 +440,10 @@ public class ScreenRunExecutor {
             jdbc.batchUpdate("""
                     insert into screen_result_rows (cache_key, stock_asset_id, symbol, matched, reason, change_percent, outlook_score,
                                                     latest_signal_at, conditions_met, row)
-                    values (?, ?, ?, ?, ?, ?, null, ?, ?, ?::jsonb)
+                    values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?::jsonb)
                     """, rows.stream().map(row -> new Object[]{run.cacheKey(), row.assetId(), row.symbol(), row.matched(), row.reason(),
-                    row.changePercent() == null || !Double.isFinite(row.changePercent()) ? null : row.changePercent(), row.latestSignalAt(),
+                    row.changePercent() == null || !Double.isFinite(row.changePercent()) ? null : row.changePercent(), row.outlookScore(),
+                    row.latestSignalAt(),
                     row.conditionsMet(), json.writeValueAsString(row.row())}).toList());
             jdbc.update("""
                     update screen_runs set status = 'DONE', finished_at = current_timestamp, progress_done = ?, progress_total = ?,

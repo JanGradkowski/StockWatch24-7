@@ -127,6 +127,8 @@
 .sc-col-stock { width: 26%; }
 .sc-table .sc-col-num { width: 12%; text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .sc-col-why { width: auto; }
+.sc-col-outlook { width: 16%; }
+.sc-outlook-score { color: var(--muted-text); font-size: var(--fs-sm); font-variant-numeric: tabular-nums; }
 .sc-col-actions { width: 56px; text-align: right; }
 .sc-table th.sc-col-num .sc-sort { justify-content: flex-end; width: 100%; }
 .sc-table thead .sc-sort { display: inline-flex; align-items: center; gap: 4px; min-height: 28px; padding: 0; border: 0; background: none; color: inherit;
@@ -196,6 +198,11 @@ th[aria-sort="ascending"] .sc-sort, th[aria-sort="descending"] .sc-sort { color:
   .sc-table td.sc-col-num:not(.sc-change) { display: none; }
   .sc-table td.sc-change { grid-area: change; align-self: start; font-weight: 700; }
   .sc-table td.sc-col-why { grid-area: why; }
+  /* No header row on a phone: the outlook cell names itself. */
+  .sc-table.has-outlook tbody tr { grid-template-areas: "stock change menu" "outlook outlook outlook" "why why why"; }
+  .sc-table td.sc-col-outlook { grid-area: outlook; color: var(--muted-text); font-size: var(--fs-sm); }
+  .sc-table td.sc-col-outlook::before { content: attr(data-label) ": "; }
+  .sc-table td.sc-col-outlook.is-empty { display: none; }
   .sc-table td.sc-col-actions { grid-area: menu; align-self: start; }
   .sc-why .ca-chip-pair:nth-of-type(n+2), .sc-why > .ca-chip ~ .ca-chip { display: none; }
   .sc-col-actions .ca-menu > summary { width: 44px; height: 44px; }

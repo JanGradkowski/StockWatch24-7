@@ -7,6 +7,7 @@ import org.example.stockwatch247.service.HistoricalSignalCacheService;
 import org.example.stockwatch247.service.UserInputException;
 import org.example.stockwatch247.service.UsListings;
 import org.example.stockwatch247.service.WatchlistIndexCatalog;
+import org.example.stockwatch247.service.customalert.CustomAlertEvaluator;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpStatus;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -15,6 +16,7 @@ import org.springframework.web.server.ResponseStatusException;
 
 import java.time.LocalDate;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
@@ -146,11 +148,32 @@ public class ScreenUniverses {
     }
 
     /**
-     * The newest prepared day with factory outlooks. None until PR C2 computes them: until then outlook conditions and
-     * presets stay off even on a server whose nightly refresh prepares index days.
+     * The newest prepared day of this server's indexes with factory outlooks (PR C2b, plan §1.6, N14): outlook
+     * conditions, presets and the Outlook column wait for it.
      */
     public Optional<LocalDate> outlookDay() {
-        return Optional.empty();
+        if (prepared.isEmpty()) return Optional.empty();
+        return Optional.ofNullable(jdbc.queryForObject("""
+                select max(d.trading_day) from screen_prepared_days d
+                where d.universe_id = any (?) and d.status in ('READY', 'PARTIAL')
+                  and exists (select 1 from screen_member_facts f
+                              where f.interval = 'DAILY' and f.candle_timestamp = (d.trading_day - date '1970-01-01')::bigint * 86400
+                                and f.outlook_classification is not null)
+                """, LocalDate.class, (Object) prepared.toArray(String[]::new)));
+    }
+
+    /** The factory outlooks prepared for {@code day}, by asset id; members without one are left out. */
+    public Map<Long, CustomAlertEvaluator.OutlookFact> outlooks(List<Long> assetIds, LocalDate day) {
+        Map<Long, CustomAlertEvaluator.OutlookFact> outlooks = new HashMap<>();
+        if (assetIds.isEmpty()) return outlooks;
+        long timestamp = day.atStartOfDay(java.time.ZoneOffset.UTC).toEpochSecond();
+        jdbc.query("""
+                select stock_asset_id, outlook_classification, outlook_score from screen_member_facts
+                where interval = 'DAILY' and candle_timestamp = ? and outlook_classification is not null and stock_asset_id = any (?)
+                """, row -> {
+            outlooks.put(row.getLong(1), new CustomAlertEvaluator.OutlookFact(timestamp, row.getString(2), row.getDouble(3)));
+        }, timestamp, assetIds.toArray(Long[]::new));
+        return outlooks;
     }
 
     /**

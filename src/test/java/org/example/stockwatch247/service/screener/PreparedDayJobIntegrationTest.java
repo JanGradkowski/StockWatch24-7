@@ -28,6 +28,7 @@ import java.util.List;
 import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.AdditionalMatchers.not;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyString;
@@ -128,10 +129,16 @@ class PreparedDayJobIntegrationTest {
                 .containsEntry("not_checked", 0).containsEntry("requests_used", 30).containsEntry("final_pass", false);
         assertThat(universes.readyIndexDay()).contains(day);
         // The probe asked 30 bars of three members; each member then got one whole window (a new stock has no rows).
-        verify(twelveData, times(3)).getTimeSeries(anyString(), anyString(), eq(30));
-        verify(twelveData, times(30)).getTimeSeries(anyString(), anyString(), eq(1_200));
+        verify(twelveData, times(3)).getTimeSeries(not(eq(PreparedDayJob.BENCHMARK)), anyString(), eq(30));
+        verify(twelveData, times(30)).getTimeSeries(not(eq(PreparedDayJob.BENCHMARK)), anyString(), eq(1_200));
+        // The S&P 500 for the outlook's market-relative vote: its whole window once.
+        verify(twelveData).getTimeSeries(eq(PreparedDayJob.BENCHMARK), anyString(), eq(1_200));
         Map<String, Object> aapl = facts("AAPL", day);
-        assertThat(aapl).containsEntry("status", "FRESH").containsEntry("volume", volume(day));
+        assertThat(aapl).containsEntry("status", "FRESH").containsEntry("volume", volume(day)).containsEntry("benchmark_vote_dropped", false);
+        assertThat(aapl.get("outlook_classification")).asString().endsWith(" outlook");
+        assertThat(jdbc.queryForObject("select count(*) from screen_member_facts where outlook_classification is not null", Integer.class))
+                .isEqualTo(30);
+        assertThat(universes.outlookDay()).contains(day);
         assertThat((BigDecimal) aapl.get("close")).isEqualByComparingTo(BigDecimal.valueOf(price("AAPL", day)));
         assertThat((BigDecimal) aapl.get("previous_close")).isEqualByComparingTo(BigDecimal.valueOf(price("AAPL", day.minusDays(day.getDayOfWeek() == DayOfWeek.MONDAY ? 3 : 1))));
         assertThat(jdbc.queryForObject("select count(*) from analysis_requests where priority = 4 and interval = 'DAILY'", Integer.class))
@@ -151,11 +158,28 @@ class PreparedDayJobIntegrationTest {
         jdbc.update("update market_data_sync_state set last_success_at = now() - interval '1 day'");
         assertThat(job.open(false)).isEqualTo(PreparedDayJob.Outcome.OPENED);
         workUntilDone();
-        verify(twelveData, times(30)).getTimeSeries(anyString(), anyString(), eq(30));
+        verify(twelveData, times(30)).getTimeSeries(not(eq(PreparedDayJob.BENCHMARK)), anyString(), eq(30));
+        verify(twelveData).getTimeSeries(eq(PreparedDayJob.BENCHMARK), anyString(), eq(30));
         assertThat(dayRow()).containsEntry("requests_used", 27);
         verify(twelveData, never()).getTimeSeries(anyString(), anyString(), eq(1_200));
         assertThat(dayRow()).containsEntry("status", "READY").containsEntry("fresh", 30);
         assertThat(universes.readyIndexDay()).contains(next);
+        assertThat(universes.outlookDay()).contains(next);
+    }
+
+    @Test
+    void outlooksDropTheMarketVoteWhenTheBenchmarkIsNotFromTwelveData() {
+        // A plan that doesn't serve the index, and older rows from elsewhere: the vote can't be counted (plan §1.6, N7).
+        when(twelveData.getTimeSeries(eq(PreparedDayJob.BENCHMARK), anyString(), anyInt())).thenThrow(new IllegalStateException("**symbol** not available"));
+        yahooWindow(PreparedDayJob.BENCHMARK);
+
+        assertThat(job.open(false)).isEqualTo(PreparedDayJob.Outcome.OPENED);
+        workUntilDone();
+
+        assertThat(dayRow()).containsEntry("status", "READY").containsEntry("fresh", 30);
+        assertThat(jdbc.queryForObject("select count(*) from screen_member_facts where benchmark_vote_dropped and outlook_classification is not null",
+                Integer.class)).isEqualTo(30);
+        assertThat(job.benchmarkUsable(day)).isFalse();
     }
 
     @Test

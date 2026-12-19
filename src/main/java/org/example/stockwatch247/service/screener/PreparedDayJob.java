@@ -6,6 +6,7 @@ import org.example.stockwatch247.service.CandleCompletionService;
 import org.example.stockwatch247.service.ElliottAlertInputs;
 import org.example.stockwatch247.service.MarketDataProviderRequestBudget;
 import org.example.stockwatch247.service.MarketDataService;
+import org.example.stockwatch247.service.TechnicalOutlookService;
 import org.example.stockwatch247.service.customalert.ElliottHistoryStore;
 import org.example.stockwatch247.service.customalert.SharedAnalysisStore;
 import org.slf4j.Logger;
@@ -64,6 +65,10 @@ public class PreparedDayJob {
     static final int STALE_SESSIONS_BEFORE_WEEKLY = 10;
     static final int RETRY_DAYS = 30;
     static final String OUT_OF_CREDITS = "Out of the night's credits";
+    /** The outlook's market-relative vote compares with the S&P 500 (plan §1.6). */
+    static final String BENCHMARK = "^GSPC";
+    /** Daily rows the market comparison reads ({@code TechnicalOutlookService.MARKET_HISTORY_CANDLES}). */
+    static final int BENCHMARK_ROWS = 420;
     private static final long OPEN_LOCK = 7_510_116L;
 
     private final JdbcTemplate jdbc;
@@ -79,6 +84,7 @@ public class PreparedDayJob {
     private final long sliceMillis;
     private final String owner = "prepared-day-" + UUID.randomUUID();
     private BackgroundJobDispatcher dispatcher;
+    private TechnicalOutlookService outlooks;
     /** The screener's minute was used: this instance's slices wait until then. */
     private volatile Instant nextMinute = Instant.EPOCH;
     private volatile Instant pauseLogged = Instant.EPOCH;
@@ -105,6 +111,11 @@ public class PreparedDayJob {
     @Autowired(required = false)
     void configureDispatcher(BackgroundJobDispatcher dispatcher) {
         this.dispatcher = dispatcher;
+    }
+
+    @Autowired(required = false)
+    void configureOutlooks(TechnicalOutlookService outlooks) {
+        this.outlooks = outlooks;
     }
 
     static List<String> universes(String configured) {
@@ -201,6 +212,7 @@ public class PreparedDayJob {
             log.info("Screener refresh: nothing newer than {} (probe day {}) and nothing to retry; no further requests.", prepared, day);
             return Outcome.NOTHING_NEW;
         }
+        if (newDay) refreshBenchmark(day);
         ScreenRefreshBudget.Allowance allowance = budget.measure();
         for (String universe : universes) {
             jdbc.update("""
@@ -230,6 +242,47 @@ public class PreparedDayJob {
                 allowance.screenerUsedToday(), allowance.reserve(), allowance.measured() ? "measured" : "set", allowance.headroom(),
                 allowance.allowed());
         return Outcome.OPENED;
+    }
+
+    /**
+     * Plan §1.6, open question 1: the outlook's market-relative vote reads {@code ^GSPC}. One request a night, or a
+     * second, whole one when the stored window has rows from elsewhere. Whether the plan in use serves the index is
+     * logged; outlooks drop the vote when its rows fail the source rule.
+     */
+    void refreshBenchmark(LocalDate day) {
+        String outcome;
+        Integer stored = jdbc.queryForObject("select count(*) from candles where symbol = ? and time_interval = '1d' and source = 'TWELVE_DATA'",
+                Integer.class, BENCHMARK);
+        try {
+            // Without a stored window the first request brings the whole one: the comparison reads 420 rows.
+            int size = stored != null && stored >= BENCHMARK_ROWS ? DELTA_BARS : WINDOW + 1;
+            MarketDataService.CandleSyncResult result = market.refreshForScreens(BENCHMARK, "1d", size, true);
+            if (result.failureMessage() == null && size == DELTA_BARS && !benchmarkUsable(day)) {
+                result = market.refreshForScreens(BENCHMARK, "1d", WINDOW + 1, false);
+            }
+            outcome = result.failureMessage() != null ? result.failureMessage() : String.valueOf(result.source());
+        } catch (MarketDataProviderRequestBudget.BudgetUnavailableException refused) {
+            outcome = "refused by the request budget: " + refused.getMessage();
+        }
+        boolean usable = benchmarkUsable(day);
+        // This night's members read this answer, not one an earlier pass kept for the same day.
+        benchmarkByDay.put(day, usable);
+        if (usable) {
+            log.info("Screener refresh: {} for {} ({}); outlooks count the market-relative vote.", BENCHMARK, day, outcome);
+        } else {
+            log.warn("Screener refresh: {} has no Twelve Data window for {} ({}); outlooks drop the market-relative vote.",
+                    BENCHMARK, day, outcome);
+        }
+    }
+
+    /** The benchmark has {@code day}'s row and its whole compared window comes from Twelve Data (N7). */
+    boolean benchmarkUsable(LocalDate day) {
+        return Boolean.TRUE.equals(jdbc.queryForObject("""
+                select coalesce(bool_or(timestamp = ?) and bool_and(source = 'TWELVE_DATA'), false) from (
+                    select timestamp, source from candles where symbol = ? and time_interval = '1d' and timestamp <= ?
+                    order by timestamp desc limit ?
+                ) window_rows
+                """, Boolean.class, timestamp(day), BENCHMARK, timestamp(day), BENCHMARK_ROWS));
     }
 
     /**
@@ -492,11 +545,14 @@ public class PreparedDayJob {
             Object close = bars.getFirst().get("close_price");
             Object volume = bars.getFirst().get("volume");
             Object previous = bars.size() < 2 ? null : bars.get(1).get("close_price");
+            TechnicalOutlookService.FactoryOutlook outlook = outlook(member, dayTimestamp);
             jdbc.update("""
                     update screen_member_facts set status = 'FRESH', close = ?, previous_close = ?, volume = ?, analysed_at = current_timestamp,
+                        outlook_classification = ?, outlook_score = ?, benchmark_vote_dropped = ?,
                         lease_owner = null, lease_until = null, last_error = null
                     where stock_asset_id = ? and interval = 'DAILY' and candle_timestamp = ?
-                    """, close, previous, volume, member.assetId(), dayTimestamp);
+                    """, close, previous, volume, outlook == null ? null : outlook.classification(), outlook == null ? null : outlook.score(),
+                    outlook != null && !outlook.marketVote(), member.assetId(), dayTimestamp);
             jdbc.update("""
                     insert into screen_member_state (stock_asset_id) values (?)
                     on conflict (stock_asset_id) do update set source_persistent_since = null, source_failing_dates = null,
@@ -516,6 +572,31 @@ public class PreparedDayJob {
                 where stock_asset_id = ? and interval = 'DAILY' and candle_timestamp = ?
                 """, status.name(), error.length() > 300 ? error.substring(0, 300) : error, member.assetId(), dayTimestamp);
         if (status == Status.STALE) staleSchedule(member, ScreenDataDay.dayOf(window.newest()));
+    }
+
+    /** Benchmark checks of this instance, per day: one query a day, not one per member. */
+    private final Map<LocalDate, Boolean> benchmarkByDay = new java.util.concurrent.ConcurrentHashMap<>();
+
+    /** Time spent on outlooks, for the slice log: plan §1.9 asks whether they need the analysis pool. */
+    private final java.util.concurrent.atomic.AtomicLong outlookNanos = new java.util.concurrent.atomic.AtomicLong();
+    private final java.util.concurrent.atomic.AtomicInteger outlookCount = new java.util.concurrent.atomic.AtomicInteger();
+
+    /** The member's factory outlook of its fresh day (plan §1.6), or null when it can't be computed for that day. */
+    private TechnicalOutlookService.FactoryOutlook outlook(Claimed member, long dayTimestamp) {
+        if (outlooks == null) return null;
+        long started = System.nanoTime();
+        try {
+            boolean vote = benchmarkByDay.computeIfAbsent(member.day(), this::benchmarkUsable);
+            if (benchmarkByDay.size() > 8) benchmarkByDay.keySet().removeIf(day -> day.isBefore(member.day().minusDays(7)));
+            TechnicalOutlookService.FactoryOutlook outlook = outlooks.factoryOutlook(member.symbol(), vote);
+            return outlook != null && outlook.candleTimestamp() == dayTimestamp ? outlook : null;
+        } catch (RuntimeException failure) {
+            log.warn("Screener refresh: outlook of {} for {} failed: {}", member.symbol(), member.day(), failure.toString());
+            return null;
+        } finally {
+            outlookNanos.addAndGet(System.nanoTime() - started);
+            outlookCount.incrementAndGet();
+        }
     }
 
     /** §2.6, R18: a member stale for more than 10 sessions (left the index, changed ticker) is tried weekly, not nightly. */
@@ -589,8 +670,10 @@ public class PreparedDayJob {
                         where d.universe_id = ? and d.trading_day = ?
                         """, spent, OUT_OF_CREDITS, universe, timestamp, universe, day);
             }
-            log.info("Screener refresh on {}: requests this slice {}{}; {}.", day, spent, outOfCredits ? ", out of credits" : "",
-                    jdbc.queryForList("select universe_id || ' ' || status || ' ' || fresh || '/' || members from screen_prepared_days"
+            int outlooked = outlookCount.getAndSet(0);
+            long outlookMillis = outlookNanos.getAndSet(0) / 1_000_000L;
+            log.info("Screener refresh on {}: requests this slice {}{}; outlooks {} in {} ms; {}.", day, spent, outOfCredits ? ", out of credits" : "",
+                    outlooked, outlookMillis, jdbc.queryForList("select universe_id || ' ' || status || ' ' || fresh || '/' || members from screen_prepared_days"
                             + " where universe_id = any (?) and trading_day = ?", String.class, ids, day));
         }
         forgetOld();

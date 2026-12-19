@@ -137,7 +137,7 @@ test('a prepared index can be picked, run and saved; one updating tonight says w
   assert.match(note, /The close of Dec 15 is being prepared\. Until it's ready, screens use Dec 14 and pattern screens wait\./);
   const hint = document.querySelector('[data-sc-run-hint]');
   assert.ok(!hint.hidden, 'the default example has pattern conditions');
-  assert.equal(hint.textContent, "Pattern rules on this index wait for tonight's data. Results already worked out for Dec 14 still open.");
+  assert.equal(hint.textContent, "Pattern and outlook rules on this index wait for tonight's data. Results already worked out for Dec 14 still open.");
   document.querySelector('[data-sc-tab="quick"]').click();
   const kind = document.querySelector('[data-sc-quick="kind"]');
   kind.value = 'AVERAGE';
@@ -217,6 +217,59 @@ test('the quick filter writes the rule as the builder does, confirmed candlestic
   kind.value = 'DIVERGENCE';
   kind.dispatchEvent(new window.Event('change'));
   assert.equal(quick().groups[0].conditions[0].kind, 'DIVERGENCE');
+  dom.window.close();
+});
+
+test('with prepared outlooks the quick filter offers the outlook and results add an Outlook column', async () => {
+  const outlookOption = document => document.querySelector('[data-sc-quick="kind"] option[value="OUTLOOK"]');
+  const without = load();
+  await ready(without.window);
+  assert.ok(outlookOption(without.document).hidden && outlookOption(without.document).disabled, 'no outlook row before outlooks are prepared');
+  without.dom.window.close();
+
+  const rows = doneRun().rows;
+  const run = doneRun({ outlooks: 1, rows: [{ ...rows[0], outlook: { classification: 'Strong buy outlook', score: 0.8 } }, { ...rows[1], outlook: null }] });
+  let sortBody = null;
+  const { dom, window, document } = load({ routes: {
+    'GET /api/screens/catalog': () => ({ status: 200, body: { ...CATALOG, kinds: [...CATALOG.kinds, 'OUTLOOK'] } }),
+    'POST /api/screens/runs': () => ({ status: 200, body: run }),
+    [`POST /api/screens/runs/${run.id}/sort`]: options => { sortBody = JSON.parse(options.body); return { status: 200, body: { ...run, sort: sortBody.sort } }; }
+  } });
+  await ready(window);
+  assert.ok(!outlookOption(document).hidden && !outlookOption(document).disabled);
+  const kind = document.querySelector('[data-sc-quick="kind"]');
+  kind.value = 'OUTLOOK';
+  kind.dispatchEvent(new window.Event('change'));
+  assert.ok(!document.querySelector('[data-sc-quick-for="outlook"]').hidden);
+  assert.ok(document.querySelector('[data-sc-quick-for="pattern"]').hidden);
+  const quick = () => JSON.parse(JSON.stringify(window.StockWatchScreener.quickDefinition())).groups[0].conditions[0];
+  assert.deepEqual(quick(), { id: 'c1', negate: false, kind: 'OUTLOOK', direction: 'BUY', strength: 'STRONG' });
+  const level = document.querySelector('[data-sc-quick="outlook"]');
+  level.value = 'SELL.MODERATE';
+  level.dispatchEvent(new window.Event('change'));
+  assert.deepEqual([quick().direction, quick().strength], ['SELL', 'MODERATE']);
+
+  document.querySelector('[data-sc-run]').click();
+  await settle(window, 5);
+  assert.match(document.querySelector('[data-sc-data-line]').textContent, / · Outlook: default settings$/);
+  assert.deepEqual([...document.querySelectorAll('.sc-table thead th')].map(th => th.textContent), ['Stock', 'Close', 'Change', 'Outlook', 'Why it matched', 'Actions']);
+  const cells = [...document.querySelectorAll('.sc-table tbody td.sc-col-outlook')];
+  assert.deepEqual(cells.map(cell => cell.textContent), ['Strong buy +80+80 on a scale of ±100', '—'], 'a screen reader hears the scale once');
+  assert.equal(cells[0].querySelector('.sc-outlook-score').getAttribute('aria-hidden'), 'true');
+  assert.equal(cells[0].dataset.label, 'Outlook', 'on a phone the cell names itself');
+  assert.ok(cells[1].classList.contains('is-empty'));
+  [...document.querySelectorAll('.sc-sort')].find(button => button.textContent === 'Outlook').click();
+  await settle(window, 5);
+  assert.deepEqual(sortBody, { sort: 'outlook,desc' }, 'strongest buy first');
+
+  // A run without outlooks keeps the four columns.
+  const plain = load({ routes: { 'POST /api/screens/runs': () => ({ status: 200, body: doneRun() }) } });
+  await ready(plain.window);
+  plain.document.querySelector('[data-sc-run]').click();
+  await settle(plain.window, 5);
+  assert.equal(plain.document.querySelector('.sc-col-outlook'), null);
+  assert.doesNotMatch(plain.document.querySelector('[data-sc-data-line]').textContent, /Outlook/);
+  plain.dom.window.close();
   dom.window.close();
 });
 

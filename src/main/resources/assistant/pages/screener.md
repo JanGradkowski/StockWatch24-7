@@ -15,19 +15,22 @@ matching, the user creates a custom alert, which the page starts from the screen
 
 - **{{msg:screener.universe}}**: one of the user's watchlists (lists of up to 600 stocks). The line under it says how
   many stocks have data for the newest close; stocks with alerts, or opened recently, are kept current.
-  **{{msg:js.screener.universe.keepCurrent}}** opens the list. Stocks outside the US are not checked. Index universes
-  (S&P 500, Nasdaq-100, Dow Jones) are listed but not prepared on this server yet.
+  **{{msg:js.screener.universe.keepCurrent}}** opens the list. Stocks outside the US are not checked. Or a US index
+  (S&P 500, Nasdaq-100, Dow Jones), once prepared overnight (the note names that close). While the next close is
+  prepared, index screens use the previous one; pattern and outlook rules wait.
 - **{{msg:screener.filter}}** with four tabs: **{{msg:screener.tab.presets}}** (cards from the custom alert example
   catalog, plus a few screen-only ones), **{{msg:screener.tab.quick}}** (one pattern family or RSI divergence with a
-  direction and **{{msg:screener.quick.within}}**, or the close above or below the 50- or 200-day simple average) and
+  direction and **{{msg:screener.quick.within}}**, the close above or below the 50- or 200-day simple average, or the
+  outlook once prepared) and
   **{{msg:screener.tab.alert}}** (the rule of one of the user's daily custom alerts; rules with insider or Congress
   trades, or all-time highs and lows, cannot be screened), and **{{msg:screener.tab.saved}}** (the user's saved
-  screens, pinned first; choosing one picks its list and rule, and it runs in its saved sort). Each saved screen has a
-  menu to pin it, rename it or delete it; one whose list was deleted can't run and says so. The rule shows as chips
+  screens, pinned first; choosing one picks its list and rule, and it runs in its saved sort). Each has a menu to pin,
+  rename or delete it; one whose list was deleted can't run. The rule shows as chips
   under the tabs.
 - **{{msg:screener.run}}**, with how many new screens are left today.
 - Results: "{{msg:js.screener.col.stock}}", "{{msg:js.screener.col.close}}", "{{msg:js.screener.col.change}}",
-  "{{msg:js.screener.col.why}}" (the conditions that passed) and a row menu (open the stock,
+  "{{msg:js.screener.col.outlook}}" (if prepared), "{{msg:js.screener.col.why}}"
+  (the conditions that passed) and a row menu (open the stock,
   **{{msg:js.screener.action.addToList}}**, or create an alert for that one stock).
   Click a column heading to sort; it re-sorts the same results without running again. At most 100 matches are
   listed, 50 per page; with more, narrow the rule.
@@ -49,7 +52,8 @@ All stocks of a screen are read on one close, named in the data line above the r
 chart patterns reads stored pattern detections; stocks without them are prepared in the background
 ("{{msg:js.screener.notChecked.PREPARING}}"), and running the screen again a few minutes later checks them.
 That re-run within the hour doesn't count toward the daily limit. Screens use the default detection settings, not
-the user's own, so they can differ from the user's alerts.
+the user's own, so they can differ from the user's alerts. Outlooks come overnight, for index stocks only, with default
+settings and no personal signals.
 
 ## Limits
 
