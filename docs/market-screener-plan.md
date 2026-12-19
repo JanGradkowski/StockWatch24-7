@@ -500,6 +500,35 @@ from the next night.
 - The first night costs about 33 credits: the probe plus a 1,200-bar window for each member without one.
 - Later nights cost about 30: the probe, and one 30-bar delta per member the probe didn't cover.
 
+### 2.13 C2a as built (2026-12-18)
+
+C2 is built as two PRs: **C2a** (index screens, this section) and **C2b** (the factory outlook with the `^GSPC` check,
+outlook presets and column, decision 8's screened lists).
+
+**Picker states** (`ScreenUniverses.index`), for indexes in `screener.refresh.universes` while the refresh is on:
+
+| State | When | Runs |
+|---|---|---|
+| READY | A READY or PARTIAL day, none newer being prepared | Read that day |
+| UPDATING | A newer day is PREPARING | Value and divergence rules read the ready day. Pattern rules answer only from a reusable stored set; otherwise 400 "Pattern screens on this index open again when tonight's data is ready." The page says so beside Run before the click |
+| PREPARING | No ready day yet | Option disabled; 400 "being prepared for the first time tonight" |
+| NOT_PREPARED | Refresh off, or the index isn't configured | Option disabled; 400 as in §2.7 |
+
+**Runs**
+- Universe key `index:<id>`; members from `screen_universe_members`, all treated as US listings.
+- Results are shared between accounts and reusable for 48 h (the key has the day, so a new day computes anew); a
+  set that queued SCREENED preparations stays at 2 minutes.
+
+**Saved screens** keep an index (`universe_id`); a screen whose index isn't prepared on the server can be renamed or
+deleted, not run.
+
+**Split hook:** `CorporateActionService.apply` on a `1d` or `1wk` series ends reuse of the READY index sets of the
+indexes that hold the stock. Watchlist sets (15 minutes) are left alone; a weekly split ends reuse of all of the
+index's sets, not only those with weekly conditions, which is simpler and only costs a recompute.
+
+**Page:** the row label is "Stocks"; the intro mentions US indexes; the note under an index says how many members the
+night prepared and, while updating, which day screens use.
+
 ## 3. Cost of one scan
 
 ### 3.1 Measured numbers

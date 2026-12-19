@@ -15,7 +15,7 @@
 .sc-row-body { display: grid; gap: var(--space-3); min-width: 0; }
 .sc-select { max-width: 100%; min-height: 40px; padding: 6px 10px; border: 1px solid var(--glass-border); border-radius: var(--radius-sm);
   background: var(--surface); color: var(--text-color); font: inherit; font-size: var(--fs-md); }
-.sc-row-body > .sc-select { width: min(100%, 460px); }
+.sc-row-body > .sc-select { width: min(100%, 600px); }
 .sc-select:focus-visible { outline: 2px solid var(--primary-color); outline-offset: 1px; }
 .sc-note { margin: 0; color: var(--text-soft); font-size: var(--fs-sm); line-height: var(--lh-normal); }
 .sc-note-line { display: block; margin-top: 2px; }
@@ -65,6 +65,8 @@
 .sc-run { min-height: 40px; padding: 0 20px; }
 .sc-quota { margin: 0; color: var(--muted-text); font-size: var(--fs-sm); }
 .sc-quota.is-out { color: var(--text-color); }
+.sc-run-hint { flex-basis: 100%; margin: 0; color: var(--text-color); font-size: var(--fs-sm); }
+.sc-run-hint[hidden] { display: none; }
 
 .sc-folded { display: flex; align-items: center; justify-content: space-between; gap: var(--space-3); }
 .sc-folded[hidden], .sc-setup-body[hidden] { display: none; }

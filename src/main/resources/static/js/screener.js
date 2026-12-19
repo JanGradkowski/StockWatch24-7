@@ -15,7 +15,7 @@
     tabs: [...root.querySelectorAll('[data-sc-tab]')], panels: [...root.querySelectorAll('[data-sc-panel]')],
     presets: $('[data-sc-presets]'), quick: Object.fromEntries([...root.querySelectorAll('[data-sc-quick]')].map(node => [node.dataset.scQuick, node])),
     alert: $('[data-sc-alert]'), alertNote: $('[data-sc-alert-note]'), rule: $('[data-sc-rule]'),
-    run: $('[data-sc-run]'), quota: $('[data-sc-quota]'), status: $('[data-sc-status]'), announcer: $('[data-sc-announce]'),
+    run: $('[data-sc-run]'), runHint: $('[data-sc-run-hint]'), quota: $('[data-sc-quota]'), status: $('[data-sc-status]'), announcer: $('[data-sc-announce]'),
     setupBody: $('[data-sc-setup-body]'), folded: $('[data-sc-folded]'), foldedText: $('[data-sc-folded-text]'), unfold: $('[data-sc-unfold]'),
     results: $('[data-sc-results]'), heading: $('#sc-results-heading'), dataLine: $('[data-sc-data-line]'),
     progress: $('[data-sc-progress]'), progressBar: $('[data-sc-progress-bar]'), progressText: $('[data-sc-progress-text]'), cancel: $('[data-sc-cancel]'),
@@ -77,18 +77,32 @@
 
   // ------------------------------------------------------------------ universe
 
+  /** The picked universe: one of the person's watchlists, or an index with a prepared day (PR C2). */
   function selectedUniverse() {
     const value = nodes.universe.value || '';
     const [kind, id] = value.split(':');
     if (kind === 'watchlist') return state.catalog?.watchlists.find(list => String(list.id) === id) || null;
+    if (kind === 'index') return state.catalog?.indexes.find(index => index.id === id && index.readyDay) || null;
     return null;
+  }
+
+  /** Indexes carry their preparation state; watchlists don't. */
+  const isIndex = universe => Boolean(universe && universe.state);
+  const universeRequest = universe => isIndex(universe) ? { kind: 'INDEX', id: universe.id } : { kind: 'WATCHLIST', watchlistId: universe.id };
+  const universeValue = screen => screen.indexId ? `index:${screen.indexId}` : `watchlist:${screen.watchlistId}`;
+
+  function indexState(index) {
+    if (index.state === 'READY') return i18n.t('screener.universe.state.READY', shortDay(index.readyDay));
+    if (index.state === 'UPDATING') return i18n.t('screener.universe.state.UPDATING', shortDay(index.readyDay));
+    return i18n.t(`screener.universe.state.${index.state}`);
   }
 
   function renderUniverses() {
     const { watchlists, indexes } = state.catalog;
     const select = nodes.universe;
     select.replaceChildren();
-    if (!watchlists.length) select.append(new Option(i18n.t('screener.universe.noLists'), ''));
+    const runnableIndexes = indexes.filter(index => index.readyDay);
+    if (!watchlists.length && !runnableIndexes.length) select.append(new Option(i18n.t('screener.universe.noLists'), ''));
     const yours = el('optgroup');
     yours.label = i18n.t('screener.universe.yourLists');
     watchlists.forEach(list => yours.append(new Option(i18n.plural('screener.universe.option', list.members, list.name, i18n.number(list.members)), `watchlist:${list.id}`)));
@@ -96,15 +110,16 @@
     const indexGroup = el('optgroup');
     indexGroup.label = i18n.t('screener.universe.indexes');
     indexes.forEach(index => {
-      const option = new Option(i18n.t('screener.universe.indexOption', index.name, i18n.number(index.members), i18n.t(`screener.universe.state.${index.state}`)), `index:${index.id}`);
-      option.disabled = index.state !== 'READY';
+      const option = new Option(i18n.t('screener.universe.indexOption', index.name, i18n.number(index.members), indexState(index)), `index:${index.id}`);
+      option.disabled = !index.readyDay;
       indexGroup.append(option);
     });
     select.append(indexGroup);
     const wanted = root.dataset.watchlist ? `watchlist:${root.dataset.watchlist}` : null;
     if (wanted && watchlists.some(list => `watchlist:${list.id}` === wanted)) select.value = wanted;
     else if (watchlists.length) select.value = `watchlist:${watchlists[0].id}`;
-    select.disabled = !watchlists.length;
+    else if (runnableIndexes.length) select.value = `index:${runnableIndexes[0].id}`;
+    select.disabled = !watchlists.length && !runnableIndexes.length;
     renderUniverseNote();
   }
 
@@ -113,6 +128,10 @@
     const list = selectedUniverse();
     const note = nodes.universeNote;
     note.replaceChildren();
+    if (isIndex(list)) {
+      renderIndexNote(list, note);
+      return;
+    }
     if (!state.catalog?.watchlists.length) {
       note.append(i18n.t('screener.universe.noListsHelp'), ' ');
       note.append(link(i18n.t('screener.universe.createList'), '/watchlists'));
@@ -135,6 +154,12 @@
     const outside = list.members - list.usMembers;
     if (outside > 0 && list.usMembers) note.append(el('span', 'sc-note-line', i18n.plural('screener.universe.outsideUs', outside, i18n.number(outside), i18n.number(list.members))));
     if (list.members > state.catalog.limits.members) note.append(el('span', 'sc-note-line', i18n.t('screener.universe.tooBig', i18n.number(state.catalog.limits.members))));
+  }
+
+  /** Plan §6.4: how current a prepared index is, and what waits while a newer day is prepared. */
+  function renderIndexNote(index, note) {
+    note.append(i18n.t('screener.universe.indexCurrent', i18n.number(index.current), i18n.number(index.members), shortDay(index.readyDay)));
+    if (index.preparingDay) note.append(el('span', 'sc-note-line', i18n.t('screener.universe.indexUpdating', shortDay(index.preparingDay), shortDay(index.readyDay))));
   }
 
   function link(label, href) {
@@ -349,9 +374,17 @@
 
   function updateRunButton() {
     const list = selectedUniverse();
+    const definition = currentDefinition();
     const active = state.run && !finished(state.run);
-    nodes.run.disabled = !state.catalog || !list || !list.usMembers || !currentDefinition() || active || state.starting;
+    nodes.run.disabled = !state.catalog || !list || !(isIndex(list) || list.usMembers) || !definition || active || state.starting;
+    // Said before the click: tonight's refresh moves members past the ready day, so only stored pattern results of
+    // that day can answer (plan §1.7). Run stays on for them.
+    const waits = isIndex(list) && Boolean(list.preparingDay) && usesPatterns(definition);
+    nodes.runHint.hidden = !waits;
+    nodes.runHint.textContent = waits ? i18n.t('screener.run.patternsWait', shortDay(list.readyDay)) : '';
   }
+
+  const usesPatterns = definition => (definition?.groups || []).some(group => (group.conditions || []).some(condition => condition.kind === 'PATTERN'));
 
   const finished = run => run.status !== 'QUEUED' && run.status !== 'RUNNING';
 
@@ -376,9 +409,9 @@
     const saved = state.tab === 'saved' ? savedScreen() : null;
     try {
       const { body } = await api('/api/screens/runs', { method: 'POST', body: JSON.stringify({
-        universe: { kind: 'WATCHLIST', watchlistId: list.id }, interval: 'DAILY', sort: saved?.sort || state.run?.sort || null, definition,
+        universe: universeRequest(list), interval: 'DAILY', sort: saved?.sort || state.run?.sort || null, definition,
         presetId: state.tab === 'presets' ? state.presetId : saved?.presetId || null,
-        savedScreenId: saved && saved.watchlistId === list.id ? saved.id : null
+        savedScreenId: saved && universeValue(saved) === nodes.universe.value ? saved.id : null
       }) });
       state.page = 0;
       if (state.tab === 'alert' || saved) state.names[body.id] = currentRuleName();
@@ -664,7 +697,7 @@
         button(i18n.t('screener.actions.list'), opener => listDialog(run, opener)));
     }
     // A screen with no matches today can still be worth keeping; one that ran from a saved screen already is.
-    if (run.universe?.kind === 'WATCHLIST' && run.universe.id != null && !run.savedScreenId && !state.savedFromRun[run.id]) {
+    if (run.universe?.id != null && !run.savedScreenId && !state.savedFromRun[run.id]) {
       buttons.push(button(i18n.t('screener.actions.save'), opener => saveDialog(run, opener)));
     }
     if (!buttons.length) return;
@@ -823,8 +856,10 @@
   // ------------------------------------------------------------------ saved screens (plan §7, PR D)
 
   const savedScreen = () => state.saved?.find(screen => screen.id === state.savedId) || null;
-  /** A screen whose list was deleted can be renamed or deleted, not run. */
-  const runnable = screen => screen.watchlistId != null && screen.watchlistName != null;
+  /** A screen whose list was deleted, or whose index isn't prepared here, can be renamed or deleted, not run. */
+  const runnable = screen => screen.indexId
+    ? Boolean(state.catalog?.indexes.find(index => index.id === screen.indexId)?.readyDay)
+    : screen.watchlistId != null && screen.watchlistName != null;
   const shortTime = value => i18n.date(new Date(value), { day: 'numeric', month: 'short' });
 
   async function loadSaved() {
@@ -891,9 +926,9 @@
     if (screen.pinned) top.append(el('span', 'sc-badge', i18n.t('screener.saved.pinned')));
     const conditions = (screen.definition?.groups || []).reduce((sum, group) => sum + (group.conditions?.length || 0), 0);
     const facts = runnable(screen)
-      ? [screen.watchlistName, i18n.plural('ca.footer.conditions', conditions, i18n.number(conditions)),
+      ? [screen.indexName || screen.watchlistName, i18n.plural('ca.footer.conditions', conditions, i18n.number(conditions)),
         screen.lastRunAt ? i18n.t('screener.saved.lastRun', shortTime(screen.lastRunAt)) : null]
-      : [i18n.t('screener.saved.listDeleted')];
+      : [screen.indexId ? i18n.t('screener.saved.indexOff', screen.indexName || '') : i18n.t('screener.saved.listDeleted')];
     body.append(top, el('span', 'sc-preset-text', facts.filter(Boolean).join(' · ')));
     pick.append(radio, body);
     const menu = text.menu(i18n.t('screener.saved.actions', screen.name), [
@@ -910,7 +945,7 @@
   function applySaved() {
     const screen = savedScreen();
     if (!screen || !runnable(screen)) return;
-    const value = `watchlist:${screen.watchlistId}`;
+    const value = universeValue(screen);
     if (nodes.universe.value !== value && [...nodes.universe.options].some(option => option.value === value)) {
       nodes.universe.value = value;
       renderUniverseNote();
@@ -997,7 +1032,8 @@
       view.problem.textContent = '';
       try {
         const { body } = await api('/api/screens/saved', { method: 'POST', body: JSON.stringify({
-          name: name.input.value, universe: { kind: 'WATCHLIST', watchlistId: run.universe.id }, definition: run.definition,
+          name: name.input.value, universe: run.universe.kind === 'INDEX' ? { kind: 'INDEX', id: run.universe.id } : { kind: 'WATCHLIST', watchlistId: run.universe.id },
+          definition: run.definition,
           presetId: run.presetId || null, sort: run.sort || null
         }) });
         state.savedFromRun[run.id] = body.id;

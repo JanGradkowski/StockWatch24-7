@@ -30,32 +30,43 @@ public class SavedScreenService {
     private final ChartIndicatorCatalog catalog;
     private final ScreenPresets presets;
     private final ObjectMapper json;
+    private final ScreenUniverses universes;
 
-    public SavedScreenService(JdbcTemplate jdbc, ChartIndicatorCatalog catalog, ScreenPresets presets, ObjectMapper json) {
+    public SavedScreenService(JdbcTemplate jdbc, ChartIndicatorCatalog catalog, ScreenPresets presets, ObjectMapper json,
+                              ScreenUniverses universes) {
+        this.universes = universes;
         this.jdbc = jdbc;
         this.catalog = catalog;
         this.presets = presets;
         this.json = json;
     }
 
-    /** {@code watchlistName} is null once the list was deleted: such a screen can be renamed or deleted, not run. */
-    public record SavedScreen(long id, String name, String universeKind, Long watchlistId, String watchlistName, JsonNode definition,
-                              String presetId, String sort, boolean pinned, OffsetDateTime createdAt, OffsetDateTime updatedAt,
-                              OffsetDateTime lastRunAt) { }
+    /**
+     * A watchlist screen has {@code watchlistId}; its {@code watchlistName} is null once the list was deleted: such a
+     * screen can be renamed or deleted, not run. An index screen (PR C2) has {@code indexId} and {@code indexName}.
+     */
+    public record SavedScreen(long id, String name, String universeKind, Long watchlistId, String watchlistName, String indexId,
+                              String indexName, JsonNode definition, String presetId, String sort, boolean pinned,
+                              OffsetDateTime createdAt, OffsetDateTime updatedAt, OffsetDateTime lastRunAt) { }
 
     public record SaveRequest(String name, ScreenRunService.UniverseRequest universe, JsonNode definition, String presetId, String sort) { }
 
     private static final String SELECT = """
             select s.id, s.name, s.universe_kind, s.watchlist_id, w.name, s.definition::text, s.preset_id, s.sort, s.pinned,
-                   s.created_at, s.updated_at, s.last_run_at
+                   s.created_at, s.updated_at, s.last_run_at, s.universe_id
             from saved_screens s left join watchlists w on w.id = s.watchlist_id
             """;
 
     private List<SavedScreen> query(String where, Object... arguments) {
         return jdbc.query(SELECT + where, (row, index) -> new SavedScreen(row.getLong(1), row.getString(2), row.getString(3),
-                (Long) row.getObject(4), row.getString(5), json.readTree(row.getString(6)), row.getString(7), row.getString(8),
+                (Long) row.getObject(4), row.getString(5), row.getString(13),
+                indexName(row.getString(13)), json.readTree(row.getString(6)), row.getString(7), row.getString(8),
                 row.getBoolean(9), row.getObject(10, OffsetDateTime.class), row.getObject(11, OffsetDateTime.class),
                 row.getObject(12, OffsetDateTime.class)), arguments);
+    }
+
+    private String indexName(String id) {
+        return id != null && ScreenUniverses.INDEXES.contains(id) ? universes.indexName(id) : null;
     }
 
     /** Pinned first, then the most recently changed. */
@@ -75,12 +86,18 @@ public class SavedScreenService {
         }
         String name = name(request.name());
         ScreenRunService.UniverseRequest universe = request.universe();
-        if (universe == null || !"WATCHLIST".equals(universe.kind()) || universe.watchlistId() == null) {
-            throw new UserInputException("Choose a watchlist to screen.");
-        }
-        long watchlistId = universe.watchlistId();
-        if (jdbc.queryForList("select id from watchlists where id = ? and user_id = ?", Long.class, watchlistId, user.getId()).isEmpty()) {
-            throw new ResponseStatusException(HttpStatus.NOT_FOUND);
+        Long watchlistId = null;
+        String indexId = null;
+        if (universe != null && "INDEX".equals(universe.kind())) {
+            indexId = universes.runnableIndex(universe.id()).id();
+        } else {
+            if (universe == null || !"WATCHLIST".equals(universe.kind()) || universe.watchlistId() == null) {
+                throw new UserInputException("Choose a watchlist to screen.");
+            }
+            watchlistId = universe.watchlistId();
+            if (jdbc.queryForList("select id from watchlists where id = ? and user_id = ?", Long.class, watchlistId, user.getId()).isEmpty()) {
+                throw new ResponseStatusException(HttpStatus.NOT_FOUND);
+            }
         }
         String sort = ScreenRunService.sort(request.sort());
         ScreenRules.ScreenRule rule = ScreenRules.parse(request.definition(), catalog);
@@ -92,9 +109,10 @@ public class SavedScreenService {
             throw new ConflictException("You can keep at most " + MAX_PER_ACCOUNT + " saved screens. Delete one first.");
         }
         Long id = jdbc.queryForObject("""
-                insert into saved_screens (user_id, name, universe_kind, watchlist_id, definition, preset_id, sort)
-                values (?, ?, 'WATCHLIST', ?, ?::jsonb, ?, ?) returning id
-                """, Long.class, user.getId(), name, watchlistId, rule.canonicalJson(), presetId, sort);
+                insert into saved_screens (user_id, name, universe_kind, watchlist_id, universe_id, definition, preset_id, sort)
+                values (?, ?, ?, ?, ?, ?::jsonb, ?, ?) returning id
+                """, Long.class, user.getId(), name, indexId != null ? "INDEX" : "WATCHLIST", watchlistId, indexId,
+                rule.canonicalJson(), presetId, sort);
         return get(user, id);
     }
 

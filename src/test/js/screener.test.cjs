@@ -109,6 +109,73 @@ test('the picker lists the watchlists with their size and says how current the c
   dom.window.close();
 });
 
+// PR C2: index screens over the nightly prepared days.
+const INDEXES = [
+  { id: 'sp500', name: 'S&P 500', members: 503, state: 'NOT_PREPARED', readyDay: null, preparingDay: null, current: 0 },
+  { id: 'nasdaq100', name: 'Nasdaq-100', members: 101, state: 'PREPARING', readyDay: null, preparingDay: '2026-12-15', current: 0 },
+  { id: 'dow', name: 'Dow Jones', members: 30, state: 'UPDATING', readyDay: '2026-12-14', preparingDay: '2026-12-15', current: 28 }
+];
+
+test('a prepared index can be picked, run and saved; one updating tonight says what waits', async () => {
+  const catalog = { ...CATALOG, watchlists: [], indexes: INDEXES };
+  const run = doneRun({ universe: { kind: 'INDEX', id: 'dow', name: 'Dow Jones', members: 30 } });
+  const { window, document, requests } = load({ routes: {
+    'GET /api/screens/catalog': () => ({ status: 200, body: catalog }),
+    'POST /api/screens/runs': () => ({ status: 200, body: run })
+  } });
+  await ready(window);
+  const select = document.querySelector('[data-sc-universe]');
+  assert.equal(select.value, 'index:dow', 'without watchlists the prepared index is chosen');
+  assert.ok(!select.disabled);
+  assert.equal(select.querySelector('option[value=""]'), null, 'no "no watchlists" placeholder when an index can run');
+  assert.equal(select.querySelector('option[value="index:dow"]').textContent, 'Dow Jones · 30 stocks · close of Dec 14, updating tonight');
+  assert.ok(select.querySelector('option[value="index:nasdaq100"]').disabled, 'an index with no prepared day yet waits');
+  assert.match(select.querySelector('option[value="index:nasdaq100"]').textContent, /preparing tonight's data/);
+  assert.ok(select.querySelector('option[value="index:sp500"]').disabled);
+  const note = document.querySelector('[data-sc-universe-note]').textContent;
+  assert.match(note, /Close of Dec 14, prepared overnight for 28 of 30 stocks\./);
+  assert.match(note, /The close of Dec 15 is being prepared\. Until it's ready, screens use Dec 14 and pattern screens wait\./);
+  const hint = document.querySelector('[data-sc-run-hint]');
+  assert.ok(!hint.hidden, 'the default example has pattern conditions');
+  assert.equal(hint.textContent, "Pattern rules on this index wait for tonight's data. Results already worked out for Dec 14 still open.");
+  document.querySelector('[data-sc-tab="quick"]').click();
+  const kind = document.querySelector('[data-sc-quick="kind"]');
+  kind.value = 'AVERAGE';
+  kind.dispatchEvent(new window.Event('change'));
+  assert.ok(hint.hidden, 'a value rule reads the ready day');
+  document.querySelector('[data-sc-run]').click();
+  await settle(window, 5);
+  const start = requests.find(request => request.key === 'POST /api/screens/runs');
+  assert.deepEqual(start.body.universe, { kind: 'INDEX', id: 'dow' });
+  assert.ok([...document.querySelectorAll('.sc-action')].some(button => button.textContent === 'Save screen…'), 'an index screen can be saved');
+});
+
+test('a saved index screen picks its index, and waits on a server that does not prepare it', async () => {
+  const catalog = { ...CATALOG, indexes: INDEXES };
+  const screens = [
+    { ...SAVED_INDEX, id: 51, name: 'Dow momentum', indexId: 'dow', indexName: 'Dow Jones' },
+    { ...SAVED_INDEX, id: 52, name: 'Big caps', indexId: 'sp500', indexName: 'S&P 500' }
+  ];
+  const { window, document, requests } = load({ routes: {
+    'GET /api/screens/catalog': () => ({ status: 200, body: catalog }),
+    'GET /api/screens/saved': () => ({ status: 200, body: { screens, max: 25 } }),
+    'POST /api/screens/runs': () => ({ status: 200, body: doneRun({ savedScreenId: 51 }) })
+  } });
+  await ready(window);
+  document.querySelector('[data-sc-tab="saved"]').click();
+  await settle(window);
+  const cards = [...document.querySelectorAll('.sc-saved-card')];
+  assert.match(cards[0].textContent, /Dow Jones · \d+ conditions?/);
+  assert.equal(document.querySelector('[data-sc-universe]').value, 'index:dow');
+  assert.ok(cards[1].querySelector('input').disabled);
+  assert.match(cards[1].textContent, /S&P 500 isn't prepared on this server/);
+  document.querySelector('[data-sc-run]').click();
+  await settle(window, 5);
+  const start = requests.find(request => request.key === 'POST /api/screens/runs');
+  assert.deepEqual(start.body.universe, { kind: 'INDEX', id: 'dow' });
+  assert.equal(start.body.savedScreenId, 51);
+});
+
 test('presets are the screenable examples plus the screen-only ones, each named and described', async () => {
   const { dom, window, document } = load();
   await ready(window);
@@ -432,6 +499,8 @@ const SAVED = [
     presetId: null, sort: 'change,desc', pinned: false, createdAt: '2026-12-01T10:00:00Z', updatedAt: '2026-12-01T10:00:00Z', lastRunAt: null }
 ];
 const copies = () => SAVED.map(screen => ({ ...screen }));
+const SAVED_INDEX = { universeKind: 'INDEX', watchlistId: null, watchlistName: null, definition: CATALOG.presets[0].definition, presetId: null,
+  sort: 'change,desc', pinned: false, createdAt: '2026-12-10T10:00:00Z', updatedAt: '2026-12-10T10:00:00Z', lastRunAt: null };
 
 function stubDialogs(window) {
   window.HTMLDialogElement.prototype.showModal = function () { this.open = true; };

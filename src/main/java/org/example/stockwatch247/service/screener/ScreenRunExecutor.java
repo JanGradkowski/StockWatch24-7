@@ -50,6 +50,8 @@ public class ScreenRunExecutor {
     private static final int BATCH = 50;
     private static final long WAIT_MILLIS = 500;
     static final Duration WATCHLIST_REUSE = Duration.ofMinutes(15);
+    /** An index set reads a prepared day, so it stays valid until the next one (its key has the day), at most 48 h. */
+    static final Duration INDEX_REUSE = Duration.ofHours(48);
     static final Duration PREPARING_REUSE = Duration.ofMinutes(2);
     static final String FAILED = "The screen could not be completed.";
     static final String LIST_DELETED = "The list was deleted.";
@@ -262,10 +264,16 @@ public class ScreenRunExecutor {
                        Integer conditionsMet, ObjectNode row) { }
 
     private void compute(Claimed run) {
-        if (run.watchlistId() == null) throw new ResponseStatusException(org.springframework.http.HttpStatus.NOT_FOUND);
-        ScreenUniverses.Watchlist list = universes.watchlist(run.userId(), run.watchlistId());
+        String index = ScreenUniverses.indexOf(run.universeKey());
+        List<ScreenUniverses.Member> members;
+        if (index != null) {
+            members = universes.indexMembers(index);
+        } else {
+            if (run.watchlistId() == null) throw new ResponseStatusException(org.springframework.http.HttpStatus.NOT_FOUND);
+            members = universes.watchlist(run.userId(), run.watchlistId()).members();
+        }
+        ScreenEvaluator.Universe kind = index != null ? ScreenEvaluator.Universe.INDEX : ScreenEvaluator.Universe.WATCHLIST;
         ScreenRules.ScreenRule rule = ScreenRules.parse(run.definition(), catalog);
-        List<ScreenUniverses.Member> members = list.members();
         int total = members.size();
         renewSet(run, 0, total);
 
@@ -297,7 +305,7 @@ public class ScreenRunExecutor {
                 bySymbol.put(member.symbol(), member);
                 batchAssets.add(asset);
             }
-            ScreenEvaluator.RunResult result = evaluator.run(rule, ScreenEvaluator.Universe.WATCHLIST, run.dataDay(), batchAssets, null);
+            ScreenEvaluator.RunResult result = evaluator.run(rule, kind, run.dataDay(), batchAssets, null);
             for (ScreenEvaluator.MemberResult outcome : result.members()) {
                 ScreenUniverses.Member member = bySymbol.get(outcome.symbol());
                 if (member == null) continue;
@@ -400,7 +408,8 @@ public class ScreenRunExecutor {
 
     /** Replaces the set's rows and marks every run waiting for it done, all in one transaction, if the set is still ours. */
     private void write(Claimed run, List<Row> rows, int total, int checked, int matched, int preparing, int newer) {
-        Duration reuse = preparing > 0 ? PREPARING_REUSE : WATCHLIST_REUSE;
+        Duration reuse = preparing > 0 ? PREPARING_REUSE
+                : ScreenUniverses.indexOf(run.universeKey()) != null ? INDEX_REUSE : WATCHLIST_REUSE;
         int notChecked = (int) rows.stream().filter(row -> !row.matched()).count();
         transactions.executeWithoutResult(status -> {
             int held = jdbc.update("""

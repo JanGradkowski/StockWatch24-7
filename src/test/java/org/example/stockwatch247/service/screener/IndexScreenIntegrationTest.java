@@ -1,0 +1,280 @@
+package org.example.stockwatch247.service.screener;
+
+import org.example.stockwatch247.model.StockAsset;
+import org.example.stockwatch247.model.User;
+import org.example.stockwatch247.repository.StockAssetRepository;
+import org.example.stockwatch247.repository.UserRepository;
+import org.example.stockwatch247.service.CorporateActionService;
+import org.example.stockwatch247.service.TwelveDataService;
+import org.example.stockwatch247.service.YahooFinanceService;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
+import org.springframework.http.MediaType;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
+import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.MvcResult;
+import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
+import org.springframework.test.web.servlet.request.RequestPostProcessor;
+import org.springframework.transaction.annotation.Transactional;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.ObjectMapper;
+
+import java.time.DayOfWeek;
+import java.time.LocalDate;
+import java.time.ZoneOffset;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Random;
+import java.util.UUID;
+import java.util.stream.StreamSupport;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.Mockito.verifyNoInteractions;
+import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.csrf;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+
+/**
+ * Index screens (docs/market-screener-plan.md §1.7, §1.8, §6.4, PR C2) over the days PR C1 prepares: an index reads its
+ * newest READY day, also while a newer one is prepared; its results are shared between accounts and reused until the
+ * next day; pattern screens wait while members move past the ready day; an index this server doesn't prepare, or one
+ * not prepared yet, is refused; saved screens keep an index; a split ends reuse. No provider is called.
+ */
+@SpringBootTest(properties = {"alerts.schedule.enabled=false", "alerts.email.enabled=false", "custom-alerts.background-enabled=false",
+        "insider-activity.schedule-enabled=false", "screener.enabled=true", "screener.background=false",
+        "screener.refresh.enabled=true", "screener.refresh.universes=dow", "screener.refresh.cron=-", "screener.refresh.retry-cron=-",
+        "screener.refresh.initial-delay-ms=3600000"})
+@AutoConfigureMockMvc
+@Transactional
+class IndexScreenIntegrationTest {
+    /** A Friday: the prepared day. */
+    private static final LocalDate DAY = LocalDate.of(2026, 11, 13);
+    private static final String EVERY_STOCK = ScreenRulesTest.RSI_BELOW_30.replace("BELOW", "ABOVE").replace("30}", "0}");
+    private static final String NO_RECENT_CANDLESTICK = """
+            {"id":"c1","kind":"PATTERN","negate":true,"family":"CANDLESTICK","direction":"ANY","patterns":[],
+             "window":{"mode":"ANY","candles":3}}""";
+
+    @Autowired private MockMvc mvc;
+    @Autowired private JdbcTemplate jdbc;
+    @Autowired private UserRepository users;
+    @Autowired private StockAssetRepository assets;
+    @Autowired private ScreenRunExecutor executor;
+    @Autowired private ScreenUniverses universes;
+    @Autowired private CorporateActionService corporateActions;
+    @Autowired private ObjectMapper json;
+    @jakarta.persistence.PersistenceContext private jakarta.persistence.EntityManager entityManager;
+
+    @MockitoBean private TwelveDataService twelveData;
+    @MockitoBean private YahooFinanceService yahoo;
+
+    // ------------------------------------------------------------------ fixtures
+
+    private User account() {
+        User user = new User();
+        user.setEmail("index-" + UUID.randomUUID().toString().substring(0, 8) + "@example.com");
+        user.setFirstName("Index");
+        user.setLastName("Tester");
+        user.setPasswordHash("test-only-password-hash");
+        user.setVerified(true);
+        return users.saveAndFlush(user);
+    }
+
+    private RequestPostProcessor as(User account) {
+        return request -> {
+            request.getSession().setAttribute(org.example.stockwatch247.security.AccountSession.SECURITY_VERSION, account.getSecurityVersion());
+            return org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors
+                    .user(account.getEmail()).postProcessRequest(request);
+        };
+    }
+
+    /** A Dow member whose 60 weekday candles from Twelve Data end on {@code last}. */
+    private StockAsset member(LocalDate last) {
+        String symbol = "ZIX" + UUID.randomUUID().toString().replace("-", "").substring(0, 5).toUpperCase();
+        jdbc.update("insert into stock_assets (ticker_symbol, company_name, exchange, currency, instrument_type) values (?, ?, 'NYSE', 'USD', 'EQUITY')",
+                symbol, symbol + " Inc.");
+        List<LocalDate> days = new ArrayList<>();
+        for (LocalDate day = last; days.size() < 60; day = day.minusDays(1)) {
+            if (day.getDayOfWeek() != DayOfWeek.SATURDAY && day.getDayOfWeek() != DayOfWeek.SUNDAY) days.addFirst(day);
+        }
+        Random random = new Random(symbol.hashCode());
+        double close = 100;
+        List<Object[]> rows = new ArrayList<>();
+        for (LocalDate day : days) {
+            double open = close;
+            close = Math.max(5, open * (1 + random.nextGaussian() * 0.02));
+            rows.add(new Object[]{symbol, day.atStartOfDay(ZoneOffset.UTC).toEpochSecond(), open, Math.max(open, close) * 1.004,
+                    Math.min(open, close) * 0.996, close, 1_000_000L});
+        }
+        jdbc.batchUpdate("""
+                insert into candles (symbol, time_interval, timestamp, open_price, high_price, low_price, close_price, volume, source, updated_at)
+                values (?, '1d', ?, ?, ?, ?, ?, ?, 'TWELVE_DATA', current_timestamp)
+                """, rows);
+        StockAsset asset = assets.findByTickerSymbolIgnoreCase(symbol).orElseThrow();
+        jdbc.update("insert into screen_universe_members (universe_id, stock_asset_id) values ('dow', ?)", asset.getId());
+        return asset;
+    }
+
+    private void prepared(LocalDate day, String status, int members) {
+        jdbc.update("insert into screen_prepared_days (universe_id, trading_day, status, members, fresh) values ('dow', ?, ?, ?, ?)",
+                day, status, members, "PREPARING".equals(status) ? 0 : members);
+    }
+
+    private static String request(String index, String rule) {
+        return """
+                {"universe":{"kind":"INDEX","id":"%s"},"interval":"DAILY","sort":"change,desc","definition":%s}
+                """.formatted(index, rule);
+    }
+
+    private static String rule(String... conditions) {
+        return ScreenRulesTest.rule(conditions).toString();
+    }
+
+    private record Response(int status, JsonNode body) {
+        UUID id() {
+            return UUID.fromString(body.path("id").asString());
+        }
+    }
+
+    private Response call(MvcResult result) throws Exception {
+        String text = result.getResponse().getContentAsString();
+        return new Response(result.getResponse().getStatus(), text.isEmpty() ? json.nullNode() : json.readTree(text));
+    }
+
+    private Response send(User user, MockHttpServletRequestBuilder request, String body) throws Exception {
+        entityManager.flush();
+        if (body != null) request = request.contentType(MediaType.APPLICATION_JSON).content(body);
+        return call(mvc.perform(request.with(as(user)).with(csrf())).andReturn());
+    }
+
+    private Response read(User user, String path) throws Exception {
+        entityManager.flush();
+        return call(mvc.perform(get(path).with(as(user))).andReturn());
+    }
+
+    private Response finish(User user, Response started) throws Exception {
+        entityManager.flush();
+        entityManager.clear();
+        executor.process(started.id());
+        return read(user, "/api/screens/runs/" + started.id());
+    }
+
+    private static JsonNode index(JsonNode catalog, String id) {
+        return StreamSupport.stream(catalog.path("indexes").spliterator(), false)
+                .filter(entry -> id.equals(entry.path("id").asString())).findFirst().orElseThrow();
+    }
+
+    // ------------------------------------------------------------------ tests
+
+    @Test
+    void anIndexScreenReadsItsReadyDayAndItsResultsAreSharedBetweenAccounts() throws Exception {
+        User first = account();
+        User second = account();
+        String dow = universes.indexName("dow");
+
+        Response off = send(first, post("/api/screens/runs"), request("sp500", rule(EVERY_STOCK)));
+        assertThat(off.status()).isEqualTo(400);
+        assertThat(off.body().path("error").asString()).isEqualTo("Index screens need the nightly index data, which is off here.");
+        Response unknown = send(first, post("/api/screens/runs"), request("ftse", rule(EVERY_STOCK)));
+        assertThat(unknown.status()).isEqualTo(400);
+        assertThat(unknown.body().path("error").asString()).isEqualTo("Choose a watchlist or an index to screen.");
+        assertThat(index(read(first, "/api/screens/catalog").body(), "dow").path("state").asString()).isEqualTo("PREPARING");
+        Response notYet = send(first, post("/api/screens/runs"), request("dow", rule(EVERY_STOCK)));
+        assertThat(notYet.status()).isEqualTo(400);
+        assertThat(notYet.body().path("error").asString()).startsWith("This index is being prepared for the first time tonight.");
+
+        List<StockAsset> members = List.of(member(DAY), member(DAY), member(DAY));
+        prepared(DAY, "READY", 3);
+        JsonNode catalog = read(first, "/api/screens/catalog").body();
+        JsonNode ready = index(catalog, "dow");
+        assertThat(ready.path("state").asString()).isEqualTo("READY");
+        assertThat(ready.path("readyDay").asString()).isEqualTo(DAY.toString());
+        assertThat(ready.path("members").asInt()).isEqualTo(3);
+        assertThat(ready.path("current").asInt()).isEqualTo(3);
+        assertThat(index(catalog, "sp500").path("state").asString()).isEqualTo("NOT_PREPARED");
+
+        Response started = send(first, post("/api/screens/runs"), request("dow", rule(EVERY_STOCK)));
+        assertThat(started.status()).isEqualTo(202);
+        assertThat(started.body().path("computed").asBoolean()).isTrue();
+        Response done = finish(first, started);
+        assertThat(done.body().path("status").asString()).isEqualTo("DONE");
+        assertThat(done.body().path("dataDay").asString()).isEqualTo(DAY.toString());
+        assertThat(done.body().path("universe").path("kind").asString()).isEqualTo("INDEX");
+        assertThat(done.body().path("universe").path("id").asString()).isEqualTo("dow");
+        assertThat(done.body().path("universe").path("name").asString()).isEqualTo(dow);
+        assertThat(done.body().path("checked").asInt()).isEqualTo(3);
+        assertThat(done.body().path("matched").asInt()).isEqualTo(3);
+        assertThat(jdbc.queryForObject("""
+                select reusable_until > current_timestamp + interval '47 hours' from screen_result_sets s join screen_runs r on r.cache_key = s.cache_key
+                where r.id = ?""", Boolean.class, started.id())).as("an index set is reused until the next day").isTrue();
+
+        Response shared = send(second, post("/api/screens/runs"), request("dow", rule(EVERY_STOCK)));
+        assertThat(shared.status()).isEqualTo(200);
+        assertThat(shared.body().path("status").asString()).isEqualTo("DONE");
+        assertThat(shared.body().path("computed").asBoolean()).as("another account reuses the day's results").isFalse();
+        assertThat(shared.body().path("matched").asInt()).isEqualTo(3);
+
+        JsonNode recent = read(second, "/api/screens/runs").body().path("runs").get(0);
+        assertThat(recent.path("universe").path("kind").asString()).isEqualTo("INDEX");
+        assertThat(recent.path("universe").path("name").asString()).isEqualTo(dow);
+
+        // A split rescales a member's history: the day's stored results were computed on the old prices.
+        corporateActions.apply(members.getFirst().getTickerSymbol(), "1d",
+                new CorporateActionService.SplitAdjustment(DAY.minusDays(10).atStartOfDay(ZoneOffset.UTC).toEpochSecond(), 2, 2, 1));
+        Response afterSplit = send(second, post("/api/screens/runs"), request("dow", rule(EVERY_STOCK)));
+        assertThat(afterSplit.status()).isEqualTo(202);
+        assertThat(afterSplit.body().path("computed").asBoolean()).as("a split ends reuse of the index's results").isTrue();
+        verifyNoInteractions(twelveData, yahoo);
+    }
+
+    @Test
+    void whileANewerDayIsPreparedValueScreensReadTheReadyDayAndPatternScreensWait() throws Exception {
+        User user = account();
+        LocalDate next = DAY.plusDays(3);
+        for (int i = 0; i < 2; i++) member(DAY);
+        member(next);
+        prepared(DAY, "READY", 3);
+        prepared(next, "PREPARING", 3);
+
+        JsonNode updating = index(read(user, "/api/screens/catalog").body(), "dow");
+        assertThat(updating.path("state").asString()).isEqualTo("UPDATING");
+        assertThat(updating.path("readyDay").asString()).isEqualTo(DAY.toString());
+        assertThat(updating.path("preparingDay").asString()).isEqualTo(next.toString());
+
+        Response pattern = send(user, post("/api/screens/runs"), request("dow", rule(NO_RECENT_CANDLESTICK)));
+        assertThat(pattern.status()).isEqualTo(400);
+        assertThat(pattern.body().path("error").asString())
+                .isEqualTo("Pattern screens on this index open again when tonight's data is ready.");
+
+        Response value = finish(user, send(user, post("/api/screens/runs"), request("dow", rule(EVERY_STOCK))));
+        assertThat(value.body().path("dataDay").asString()).isEqualTo(DAY.toString());
+        assertThat(value.body().path("checked").asInt()).as("a member with newer data is checked on the ready day").isEqualTo(3);
+        assertThat(value.body().path("newerData").asInt()).isEqualTo(1);
+    }
+
+    @Test
+    void aSavedIndexScreenKeepsItsIndexAndRunsIt() throws Exception {
+        User user = account();
+        member(DAY);
+        prepared(DAY, "READY", 1);
+
+        Response saved = send(user, post("/api/screens/saved"), """
+                {"name":"Dow strength","universe":{"kind":"INDEX","id":"dow"},"definition":%s}""".formatted(rule(EVERY_STOCK)));
+        assertThat(saved.status()).isEqualTo(201);
+        assertThat(saved.body().path("universeKind").asString()).isEqualTo("INDEX");
+        assertThat(saved.body().path("indexId").asString()).isEqualTo("dow");
+        assertThat(saved.body().path("indexName").asString()).isEqualTo(universes.indexName("dow"));
+        assertThat(saved.body().path("watchlistId").isNull()).isTrue();
+        Response refused = send(user, post("/api/screens/saved"), """
+                {"name":"Big caps","universe":{"kind":"INDEX","id":"sp500"},"definition":%s}""".formatted(rule(EVERY_STOCK)));
+        assertThat(refused.status()).isEqualTo(400);
+
+        long id = saved.body().path("id").asLong();
+        String body = request("dow", rule(EVERY_STOCK)).strip();
+        Response run = send(user, post("/api/screens/runs"), body.substring(0, body.length() - 1) + ",\"savedScreenId\":" + id + "}");
+        assertThat(run.status()).isEqualTo(202);
+        assertThat(jdbc.queryForObject("select last_run_at is not null from saved_screens where id = ?", Boolean.class, id)).isTrue();
+    }
+}

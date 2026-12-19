@@ -33,7 +33,7 @@
     </div>
     <div class="sc-setup-body" data-sc-setup-body>
       <div class="sc-row">
-        <label class="sc-row-label" for="sc-universe" th:text="#{screener.universe}">List</label>
+        <label class="sc-row-label" for="sc-universe" th:text="#{screener.universe}">Stocks</label>
         <div class="sc-row-body">
           <select id="sc-universe" class="sc-select" data-sc-universe aria-describedby="sc-universe-note" disabled>
             <option th:text="#{screener.loading}">Loading…</option>
@@ -112,6 +112,7 @@
       <div class="sc-run-row">
         <button type="button" class="btn-accent sc-run" data-sc-run disabled th:text="#{screener.run}">Run screen</button>
         <p class="sc-quota" data-sc-quota></p>
+        <p class="sc-run-hint" data-sc-run-hint hidden></p>
       </div>
     </div>
   </section>
