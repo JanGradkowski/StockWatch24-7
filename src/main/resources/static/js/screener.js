@@ -1,0 +1,799 @@
+// The market screener page (docs/market-screener-plan.md §6): pick one of your watchlists and a rule (an example, a
+// quick filter or the rule of one of your custom alerts), run it on the server, and read the stocks that match on the
+// latest daily close. Runs happen in the background; the page polls the run and changes only status text meanwhile.
+(() => {
+  'use strict';
+  const i18n = window.StockWatchI18n;
+  const text = window.StockWatchCustomAlerts;
+  const root = document.querySelector('[data-screener]');
+  if (!root || !i18n || !text) return;
+
+  const el = text.element;
+  const $ = selector => root.querySelector(selector);
+  const nodes = {
+    universe: $('[data-sc-universe]'), universeNote: $('[data-sc-universe-note]'),
+    tabs: [...root.querySelectorAll('[data-sc-tab]')], panels: [...root.querySelectorAll('[data-sc-panel]')],
+    presets: $('[data-sc-presets]'), quick: Object.fromEntries([...root.querySelectorAll('[data-sc-quick]')].map(node => [node.dataset.scQuick, node])),
+    alert: $('[data-sc-alert]'), alertNote: $('[data-sc-alert-note]'), rule: $('[data-sc-rule]'),
+    run: $('[data-sc-run]'), quota: $('[data-sc-quota]'), status: $('[data-sc-status]'), announcer: $('[data-sc-announce]'),
+    setupBody: $('[data-sc-setup-body]'), folded: $('[data-sc-folded]'), foldedText: $('[data-sc-folded-text]'), unfold: $('[data-sc-unfold]'),
+    results: $('[data-sc-results]'), heading: $('#sc-results-heading'), dataLine: $('[data-sc-data-line]'),
+    progress: $('[data-sc-progress]'), progressBar: $('[data-sc-progress-bar]'), progressText: $('[data-sc-progress-text]'), cancel: $('[data-sc-cancel]'),
+    notices: $('[data-sc-notices]'), summary: $('[data-sc-summary]'), table: $('[data-sc-table]'), pager: $('[data-sc-pager]'),
+    notChecked: $('[data-sc-not-checked]'), notCheckedSummary: $('[data-sc-not-checked-summary]'), notCheckedBody: $('[data-sc-not-checked-body]'),
+    recentSlot: $('[data-sc-recent-slot]')
+  };
+
+  const state = {
+    catalog: null, definitions: null, alerts: null, tab: 'presets', presetId: null, alertId: null,
+    run: null, page: 0, poll: null, statusAt: 0, pendingStatus: null, statusTimer: null, notCheckedPage: -1
+  };
+  const phone = window.matchMedia('(max-width: 639px)');
+
+  // ------------------------------------------------------------------ requests
+
+  function headers() {
+    const result = { 'Content-Type': 'application/json' };
+    const token = document.querySelector('meta[name="_csrf"]')?.content || document.getElementById('accountThemeSync')?.dataset.csrfToken;
+    const name = document.querySelector('meta[name="_csrf_header"]')?.content || 'X-CSRF-TOKEN';
+    if (token) result[name] = token;
+    return result;
+  }
+
+  /** JSON from the API; a refusal throws an Error that keeps the status and the body (retryAt, activeRunId, …). */
+  async function api(url, options = {}) {
+    const response = await fetch(url, { credentials: 'same-origin', ...options, headers: { ...headers(), ...options.headers } });
+    if (response.redirected && response.url.includes('/login')) throw Object.assign(new Error(i18n.t('common.sessionExpired')), { status: 401 });
+    const body = await response.json().catch(() => ({}));
+    if (!response.ok) throw Object.assign(new Error(body.error || i18n.t('screener.error.generic')), { status: response.status, body });
+    return { status: response.status, body };
+  }
+
+  // ------------------------------------------------------------------ formatting
+
+  const day = value => value ? i18n.date(new Date(`${value}T12:00:00Z`), { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' }) : '';
+  const shortDay = value => value ? i18n.date(new Date(`${value}T12:00:00Z`), { day: 'numeric', month: 'short', timeZone: 'UTC' }) : '';
+  const time = value => i18n.date(new Date(value), { hour: '2-digit', minute: '2-digit' });
+  const price = value => value == null ? '—' : i18n.number(value, value >= 1000 ? 0 : 2);
+  /** "+1.26%", "−0.03%": two decimals, a real minus sign. */
+  const signedChange = value => `${value > 0 ? '+' : value < 0 ? '−' : ''}${i18n.number(Math.abs(value), 2)}%`;
+
+  /** Only one message every 3 s reaches screen readers; the last one waiting wins. The visible text is elsewhere. */
+  function announce(message, now = false) {
+    const elapsed = Date.now() - state.statusAt;
+    clearTimeout(state.statusTimer);
+    if (now || elapsed >= 3000) {
+      nodes.announcer.textContent = message;
+      state.statusAt = Date.now();
+      return;
+    }
+    state.pendingStatus = message;
+    state.statusTimer = setTimeout(() => announce(state.pendingStatus, true), 3000 - elapsed);
+  }
+
+  // ------------------------------------------------------------------ universe
+
+  function selectedUniverse() {
+    const value = nodes.universe.value || '';
+    const [kind, id] = value.split(':');
+    if (kind === 'watchlist') return state.catalog?.watchlists.find(list => String(list.id) === id) || null;
+    return null;
+  }
+
+  function renderUniverses() {
+    const { watchlists, indexes } = state.catalog;
+    const select = nodes.universe;
+    select.replaceChildren();
+    if (!watchlists.length) select.append(new Option(i18n.t('screener.universe.noLists'), ''));
+    const yours = el('optgroup');
+    yours.label = i18n.t('screener.universe.yourLists');
+    watchlists.forEach(list => yours.append(new Option(i18n.plural('screener.universe.option', list.members, list.name, i18n.number(list.members)), `watchlist:${list.id}`)));
+    if (watchlists.length) select.append(yours);
+    const indexGroup = el('optgroup');
+    indexGroup.label = i18n.t('screener.universe.indexes');
+    indexes.forEach(index => {
+      const option = new Option(i18n.t('screener.universe.indexOption', index.name, i18n.number(index.members), i18n.t(`screener.universe.state.${index.state}`)), `index:${index.id}`);
+      option.disabled = index.state !== 'READY';
+      indexGroup.append(option);
+    });
+    select.append(indexGroup);
+    const wanted = root.dataset.watchlist ? `watchlist:${root.dataset.watchlist}` : null;
+    if (wanted && watchlists.some(list => `watchlist:${list.id}` === wanted)) select.value = wanted;
+    else if (watchlists.length) select.value = `watchlist:${watchlists[0].id}`;
+    select.disabled = !watchlists.length;
+    renderUniverseNote();
+  }
+
+  /** The data-age line (§2.11): how many members have the newest close, and the stocks outside the US. */
+  function renderUniverseNote() {
+    const list = selectedUniverse();
+    const note = nodes.universeNote;
+    note.replaceChildren();
+    if (!state.catalog?.watchlists.length) {
+      note.append(i18n.t('screener.universe.noListsHelp'), ' ');
+      note.append(link(i18n.t('screener.universe.createList'), '/watchlists'));
+      return;
+    }
+    if (!list) return;
+    if (!list.members) {
+      note.textContent = i18n.t('screener.universe.empty');
+    } else if (!list.usMembers) {
+      note.textContent = i18n.t('screener.universe.noUs');
+    } else if (!list.newestDay) {
+      note.textContent = i18n.t('screener.universe.noData');
+    } else {
+      note.append(i18n.plural('screener.universe.current', list.usMembers, i18n.number(list.current), i18n.number(list.usMembers), shortDay(list.newestDay)));
+      if (list.current < list.usMembers) {
+        note.append(' ', i18n.t('screener.universe.keptCurrent'), ' ');
+        note.append(link(i18n.t('screener.universe.keepCurrent'), `/watchlists/${list.id}`));
+      }
+    }
+    const outside = list.members - list.usMembers;
+    if (outside > 0 && list.usMembers) note.append(el('span', 'sc-note-line', i18n.plural('screener.universe.outsideUs', outside, i18n.number(outside), i18n.number(list.members))));
+    if (list.members > state.catalog.limits.members) note.append(el('span', 'sc-note-line', i18n.t('screener.universe.tooBig', i18n.number(state.catalog.limits.members))));
+  }
+
+  function link(label, href) {
+    const a = el('a', null, label);
+    a.href = href;
+    return a;
+  }
+
+  // ------------------------------------------------------------------ filter tabs
+
+  function selectTab(tab, focus = false) {
+    state.tab = tab;
+    nodes.tabs.forEach(button => {
+      const on = button.dataset.scTab === tab;
+      button.setAttribute('aria-selected', String(on));
+      button.tabIndex = on ? 0 : -1;
+      if (on && focus) button.focus();
+    });
+    nodes.panels.forEach(panel => { panel.hidden = panel.dataset.scPanel !== tab; });
+    if (tab === 'alert') loadAlerts();
+    renderRule();
+  }
+
+  nodes.tabs.forEach((button, index) => {
+    button.addEventListener('click', () => selectTab(button.dataset.scTab));
+    button.addEventListener('keydown', event => {
+      const step = event.key === 'ArrowRight' ? 1 : event.key === 'ArrowLeft' ? -1 : 0;
+      if (event.key === 'Home' || event.key === 'End') {
+        event.preventDefault();
+        selectTab(nodes.tabs[event.key === 'Home' ? 0 : nodes.tabs.length - 1].dataset.scTab, true);
+      } else if (step) {
+        event.preventDefault();
+        selectTab(nodes.tabs[(index + step + nodes.tabs.length) % nodes.tabs.length].dataset.scTab, true);
+      }
+    });
+  });
+
+  const presetName = preset => i18n.t(preset.source === 'example' ? `ca.template.${preset.id}.name` : `screener.preset.${preset.id}.name`);
+  const presetText = preset => i18n.t(preset.source === 'example' ? `ca.template.${preset.id}.text` : `screener.preset.${preset.id}.text`);
+
+  /** The badge on a preset card: the pattern family it reads, else RSI divergence, else indicators and price. */
+  function kindBadge(definition) {
+    const conditions = (definition?.groups || []).flatMap(group => group.conditions || []);
+    const pattern = conditions.find(condition => condition.kind === 'PATTERN');
+    if (pattern) return i18n.t(`ca.kind.${pattern.family}`);
+    if (conditions.some(condition => condition.kind === 'DIVERGENCE')) return i18n.t('ca.kind.DIVERGENCE');
+    return i18n.t('ca.kind.INDICATOR');
+  }
+
+  /** Four example cards, then "Show all": ten cards would push Run screen five screens down on a phone. */
+  const PRESETS_SHOWN = 4;
+
+  function renderPresets() {
+    const box = nodes.presets;
+    box.replaceChildren();
+    nodes.presetsMore?.remove();
+    const all = state.catalog.presets;
+    all.forEach((preset, index) => {
+      const card = el('label', 'sc-preset');
+      const radio = el('input');
+      radio.type = 'radio';
+      radio.name = 'sc-preset';
+      radio.value = preset.id;
+      radio.className = 'sc-preset-radio';
+      radio.checked = state.presetId ? state.presetId === preset.id : index === 0;
+      if (radio.checked) state.presetId = preset.id;
+      radio.addEventListener('change', () => { state.presetId = preset.id; renderRule(); });
+      const body = el('span', 'sc-preset-body');
+      const top = el('span', 'sc-preset-top');
+      top.append(el('strong', 'sc-preset-name', presetName(preset)), el('span', 'sc-badge', kindBadge(preset.definition)));
+      body.append(top, el('span', 'sc-preset-text', presetText(preset)));
+      card.append(radio, body);
+      // The chosen card stays in view even when it is one of the folded ones.
+      card.hidden = !state.presetsExpanded && index >= PRESETS_SHOWN && !radio.checked;
+      box.append(card);
+    });
+    if (!state.presetsExpanded && all.length > PRESETS_SHOWN) {
+      const more = el('button', 'btn-secondary sc-presets-more', i18n.t('ca.templates.showAll', all.length));
+      more.type = 'button';
+      more.addEventListener('click', () => {
+        const firstFolded = [...box.children].findIndex(card => card.hidden);
+        state.presetsExpanded = true;
+        renderPresets();
+        box.children[Math.max(firstFolded, 0)]?.querySelector('input')?.focus();
+      });
+      box.after(more);
+      nodes.presetsMore = more;
+    }
+  }
+
+  /** The quick filter's rule: the same JSON the alert builder writes, so the chips and the server read it alike. */
+  function quickDefinition() {
+    const kind = nodes.quick.kind.value;
+    const candles = Number(nodes.quick.candles.value) || 1;
+    const window = candles > 1 ? { mode: 'ANY', candles } : { mode: 'LATEST' };
+    const direction = nodes.quick.direction.value;
+    let condition;
+    if (kind === 'AVERAGE') {
+      condition = { id: 'c1', negate: false, kind: 'VALUE', subject: { kind: 'PRICE', field: 'CLOSE' }, operator: nodes.quick.side.value,
+        compare: { kind: 'INDICATOR', type: 'SMA', parameters: { period: Number(nodes.quick.average.value) }, output: 'value' }, window: { mode: 'LATEST' } };
+    } else if (kind === 'DIVERGENCE') {
+      condition = { id: 'c1', negate: false, kind: 'DIVERGENCE', indicator: { kind: 'INDICATOR', type: 'RSI', parameters: { period: 14 }, output: 'value' },
+        direction, kinds: ['REGULAR'], minCandles: 5, maxCandles: 60, swing: 5, zone: true, confirm: 'TURN', confirmWithin: 10, window };
+    } else {
+      condition = { id: 'c1', negate: false, kind: 'PATTERN', family: kind, direction, patterns: [], window };
+      if (kind === 'CANDLESTICK') condition.status = 'CONFIRMED';
+      if (kind === 'HARMONIC_FORMATION') condition.stillValid = true;
+    }
+    return { version: 1, match: 'ALL', groups: [{ id: 'g1', match: 'ALL', conditions: [condition] }] };
+  }
+
+  Object.values(nodes.quick).forEach(select => select.addEventListener('change', () => {
+    const average = nodes.quick.kind.value === 'AVERAGE';
+    root.querySelectorAll('[data-sc-quick-for]').forEach(field => { field.hidden = (field.dataset.scQuickFor === 'average') !== average; });
+    renderRule();
+  }));
+
+  /** A rule a screen cannot read: insider or Congress trades, or an alert that checks other closes than daily ones. */
+  function alertProblem(alert) {
+    if (!(alert.intervals || []).includes('DAILY')) return i18n.t('screener.alert.notDaily');
+    const conditions = (alert.definition?.groups || []).flatMap(group => group.conditions || []);
+    if (conditions.some(condition => condition.kind === 'INSIDER' || condition.kind === 'CONGRESS')) return i18n.t('screener.alert.activity');
+    if (conditions.some(condition => condition.kind === 'OUTLOOK') && !state.catalog.kinds.includes('OUTLOOK')) return i18n.t('screener.alert.outlook');
+    return null;
+  }
+
+  async function loadAlerts() {
+    if (state.alerts) return;
+    state.alerts = [];
+    try {
+      const { body } = await api('/api/custom-alerts');
+      state.alerts = body;
+    } catch (error) {
+      state.alerts = null;
+      nodes.alertNote.textContent = error.message;
+      return;
+    }
+    const select = nodes.alert;
+    select.replaceChildren();
+    if (!state.alerts.length) {
+      select.append(new Option(i18n.t('screener.alert.none'), ''));
+      select.disabled = true;
+      renderRule();
+      return;
+    }
+    select.append(new Option(i18n.t('screener.alert.pick'), ''));
+    state.alerts.forEach(alert => {
+      const problem = alertProblem(alert);
+      const option = new Option(problem ? i18n.t('screener.alert.optionUnusable', alert.name, problem) : alert.name, String(alert.id));
+      option.disabled = Boolean(problem);
+      select.append(option);
+    });
+    select.disabled = false;
+    renderRule();
+  }
+
+  nodes.alert.addEventListener('change', () => { state.alertId = nodes.alert.value || null; renderRule(); });
+
+  function currentDefinition() {
+    if (state.tab === 'presets') return state.catalog?.presets.find(preset => preset.id === state.presetId)?.definition || null;
+    if (state.tab === 'quick') return quickDefinition();
+    return state.alerts?.find(alert => String(alert.id) === state.alertId)?.definition || null;
+  }
+
+  function currentRuleName() {
+    if (state.tab === 'presets') {
+      const preset = state.catalog?.presets.find(item => item.id === state.presetId);
+      return preset ? presetName(preset) : '';
+    }
+    if (state.tab === 'quick') return i18n.t('screener.tab.quick');
+    return state.alerts?.find(alert => String(alert.id) === state.alertId)?.name || '';
+  }
+
+  function renderRule() {
+    const definition = currentDefinition();
+    nodes.rule.replaceChildren();
+    if (definition && state.definitions) {
+      nodes.rule.append(el('span', 'sc-rule-label', i18n.t('screener.rule')), text.chips(definition, state.definitions, 4));
+    }
+    if (state.tab === 'alert' && state.alertId) {
+      const alert = state.alerts?.find(item => String(item.id) === state.alertId);
+      nodes.alertNote.textContent = alert ? i18n.t('screener.alert.settingsNote') : '';
+    } else if (state.tab === 'alert' && state.alerts?.length) {
+      nodes.alertNote.textContent = '';
+    }
+    updateRunButton();
+  }
+
+  // ------------------------------------------------------------------ quota and run button
+
+  function renderQuota() {
+    const quota = state.catalog?.quota;
+    if (!quota) { nodes.quota.textContent = ''; return; }
+    if (quota.runsLeft <= 0 || quota.computedLeft <= 0) {
+      const limits = state.catalog.limits;
+      nodes.quota.textContent = i18n.t('screener.quota.used', i18n.number(quota.runsLeft <= 0 ? limits.runsPerDay : limits.computedPerDay), time(quota.resetsAt));
+      nodes.quota.classList.add('is-out');
+    } else {
+      nodes.quota.textContent = i18n.plural('screener.quota.left', quota.computedLeft, i18n.number(quota.computedLeft));
+      nodes.quota.classList.remove('is-out');
+    }
+  }
+
+  function updateRunButton() {
+    const list = selectedUniverse();
+    const active = state.run && !finished(state.run);
+    nodes.run.disabled = !state.catalog || !list || !list.usMembers || !currentDefinition() || active || state.starting;
+  }
+
+  const finished = run => run.status !== 'QUEUED' && run.status !== 'RUNNING';
+
+  nodes.universe.addEventListener('change', () => {
+    renderUniverseNote();
+    updateRunButton();
+  });
+
+  // ------------------------------------------------------------------ running
+
+  nodes.run.addEventListener('click', start);
+
+  async function start() {
+    const list = selectedUniverse();
+    const definition = currentDefinition();
+    if (!list || !definition) return;
+    state.starting = true;
+    updateRunButton();
+    nodes.status.replaceChildren();
+    announce(i18n.t('screener.status.starting'), true);
+    try {
+      const { body } = await api('/api/screens/runs', { method: 'POST', body: JSON.stringify({
+        universe: { kind: 'WATCHLIST', watchlistId: list.id }, interval: 'DAILY', sort: state.run?.sort || null, definition,
+        presetId: state.tab === 'presets' ? state.presetId : null
+      }) });
+      state.page = 0;
+      showRun(body, true);
+      refreshCatalogQuota();
+      refreshRecent();
+    } catch (error) {
+      showStartError(error);
+    } finally {
+      state.starting = false;
+      updateRunButton();
+    }
+  }
+
+  function showStartError(error) {
+    const body = error.body || {};
+    nodes.status.replaceChildren();
+    const message = el('span', 'sc-error', error.message);
+    nodes.status.append(message);
+    state.statusAt = Date.now();
+    if (error.status === 409 && body.activeRunId) {
+      const open = el('button', 'ca-link-button', i18n.t('screener.error.openActive'));
+      open.type = 'button';
+      open.addEventListener('click', () => openRun(body.activeRunId));
+      nodes.status.append(' ', open);
+    } else if (error.status === 429 && body.retryAt) {
+      nodes.status.append(' ', i18n.t('screener.error.retryAt', time(body.retryAt)));
+    }
+  }
+
+  async function openRun(id, page = 0) {
+    try {
+      const { body } = await api(`/api/screens/runs/${encodeURIComponent(id)}?page=${page}`);
+      state.page = page;
+      showRun(body, false);
+    } catch (error) {
+      showProblem(error.message);
+    }
+  }
+
+  /** A problem the reader should see: in the status line, which screen readers also hear. */
+  function showProblem(message) {
+    nodes.status.replaceChildren(el('span', 'sc-error', message));
+  }
+
+  function schedulePoll(run) {
+    clearTimeout(state.poll);
+    if (finished(run)) return;
+    state.poll = setTimeout(async () => {
+      try {
+        const { body } = await api(`/api/screens/runs/${encodeURIComponent(run.id)}?page=${state.page}`);
+        showRun(body, false);
+      } catch (error) {
+        showProblem(error.message);
+        state.poll = setTimeout(() => schedulePoll(run), 5000);
+      }
+    }, run.pollAfterMs || 2000);
+  }
+
+  nodes.cancel.addEventListener('click', async () => {
+    if (!state.run) return;
+    nodes.cancel.disabled = true;
+    try {
+      const { body } = await api(`/api/screens/runs/${encodeURIComponent(state.run.id)}/cancel`, { method: 'POST' });
+      showRun(body, false);
+      announce(i18n.t('screener.status.cancelled'), true);
+    } catch (error) {
+      showProblem(error.message);
+    } finally {
+      nodes.cancel.disabled = false;
+    }
+  });
+
+  /** One run on the page: progress while it works, then the data line, notices, rows and what was not checked. */
+  function showRun(run, started) {
+    const wasRunning = state.run && state.run.id === run.id && !finished(state.run);
+    const focusWasOnRun = document.activeElement === nodes.run;
+    state.run = run;
+    nodes.status.replaceChildren();
+    if (history.replaceState) history.replaceState(null, '', `/screener?run=${run.id}`);
+    nodes.results.hidden = false;
+    updateRunButton();
+    renderProgress(run);
+    if (!finished(run)) {
+      nodes.dataLine.textContent = '';
+      nodes.notices.replaceChildren();
+      nodes.summary.textContent = '';
+      nodes.table.replaceChildren();
+      nodes.pager.hidden = true;
+      nodes.notChecked.hidden = true;
+      schedulePoll(run);
+      if (started) foldSetup(run);
+      return;
+    }
+    clearTimeout(state.poll);
+    renderFinished(run);
+    foldSetup(run);
+    if (started || wasRunning) {
+      announce(summaryText(run) || run.error || '', true);
+      if (focusWasOnRun || document.activeElement === nodes.cancel || document.activeElement === document.body) nodes.heading.focus();
+    }
+  }
+
+  function renderProgress(run) {
+    const running = !finished(run);
+    nodes.progress.hidden = !running;
+    if (!running) return;
+    const { done, total } = run.progress || { done: 0, total: 0 };
+    nodes.progressBar.max = Math.max(1, total);
+    nodes.progressBar.value = Math.min(done, total);
+    let message;
+    if (run.status === 'QUEUED' && run.queueAhead > 0) message = i18n.plural('screener.status.waiting', run.queueAhead, i18n.number(run.queueAhead));
+    else if (total > 0) message = i18n.t('screener.status.checking', i18n.number(done), i18n.number(total));
+    else message = i18n.t('screener.status.starting');
+    nodes.progressText.textContent = message;
+    announce(message);
+  }
+
+  function summaryText(run) {
+    if (run.status !== 'DONE' || run.expired) return '';
+    if (!run.checked) return i18n.t(run.preparing > 0 ? 'screener.results.noneCheckedYet' : 'screener.results.noneChecked', shortDay(run.dataDay));
+    if (!run.matched) return i18n.t('screener.results.none', shortDay(run.dataDay));
+    if (run.matched > run.listed) {
+      return i18n.t('screener.results.capped', i18n.number(run.matched), i18n.number(run.listed), sortLabel(run.sort), i18n.number(run.matched - run.listed));
+    }
+    return i18n.plural('screener.results.matched', run.matched, i18n.number(run.matched), i18n.number(run.checked), sortLabel(run.sort));
+  }
+
+  const sortLabel = sort => i18n.t(`screener.sort.${String(sort || 'change,desc').replace(',', '.')}`);
+
+  function renderFinished(run) {
+    nodes.notices.replaceChildren();
+    nodes.table.replaceChildren();
+    nodes.pager.hidden = true;
+    nodes.notChecked.hidden = true;
+    if (run.status === 'FAILED' || run.status === 'CANCELLED') {
+      nodes.dataLine.textContent = '';
+      const box = el('div', 'sc-notice is-problem');
+      box.append(el('p', null, run.status === 'CANCELLED' ? i18n.t('screener.status.cancelled') : (run.error || i18n.t('screener.error.generic'))));
+      const again = el('button', 'btn-secondary', i18n.t('screener.tryAgain'));
+      again.type = 'button';
+      again.addEventListener('click', () => { unfoldSetup(); start(); });
+      box.append(again);
+      nodes.notices.append(box);
+      nodes.summary.textContent = '';
+      return;
+    }
+    if (run.expired) {
+      nodes.dataLine.textContent = '';
+      nodes.summary.textContent = '';
+      nodes.notices.append(notice(i18n.t('screener.results.expired')));
+      return;
+    }
+    nodes.dataLine.textContent = i18n.t('screener.data.line', day(run.dataDay), i18n.number(run.checked), i18n.number(run.universe?.members ?? 0));
+    if (run.preparing > 0) nodes.notices.append(notice(i18n.plural('screener.data.preparing', run.preparing, i18n.number(run.preparing)), 'is-info'));
+    if (run.newerData > 0) nodes.notices.append(notice(i18n.plural('screener.data.newer', run.newerData, i18n.number(run.newerData), shortDay(run.dataDay))));
+    nodes.summary.textContent = summaryText(run);
+    if (!run.checked && run.universe?.kind === 'WATCHLIST') {
+      nodes.summary.append(' ');
+      nodes.summary.append(link(i18n.t('screener.universe.keepCurrent'), `/watchlists/${run.universe.id}`));
+    } else if (!run.matched && run.checked) {
+      nodes.summary.append(' ', i18n.t('screener.results.noneHint'));
+    }
+    if (run.rows?.length) nodes.table.append(table(run));
+    renderPager(run);
+    renderNotChecked(run);
+  }
+
+  function notice(message, tone = '') {
+    return el('p', `sc-notice${tone ? ` ${tone}` : ''}`, message);
+  }
+
+  // ------------------------------------------------------------------ results table
+
+  const SORTS = [['symbol', 'asc'], ['change', 'desc'], ['conditions', 'desc']];
+
+  function table(run) {
+    const [sortKey, sortDirection] = String(run.sort || 'change,desc').split(',');
+    // Sorting by conditions met only means something when a stock can match on some of them.
+    const anyMatch = run.definition?.match === 'ANY' || (run.definition?.groups || []).some(group => group.match === 'ANY');
+    const tableNode = el('table', 'sc-table');
+    const caption = el('caption', 'visually-hidden', summaryText(run));
+    const head = el('thead');
+    const headRow = el('tr');
+    const column = (label, key, className) => {
+      const th = el('th', className);
+      th.scope = 'col';
+      if (!key) { th.append(label ? el('span', null, label) : el('span', 'visually-hidden', i18n.t('screener.col.actions'))); return th; }
+      const own = key === sortKey;
+      th.setAttribute('aria-sort', own ? (sortDirection === 'asc' ? 'ascending' : 'descending') : 'none');
+      const button = el('button', 'sc-sort', label);
+      button.type = 'button';
+      if (own) button.append(text.icon(sortDirection === 'asc' ? 'up' : 'down', 'ca-icon sc-sort-icon'));
+      const next = own ? `${key},${sortDirection === 'asc' ? 'desc' : 'asc'}` : `${key},${SORTS.find(item => item[0] === key)[1]}`;
+      button.addEventListener('click', () => resort(next));
+      th.append(button);
+      return th;
+    };
+    headRow.append(column(i18n.t('screener.col.stock'), 'symbol', 'sc-col-stock'), column(i18n.t('screener.col.close'), null, 'sc-col-num'),
+      column(i18n.t('screener.col.change'), 'change', 'sc-col-num'), column(i18n.t('screener.col.why'), anyMatch ? 'conditions' : null, 'sc-col-why'),
+      column('', null, 'sc-col-actions'));
+    head.append(headRow);
+    const body = el('tbody');
+    const definition = run.definition;
+    run.rows.forEach(row => body.append(resultRow(row, definition)));
+    tableNode.append(caption, head, body);
+    return tableNode;
+  }
+
+  function resultRow(row, definition) {
+    const tr = el('tr');
+    const stock = el('td', 'sc-col-stock');
+    const symbolLine = el('span', 'sc-symbol-line');
+    symbolLine.append(link(row.symbol, `/stock/${encodeURIComponent(row.symbol)}`));
+    if (row.followed) symbolLine.append(el('span', 'sc-tag', i18n.t('screener.followed')));
+    stock.append(symbolLine, el('span', 'sc-name', row.name || ''));
+    const close = el('td', 'sc-col-num', price(row.close));
+    const change = el('td', `sc-col-num sc-change${row.changePercent > 0 ? ' is-up' : row.changePercent < 0 ? ' is-down' : ''}`,
+      row.changePercent == null ? '—' : signedChange(row.changePercent));
+    const why = el('td', 'sc-col-why');
+    why.append(whyChips(row, definition));
+    const actions = el('td', 'sc-col-actions');
+    actions.append(text.menu(i18n.t('screener.rowActions', row.symbol), [
+      { label: i18n.t('screener.action.open', row.symbol), icon: 'arrow', run: () => { window.location.href = `/stock/${encodeURIComponent(row.symbol)}`; } },
+      window.StockWatchLists && { label: i18n.t('screener.action.addToList'), icon: 'plus', run: () => window.StockWatchLists.choose(row.symbol, { mode: 'add' }) }
+    ]));
+    tr.append(stock, close, change, why, actions);
+    return tr;
+  }
+
+  /** Why a stock matched: the passed conditions as chips, at most two, then "+N". */
+  function whyChips(row, definition) {
+    const passed = new Set((row.conditions || []).filter(condition => condition.passed).map(condition => condition.id));
+    const conditions = (definition?.groups || []).flatMap(group => group.conditions || []).filter(condition => passed.has(condition.id));
+    const box = el('div', 'ca-rule-chips sc-why');
+    conditions.slice(0, 2).forEach(condition => box.append(text.chip(condition, text.describe(condition, state.definitions))));
+    if (conditions.length > 2) {
+      const more = el('span', 'ca-more', i18n.t('ca.moreConditions', conditions.length - 2));
+      more.title = conditions.slice(2).map(condition => text.describe(condition, state.definitions)).join('\n');
+      box.append(more);
+    }
+    if (row.totalConditions > 1) box.append(el('span', 'sc-met', i18n.t('ca.preview.conditionsMet', row.conditionsMet, row.totalConditions)));
+    return box;
+  }
+
+  async function resort(sort) {
+    if (!state.run) return;
+    nodes.table.setAttribute('aria-busy', 'true');
+    try {
+      const { body } = await api(`/api/screens/runs/${encodeURIComponent(state.run.id)}/sort`, { method: 'POST', body: JSON.stringify({ sort }) });
+      state.page = 0;
+      showRun(body, false);
+      announce(summaryText(body), true);
+      nodes.table.querySelector('th[aria-sort]:not([aria-sort="none"]) button')?.focus();
+    } catch (error) {
+      showProblem(error.message);
+    } finally {
+      nodes.table.removeAttribute('aria-busy');
+    }
+  }
+
+  function renderPager(run) {
+    nodes.pager.replaceChildren();
+    nodes.pager.hidden = run.pages < 2;
+    if (run.pages < 2) return;
+    for (let page = 0; page < run.pages; page++) {
+      const button = el('button', 'sc-page-button', i18n.number(page + 1));
+      button.type = 'button';
+      button.setAttribute('aria-label', i18n.t('screener.page', page + 1, run.pages));
+      if (page === run.page) button.setAttribute('aria-current', 'page');
+      button.addEventListener('click', async () => {
+        await openRun(run.id, page);
+        nodes.heading.focus();
+      });
+      nodes.pager.append(button);
+    }
+  }
+
+  // ------------------------------------------------------------------ not checked
+
+  const REASONS = ['PREPARING', 'NOT_PREPARED', 'NEEDS_HISTORY', 'STALE', 'MISSING', 'NEWER_DATA', 'SOURCE', 'UNAVAILABLE', 'NOT_US', 'LISTING_UNVERIFIED'];
+
+  function renderNotChecked(run) {
+    const total = run.notChecked?.total || 0;
+    nodes.notChecked.hidden = total === 0;
+    nodes.notChecked.open = false;
+    state.notCheckedPage = -1;
+    nodes.notCheckedBody.replaceChildren();
+    if (!total) return;
+    nodes.notCheckedSummary.textContent = i18n.t('screener.notChecked.summary', i18n.number(total));
+    const reasons = el('ul', 'sc-reasons');
+    REASONS.filter(reason => run.notChecked.byReason?.[reason]).forEach(reason => {
+      reasons.append(el('li', null, i18n.t('screener.notChecked.reasonCount', i18n.t(`screener.notChecked.${reason}`), i18n.number(run.notChecked.byReason[reason]))));
+    });
+    nodes.notCheckedBody.append(reasons);
+  }
+
+  nodes.notChecked.addEventListener('toggle', () => {
+    if (nodes.notChecked.open && state.notCheckedPage < 0) loadNotChecked(0);
+  });
+
+  async function loadNotChecked(page) {
+    if (!state.run) return;
+    const more = nodes.notCheckedBody.querySelector('.sc-more');
+    if (more) more.disabled = true;
+    try {
+      const { body } = await api(`/api/screens/runs/${encodeURIComponent(state.run.id)}/not-checked?page=${page}`);
+      state.notCheckedPage = page;
+      more?.remove();
+      let list = nodes.notCheckedBody.querySelector('.sc-not-checked-list');
+      if (!list) {
+        list = el('ul', 'sc-not-checked-list');
+        nodes.notCheckedBody.append(list);
+      }
+      body.rows.forEach(row => {
+        const item = el('li');
+        item.append(el('strong', null, row.symbol), el('span', null, i18n.t(`screener.notChecked.${row.reason}`)));
+        if (row.lastData) item.append(el('span', 'sc-muted', i18n.t('screener.notChecked.lastData', shortDay(String(row.lastData).slice(0, 10)))));
+        list.append(item);
+      });
+      if (body.page + 1 < body.pages) {
+        const next = el('button', 'btn-secondary sc-more', i18n.t('screener.notChecked.more'));
+        next.type = 'button';
+        next.addEventListener('click', () => loadNotChecked(body.page + 1));
+        nodes.notCheckedBody.append(next);
+      }
+    } catch (error) {
+      if (more) more.disabled = false;
+      showProblem(error.message);
+    }
+  }
+
+  // ------------------------------------------------------------------ phone: fold the setup after a run
+
+  function foldSetup(run) {
+    if (!phone.matches) return;
+    const universe = run.universe?.name || selectedUniverse()?.name || '';
+    nodes.foldedText.textContent = [universe, currentRuleName()].filter(Boolean).join(' · ');
+    nodes.folded.hidden = false;
+    nodes.setupBody.hidden = true;
+  }
+
+  function unfoldSetup() {
+    nodes.folded.hidden = true;
+    nodes.setupBody.hidden = false;
+  }
+
+  nodes.unfold.addEventListener('click', () => {
+    unfoldSetup();
+    nodes.universe.focus();
+  });
+  phone.addEventListener?.('change', event => { if (!event.matches) unfoldSetup(); });
+
+  // ------------------------------------------------------------------ recent screens
+
+  let recentMenu = null;
+
+  async function refreshRecent() {
+    let runs;
+    try {
+      runs = (await api('/api/screens/runs')).body.runs || [];
+    } catch {
+      return;
+    }
+    recentMenu?.remove();
+    recentMenu = null;
+    if (!runs.length) return;
+    const details = el('details', 'sc-recent');
+    const summary = el('summary', 'btn-secondary sc-recent-button');
+    summary.append(el('span', null, i18n.t('screener.recent')), text.icon('chevron', 'ca-icon'));
+    const panel = el('div', 'sc-recent-panel');
+    const list = el('ul', 'sc-recent-list');
+    runs.forEach(run => {
+      const item = el('li');
+      const button = el('button', 'sc-recent-item');
+      button.type = 'button';
+      const preset = state.catalog?.presets.find(entry => entry.id === run.presetId);
+      button.append(el('strong', null, [run.universe?.name, preset ? presetName(preset) : i18n.t('screener.recentCustom')].filter(Boolean).join(' · ')),
+        el('span', 'sc-muted', [run.dataDay ? shortDay(run.dataDay) : null, run.matched != null ? i18n.plural('screener.recentMatched', run.matched, i18n.number(run.matched)) : null,
+          time(run.createdAt)].filter(Boolean).join(' · ')));
+      button.addEventListener('click', () => {
+        details.open = false;
+        openRun(run.id);
+      });
+      item.append(button);
+      list.append(item);
+    });
+    panel.append(list);
+    details.append(summary, panel);
+    details.addEventListener('keydown', event => {
+      if (event.key === 'Escape' && details.open) {
+        details.open = false;
+        summary.focus();
+      }
+    });
+    nodes.recentSlot.append(details);
+    recentMenu = details;
+  }
+
+  document.addEventListener('click', event => {
+    if (recentMenu?.open && !recentMenu.contains(event.target)) recentMenu.open = false;
+  });
+
+  async function refreshCatalogQuota() {
+    try {
+      const { body } = await api('/api/screens/catalog');
+      state.catalog.quota = body.quota;
+      renderQuota();
+    } catch { /* the quota line keeps its last value */ }
+  }
+
+  // ------------------------------------------------------------------ start
+
+  async function init() {
+    try {
+      const [screens, alertsCatalog] = await Promise.all([api('/api/screens/catalog'), text.catalog()]);
+      state.catalog = screens.body;
+      state.definitions = alertsCatalog.byType;
+    } catch (error) {
+      nodes.universe.replaceChildren(new Option(i18n.t('screener.error.load'), ''));
+      showProblem(error.message || i18n.t('screener.error.load'));
+      return;
+    }
+    renderUniverses();
+    renderPresets();
+    renderQuota();
+    selectTab('presets');
+    refreshRecent();
+    if (root.dataset.run) openRun(root.dataset.run);
+  }
+
+  init();
+
+  window.StockWatchScreener = Object.freeze({ quickDefinition, alertProblem, kindBadge });
+})();

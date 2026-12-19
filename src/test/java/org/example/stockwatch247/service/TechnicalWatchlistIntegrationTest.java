@@ -116,7 +116,9 @@ class TechnicalWatchlistIntegrationTest {
         mvc.perform(get("/technical-watchlist")).andExpect(status().is3xxRedirection());
         mvc.perform(get("/api/technical-watchlist")).andExpect(status().is3xxRedirection());
         mvc.perform(signedIn(get("/technical-watchlist"))).andExpect(status().isOk())
-                .andExpect(model().attribute("navigationSection", "watchlist"));
+                .andExpect(model().attribute("navigationSection", "watchlist"))
+                // The screener stays out of the sidebar while it is off (the default).
+                .andExpect(content().string(org.hamcrest.Matchers.not(org.hamcrest.Matchers.containsString("data-nav-section=\"screener\""))));
         mvc.perform(signedIn(get("/api/technical-watchlist"))).andExpect(status().isOk())
                 .andExpect(jsonPath("$.tickers.length()").value(1))
                 .andExpect(jsonPath("$.tickers[0].intervals.length()").value(2));

@@ -41,6 +41,7 @@
     next: 'm9.5 5 7 7-7 7',
     previous: 'm14.5 5-7 7 7 7',
     arrow: 'M5 12h14m-5-5 5 5-5 5',
+    screen: 'M3 5h18l-7 8v6l-4 2v-8z',
     list: 'M9 6h11M9 12h11M9 18h11M4 6h.01M4 12h.01M4 18h.01'
   };
   function icon(kind) {
@@ -312,6 +313,12 @@
     return wrap;
   }
 
+  /** "Screen this list": opens the screener on the list, where the screener is on. */
+  function screenItem(list) {
+    if (document.querySelector('.wl-page')?.dataset.screener !== 'on') return [];
+    return [{ label: i18n.t('watchlists.screenList'), icon: 'screen', href: `/screener?watchlist=${list.id}` }];
+  }
+
   /** The Watchlists page: one card per list, each opening the list's own page. */
   function renderCards(visible) {
     const grid = n('div', null, 'wl-card-grid'); grid.setAttribute('role', 'list');
@@ -323,6 +330,7 @@
       tools.append(pinButton(list), menu(i18n.t('watchlists.rowActionsAria', list.name), [
         { label: i18n.t('watchlists.open'), icon: 'arrow', href: `/watchlists/${list.id}` },
         { label: i18n.t('watchlists.viewAllSignals'), icon: 'signals', href: signalsUrl(list) },
+        ...screenItem(list),
         { label: i18n.t('watchlists.addInstruments'), icon: 'plus', action: () => edit(list, { focus: 'instruments' }) },
         { label: i18n.t('watchlists.editList'), icon: 'edit', action: () => edit(list) },
         'separator',
@@ -390,6 +398,7 @@
       button(i18n.t('watchlists.editList'), () => edit(list), 'btn-secondary', 'edit'),
       button(i18n.t('watchlists.addInstruments'), () => edit(list, { focus: 'instruments' }), 'btn-accent', 'plus'),
       menu(i18n.t('watchlists.moreActions'), [
+        ...screenItem(list),
         { label: i18n.t('watchlists.create'), icon: 'plus', action: () => edit() },
         { label: i18n.t('watchlists.recentImports'), icon: 'imports', action: recentImports },
         'separator',

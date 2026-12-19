@@ -201,6 +201,10 @@ Technical outlook:
 | Demo trading (navigation), demo trade | Konto demo, transakcja demo |
 | House / Senate | Izba Reprezentantów / Senat |
 | Netherlands (exchange country) | Niderlandy |
+| Screener (navigation), screen, run a screen | Skaner, skan, uruchom skan |
+| example (a ready-made rule to start from) | przykład |
+| not checked (a stock a screen skipped) | niesprawdzone |
+| data day ("Data: close of …") | dzień danych ("Dane: zamknięcie …") |
 
 ## Where the Polish text lives
 

@@ -508,6 +508,29 @@ class ScreenRunIntegrationTest {
         assertThat(StreamSupport.stream(catalog.path("kinds").spliterator(), false).map(JsonNode::asString).toList())
                 .containsExactly("VALUE", "DIVERGENCE", "PATTERN");
         assertThat(catalog.path("limits").path("members").asInt()).isEqualTo(600);
+        assertThat(catalog.path("limits").path("computedPerDay").asInt()).isEqualTo(30);
+        assertThat(catalog.path("limits").path("runsPerDay").asInt()).isEqualTo(200);
         assertThat(catalog.path("quota").path("computedLeft").asInt()).isEqualTo(30);
+        // The screen-only presets follow the examples, named by the screener's own texts.
+        assertThat(StreamSupport.stream(catalog.path("presets").spliterator(), false)
+                .filter(preset -> "screener".equals(preset.path("source").asString())).map(preset -> preset.path("id").asString()).toList())
+                .containsExactly("bearish-rsi-divergence", "confirmed-bullish-candlestick");
+        assertThat(catalog.path("presets")).allSatisfy(preset -> assertThat(preset.path("definition").path("groups").isArray()).isTrue());
+    }
+
+    @Test
+    void thePageOpensUnderSignalsAndWatchlistsOfferToScreenAList() throws Exception {
+        User owner = account();
+        String page = mvc.perform(get("/screener").param("watchlist", "5").param("run", "not-a-run").with(as(owner)))
+                .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.status().isOk())
+                .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.view().name("screener"))
+                .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.model().attribute("navigationSection", "screener"))
+                .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.model().attribute("selectedWatchlist", 5L))
+                .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.model().attribute("openedRun", (Object) null))
+                .andReturn().getResponse().getContentAsString();
+        assertThat(page).containsPattern("data-nav-section=\"screener\"[^>]*aria-current=\"page\"").contains("data-watchlist=\"5\"")
+                .doesNotContain("data-run=");
+        String watchlists = mvc.perform(get("/watchlists").with(as(owner))).andReturn().getResponse().getContentAsString();
+        assertThat(watchlists).contains("data-screener=\"on\"").contains("data-nav-section=\"screener\"");
     }
 }
