@@ -16,6 +16,7 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.util.ReflectionTestUtils;
 import org.springframework.transaction.annotation.Transactional;
+import org.mockito.ArgumentCaptor;
 
 import java.math.BigDecimal;
 import java.time.DayOfWeek;
@@ -58,6 +59,8 @@ class PreparedDayJobIntegrationTest {
     @Autowired private StockAssetRepository assets;
     @Autowired private WatchlistIndexCatalog catalog;
     @Autowired private ScreenUniverses universes;
+    @Autowired private ScreenUniverseMembers members;
+    @Autowired private org.example.stockwatch247.repository.UserRepository users;
 
     @MockitoBean private TwelveDataService twelveData;
     @MockitoBean private YahooFinanceService yahoo;
@@ -89,6 +92,102 @@ class PreparedDayJobIntegrationTest {
     @AfterEach
     void nextMinuteIsThisInstancesOwn() {
         ReflectionTestUtils.setField(job, "nextMinute", Instant.EPOCH);
+        job.configureScreenedLists(false, 300, 100);
+    }
+
+    @Test
+    void screenedListsTakeTheStocksMostAccountsScreenWithinTheirCaps() {
+        members.rebuild(List.of("dow"));
+        jdbc.update("delete from screen_runs");
+        long a = account();
+        long b = account();
+        long c = account();
+        screenedList(a, 1, "SCRA", "SCRB", "SCRC", "SCRD", "AAPL", "SCRX.L");
+        screenedList(b, 2, "SCRA", "SCRB", "SCRE");
+        screenedList(c, 3, "SCRA", "SCRF");
+        screenedList(c, 9, "SCRG");
+
+        // AAPL is left to the Dow, SCRX.L is outside the US, SCRG was screened more than a week ago.
+        assertThat(members.rebuildScreened(List.of("dow"), 300, 100)).isEqualTo(6);
+        assertThat(screened()).containsExactlyInAnyOrder("SCRA", "SCRB", "SCRC", "SCRD", "SCRE", "SCRF");
+
+        // One stock per account: the three accounts' shared stock goes to the first, the next shared one to the
+        // second, and the third account's own stock to the third; the rest of the first two accounts' stocks wait.
+        assertThat(members.rebuildScreened(List.of("dow"), 300, 1)).isEqualTo(3);
+        assertThat(screened()).containsExactlyInAnyOrder("SCRA", "SCRB", "SCRF");
+
+        // Two in all: the stocks the most accounts screen.
+        assertThat(members.rebuildScreened(List.of("dow"), 2, 100)).isEqualTo(2);
+        assertThat(screened()).containsExactlyInAnyOrder("SCRA", "SCRB");
+    }
+
+    @Test
+    void aNightAlsoPreparesTheStocksOfScreenedListsAfterTheIndex() {
+        jdbc.update("delete from screen_runs");
+        screenedList(account(), 1, "SCRA", "SCRB", "AAPL");
+        job.configureScreenedLists(true, 300, 100);
+
+        assertThat(job.open(false)).isEqualTo(PreparedDayJob.Outcome.OPENED);
+        assertThat(pending()).isEqualTo(32);
+        workUntilDone();
+
+        assertThat(dayRow()).containsEntry("status", "READY").containsEntry("fresh", 30);
+        assertThat(jdbc.queryForMap("select * from screen_prepared_days where universe_id = 'screened-lists' and trading_day = ?", day))
+                .containsEntry("status", "READY").containsEntry("members", 2).containsEntry("fresh", 2);
+        assertThat(facts("SCRA", day)).containsEntry("status", "FRESH");
+        assertThat(facts("SCRA", day).get("outlook_classification")).isNotNull();
+        // Index members are refreshed first; screened lists get what the night has left.
+        ArgumentCaptor<String> symbols = ArgumentCaptor.forClass(String.class);
+        verify(twelveData, atLeastOnce()).getTimeSeries(symbols.capture(), anyString(), eq(1_200));
+        List<String> refreshed = symbols.getAllValues().stream().filter(symbol -> !symbol.equals(PreparedDayJob.BENCHMARK)).toList();
+        assertThat(refreshed).hasSize(32);
+        assertThat(refreshed.subList(30, 32)).containsExactly("SCRA", "SCRB");
+        // The indexes' picker and days are unchanged by the screened lists.
+        assertThat(universes.readyIndexDay()).contains(day);
+        assertThat(universes.screenedListsRefreshed()).isFalse();
+
+        // Switched off, the next night leaves them out.
+        job.configureScreenedLists(false, 300, 100);
+        members.rebuild(List.of("dow"));
+        assertThat(job.open(false)).isEqualTo(PreparedDayJob.Outcome.NOTHING_NEW);
+        assertThat(screened()).isEmpty();
+    }
+
+    private long account() {
+        org.example.stockwatch247.model.User user = new org.example.stockwatch247.model.User();
+        user.setEmail("screened-" + java.util.UUID.randomUUID().toString().substring(0, 8) + "@example.com");
+        user.setFirstName("Screened");
+        user.setLastName("Tester");
+        user.setPasswordHash("test-only-password-hash");
+        user.setVerified(true);
+        return users.saveAndFlush(user).getId();
+    }
+
+    /** A watchlist of {@code symbols} that its account screened {@code daysAgo} days ago. */
+    private void screenedList(long account, int daysAgo, String... symbols) {
+        long list = jdbc.queryForObject("insert into watchlists (user_id, name) values (?, ?) returning id", Long.class, account,
+                "Screened " + daysAgo + " " + java.util.UUID.randomUUID().toString().substring(0, 6));
+        for (String symbol : symbols) {
+            boolean london = symbol.endsWith(".L");
+            jdbc.update("""
+                    insert into stock_assets (ticker_symbol, company_name, exchange, currency, instrument_type)
+                    values (?, ?, ?, ?, 'EQUITY') on conflict (ticker_symbol) do nothing
+                    """, symbol, symbol + " Inc.", london ? "LSE" : "NASDAQ", london ? "GBP" : "USD");
+            jdbc.update("insert into watchlist_members (watchlist_id, stock_asset_id) select ?, id from stock_assets where ticker_symbol = ?",
+                    list, symbol);
+        }
+        jdbc.update("""
+                insert into screen_runs (id, user_id, universe_kind, universe_key, watchlist_id, interval, data_day, definition, cache_key,
+                                         status, created_at)
+                values (?, ?, 'WATCHLIST', ?, ?, 'DAILY', ?, '{}'::jsonb, ?, 'DONE', now() - make_interval(days => ?))
+                """, java.util.UUID.randomUUID(), account, "watchlist:" + list, list, day, "k".repeat(64), daysAgo);
+    }
+
+    private List<String> screened() {
+        return jdbc.queryForList("""
+                select a.ticker_symbol from screen_universe_members m join stock_assets a on a.id = m.stock_asset_id
+                where m.universe_id = 'screened-lists'
+                """, String.class);
     }
 
     @Test

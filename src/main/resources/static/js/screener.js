@@ -151,6 +151,8 @@
         note.append(link(i18n.t('screener.universe.keepCurrent'), `/watchlists/${list.id}`));
       }
     }
+    // Decision 8: on a server that refreshes screened lists, screening this one adds it for a week, within the night's caps.
+    if (state.catalog.screenedListsRefreshed && list.usMembers) note.append(el('span', 'sc-note-line', i18n.t('screener.universe.screenedNightly')));
     const outside = list.members - list.usMembers;
     if (outside > 0 && list.usMembers) note.append(el('span', 'sc-note-line', i18n.plural('screener.universe.outsideUs', outside, i18n.number(outside), i18n.number(list.members))));
     if (list.members > state.catalog.limits.members) note.append(el('span', 'sc-note-line', i18n.t('screener.universe.tooBig', i18n.number(state.catalog.limits.members))));

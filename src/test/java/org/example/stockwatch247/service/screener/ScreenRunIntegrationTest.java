@@ -347,7 +347,10 @@ class ScreenRunIntegrationTest {
 
         entityManager.flush();
         entityManager.clear();
-        assertThat(store.work()).isEqualTo(2);
+        // A slice stops at its time limit, so a cold first snapshot can leave the second for the next slice.
+        int prepared = 0;
+        for (int slice = 0, handled; slice < 5 && (handled = store.work()) > 0; slice++) prepared += handled;
+        assertThat(prepared).isEqualTo(2);
         jdbc.update("update screen_result_sets set reusable_until = current_timestamp - interval '1 second'");
 
         Response rerun = start(owner, body);
