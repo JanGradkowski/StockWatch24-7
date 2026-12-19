@@ -120,12 +120,32 @@ jobs:
 
       - name: Update vulnerability database
         id: nvd-update
+        # A failure here is retried below with every yearly feed.
+        continue-on-error: true
+        timeout-minutes: 15
+        run: ./mvnw --batch-mode --no-transfer-progress -Psecurity-scan -DdataDirectory="$DEPENDENCY_CHECK_DATA" -DnvdDatafeedUrl="file://$NVD_FEEDS/nvdcve-2.0-{0}.json.gz" dependency-check:update-only
+
+      # dependency-check also reads every yearly feed that changed when the "modified" feed it last loaded is more
+      # than 7 days old, however recently its database was saved. That happens after the NVD stops regenerating the
+      # modified feed for a week (it did until 17 December 2026): the first run after the feed resumes asks for
+      # yearly feeds the step above did not download. Every yearly feed is then downloaded and the update retried.
+      - name: Download every yearly NVD data feed
+        id: nvd-feeds-all
+        if: steps.nvd-update.outcome == 'failure'
+        timeout-minutes: 120
+        run: |
+          echo "::warning title=NVD full reload::dependency-check needed yearly feeds that were not downloaded; downloading every yearly feed and retrying the update."
+          bash .github/scripts/download-nvd-feeds.sh "$NVD_FEEDS"
+
+      - name: Update vulnerability database from every yearly feed
+        id: nvd-update-all
+        if: steps.nvd-update.outcome == 'failure'
         timeout-minutes: 15
         run: ./mvnw --batch-mode --no-transfer-progress -Psecurity-scan -DdataDirectory="$DEPENDENCY_CHECK_DATA" -DnvdDatafeedUrl="file://$NVD_FEEDS/nvdcve-2.0-{0}.json.gz" dependency-check:update-only
 
       - name: Explain a failed vulnerability database update
-        if: failure() && (steps.nvd-feeds.outcome == 'failure' || steps.nvd-update.outcome == 'failure')
-        run: echo "::error title=NVD update failed::The NVD data feeds could not be downloaded or loaded in time, so the dependency audit did not run. This is not a vulnerability finding; the two steps above show what the NVD returned. Re-run the job once nvd.nist.gov responds normally."
+        if: failure() && (steps.nvd-feeds.outcome == 'failure' || steps.nvd-feeds-all.outcome == 'failure' || steps.nvd-update-all.outcome == 'failure')
+        run: echo "::error title=NVD update failed::The NVD data feeds could not be downloaded or loaded in time, so the dependency audit did not run. This is not a vulnerability finding; the steps above show what the NVD returned. Re-run the job once nvd.nist.gov responds normally."
 
       - name: Save vulnerability database
         if: steps.nvd-cache.outputs.cache-hit != 'true'
