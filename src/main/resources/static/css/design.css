@@ -174,13 +174,18 @@
 :root[data-theme] .chart-control-menu-panel { background: var(--surface); border-color: var(--glass-border); box-shadow: var(--shadow-lg); max-height: 65vh; overflow-y: auto; }
 :root[data-theme] :is(.chart-legend-option, .chart-legend-actions button) { font-size: var(--fs-xs); min-height: 36px; }
 :root[data-theme] .chart-legend-option { background: var(--surface-soft); }
-:root[data-theme] .chart-legend-option:has(input:not(:checked)) { background: transparent; opacity: 1; color: var(--muted-text); }
+/* Each option holds one checkbox (chart-legend.js). Not ":has(input:not(:checked))": a :not() inside :has() makes Chrome
+   recheck :has() state for every element added anywhere on the page. Same specificity. */
+:root[data-theme] .chart-legend-option:not(:has(input:checked)) { background: transparent; opacity: 1; color: var(--muted-text); }
 :root[data-theme] :is(.signal-chart-cache-badge, .signal-chart-legend > span, .signal-trade-plan-grid span, .signal-trade-plan-grid small) { font-size: var(--fs-xs); }
 :root[data-theme] :is(.signal-view-tab strong, .technical-outlook-tab strong) { font-size: var(--fs-md); }
 :root[data-theme] .signal-view-tab small { font-size: var(--fs-xs); color: var(--muted-text); }
 :root[data-theme] .signal-view-tabs { grid-template-columns: repeat(3,minmax(0,1fr)); background: var(--surface); border-color: var(--glass-border); box-shadow: none; gap: .375rem; }
 :root[data-theme] .signal-view-tabs.signal-four-view-tabs { grid-template-columns: repeat(4,minmax(0,1fr)); }
-:root[data-theme] .signal-view-tabs:has(> :nth-child(2):last-child) { grid-template-columns: repeat(2,minmax(0,1fr)); }
+/* Named tab, not ":has(> :nth-child(2):last-child)": a :has() argument without a class makes Chrome check :has() state
+   for every element added anywhere (:where(.signal-view-tab) does not count as a class there). Every child of a tab bar
+   is a .signal-view-tab, and no other rule sets these columns at the one-class-higher specificity. */
+:root[data-theme] .signal-view-tabs:has(> .signal-view-tab:nth-child(2):last-child) { grid-template-columns: repeat(2,minmax(0,1fr)); }
 :root[data-theme] .signal-view-tab { min-width: 0; max-width: 100%; background: transparent; border-color: transparent; box-shadow: none; }
 :root[data-theme] .signal-view-tab.active { background: color-mix(in srgb, var(--primary-color) 7%, var(--surface)); border-color: var(--glass-border-bright); box-shadow: none; }
 :root[data-theme] :is(.signal-evidence-section, .signal-lifecycle-section, .signal-method-note) { padding: 1.25rem; }

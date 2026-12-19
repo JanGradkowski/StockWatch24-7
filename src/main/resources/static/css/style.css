@@ -12423,7 +12423,10 @@ body:has(.app-sidebar) .settings-sidebar { position: static; }
 body:has(.app-sidebar) .settings-sidebar nav { display: flex; flex-wrap: wrap; }
 body:has(.app-sidebar) .settings-sidebar-note { display: none; }
 body:has(.app-sidebar) :is(.dashboard-container, .page-container, .stock-page, .settings-shell) { min-width: 0; }
-body:has(.app-sidebar) :is(.grid-layout, .stock-layout) > * { min-width: 0; }
+/* The page's main follows the navigation block (fragments/navbar), which carries .app-navigation exactly when the app
+   sidebar is shown. Not "body:has(.app-sidebar) ... > *": a :has() rule ending in a bare "*" makes Chrome restyle the
+   whole document on every insertion anywhere on the page. Same specificity as that rule. */
+.app-navigation ~ main :is(.grid-layout, .stock-layout) > * { min-width: 0; }
 @media (min-width: 1025px) {
     :root[data-sidebar-collapsed="true"] body:has(.app-sidebar) { --app-sidebar-width: 76px; }
     :root[data-sidebar-collapsed="true"] .app-sidebar-brand { padding-inline: 7px; }
@@ -12487,7 +12490,9 @@ body:has(.app-sidebar) :is(.grid-layout, .stock-layout) > * { min-width: 0; }
 .chart-legend-options { display: flex; flex-wrap: wrap; gap: .5rem; }
 .chart-legend-option { display: inline-flex; align-items: center; gap: .5rem; max-width: 100%; min-height: 36px; padding: .4rem .65rem; border: 1px solid var(--glass-border); border-radius: 8px; color: var(--text-soft); font-size: var(--fs-xs); cursor: pointer; }
 .chart-legend-option:has(input:checked) { background: var(--surface-raised); color: var(--text-color); }
-.chart-legend-option:has(input:not(:checked)) { opacity: .55; }
+/* One checkbox per option (chart-legend.js); no :not() inside :has(), which makes Chrome recheck :has() state for
+   every element added anywhere on the page. */
+.chart-legend-option:not(:has(input:checked)) { opacity: .55; }
 .chart-legend-option:has(input:disabled) { cursor: default; }
 .chart-legend-option input { width: 14px; height: 14px; flex: 0 0 14px; accent-color: var(--primary-color); }
 .chart-legend-option svg { width: 24px; height: 12px; flex: 0 0 24px; fill: none; stroke-width: 2; }

@@ -1493,6 +1493,9 @@
     more.open = (condition.swing ?? 5) !== 5 || parameter('source', 'close') !== 'close' || Number(parameter('period', 14)) !== 14;
     more.append(moreSummary, moreBody);
     fields.push(more);
+    // Marked for custom-alerts.css (its fields keep to their column) instead of a :has() rule, which would make every
+    // page that loads the sheet restyle all of the document whenever anything is added to it.
+    fields.forEach(node => node.classList.add('ca-divergence-field'));
     return fields;
   }
 

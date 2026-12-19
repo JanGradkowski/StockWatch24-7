@@ -420,8 +420,10 @@ body.chart-panel-resizing-width, body.chart-panel-resizing-width * { cursor: col
    sees that button has already found the handle. */
 :root[data-theme] .ui-refresh .chart-resize-bar { position: relative; margin: 2px 8px 6px; container-type: inline-size; }
 :root[data-theme] .ui-refresh .chart-resize-bar > .chart-resize-handle { margin: 0; }
+/* No :not() inside :has() in these sheets: with one, Chrome rechecks :has() state for every element added anywhere on a
+   page. The bar has one reset button, so "no hidden reset" is "a shown reset", at the same specificity. */
 @container (max-width: 640px) {
-    :root[data-theme] .ui-refresh .chart-resize-bar:has(> .chart-size-reset:not([hidden])) .chart-resize-handle small { display: none; }
+    :root[data-theme] .ui-refresh .chart-resize-bar:not(:has(> .chart-size-reset[hidden])) .chart-resize-handle small { display: none; }
 }
 :root[data-theme] .ui-refresh .chart-size-reset {
     position: absolute; top: 50%; right: 8px; z-index: 13; transform: translateY(-50%);
@@ -475,14 +477,16 @@ body.chart-panel-resizing-width, body.chart-panel-resizing-width * { cursor: col
 @container (min-width: 900px) {
     :root[data-theme] .ui-refresh .stock-overview-section { padding: 18px 20px; }
 }
+/* A shown third section: a third section that is not a hidden one (no :not() inside :has(), see above). :where() keeps
+   the specificity of the old ":has(> .stock-overview-section:nth-child(3):not([hidden]))". */
 @media (min-width: 1100px) {
-    :root[data-theme] .ui-refresh .stock-overview:has(> .stock-overview-section:nth-child(3):not([hidden])) { grid-template-columns: 1.3fr 1fr 1fr; }
+    :root[data-theme] .ui-refresh .stock-overview:where(:has(> .stock-overview-section:nth-child(3))):not(:has(> .stock-overview-section:nth-child(3)[hidden])) { grid-template-columns: 1.3fr 1fr 1fr; }
     :root[data-theme] .ui-refresh .stock-overview { grid-template-columns: 1.3fr 1fr; }
     :root[data-theme] .ui-refresh .stock-overview-section + .stock-overview-section { border-top: 0; border-left: 1px solid var(--glass-border); }
 }
 @media (min-width: 1360px) {
     :root[data-theme].stock-workspace-side-by-side .ui-refresh .stock-overview,
-    :root[data-theme].stock-workspace-side-by-side .ui-refresh .stock-overview:has(> .stock-overview-section:nth-child(3):not([hidden])) { grid-template-columns: minmax(0, 1fr); }
+    :root[data-theme].stock-workspace-side-by-side .ui-refresh .stock-overview:where(:has(> .stock-overview-section:nth-child(3))):not(:has(> .stock-overview-section:nth-child(3)[hidden])) { grid-template-columns: minmax(0, 1fr); }
     :root[data-theme].stock-workspace-side-by-side .ui-refresh .stock-overview-section + .stock-overview-section {
         border-left: 0; border-top: 1px solid var(--glass-border);
     }

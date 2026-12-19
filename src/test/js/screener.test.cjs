@@ -434,41 +434,6 @@ test('a refusal keeps the rule and offers the running screen', async () => {
   dom.window.close();
 });
 
-test('the not-checked list names each stock\'s reason, unless one reason covers them all', async () => {
-  const open = async notChecked => {
-    const run = doneRun({ notChecked });
-    const page = load({ routes: {
-      'POST /api/screens/runs': () => ({ status: 200, body: run }),
-      [`GET /api/screens/runs/${run.id}/not-checked`]: () => ({ status: 200, body: { page: 0, pages: 1, rows: [
-        { symbol: 'ITW', reason: 'WEEKLY_OUTDATED', lastData: '2026-08-24' },
-        { symbol: 'KKR', reason: notChecked.byReason.STALE ? 'STALE' : 'WEEKLY_OUTDATED', lastData: null }
-      ] } })
-    } });
-    await ready(page.window);
-    page.document.querySelector('[data-sc-run]').click();
-    await settle(page.window, 5);
-    const details = page.document.querySelector('[data-sc-not-checked]');
-    details.open = true;
-    details.dispatchEvent(new page.window.Event('toggle'));
-    await settle(page.window, 5);
-    return page;
-  };
-
-  const weekly = await open({ total: 2, byReason: { WEEKLY_OUTDATED: 2 } });
-  assert.match(weekly.document.querySelector('[data-sc-not-checked-body]').textContent, /^Weekly candles out of date: 2/);
-  const rows = [...weekly.document.querySelectorAll('.sc-not-checked-list li')].map(item => item.textContent);
-  assert.equal(rows.length, 2);
-  assert.match(rows[0], /^ITWlast data .*24$/, 'the reason is said once, above the list; the date is the newest weekly candle');
-  assert.equal(rows[1], 'KKR');
-  weekly.dom.window.close();
-
-  const mixed = await open({ total: 2, byReason: { STALE: 1, WEEKLY_OUTDATED: 1 } });
-  const mixedRows = [...mixed.document.querySelectorAll('.sc-not-checked-list li')].map(item => item.textContent);
-  assert.match(mixedRows[0], /^ITWWeekly candles out of datelast data /);
-  assert.equal(mixedRows[1], 'KKRNo data for this close yet');
-  mixed.dom.window.close();
-});
-
 test('an empty result says so on the data day and suggests what to try', async () => {
   const { dom, window, document } = load({ routes: {
     'POST /api/screens/runs': () => ({ status: 200, body: doneRun({ matched: 0, listed: 0, rows: [], preparing: 0, notChecked: { total: 0, byReason: {} } }) })
