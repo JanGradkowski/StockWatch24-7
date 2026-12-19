@@ -105,26 +105,6 @@ class ScreenEvaluatorIntegrationTest {
                 source, asset.getTickerSymbol(), day.atStartOfDay(ZoneOffset.UTC).toEpochSecond());
     }
 
-    /**
-     * {@code count} weekly ("1wk", by their Monday) or monthly ("1mo", by their first day) candles of {@code asset},
-     * the newest {@code back} periods before {@link #DAY}'s; each closes at 50 plus how many periods it is before DAY's.
-     */
-    private void periods(StockAsset asset, String interval, int count, int back) {
-        LocalDate start = "1wk".equals(interval) ? DAY.with(java.time.temporal.TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY))
-                : DAY.withDayOfMonth(1);
-        List<Object[]> rows = new java.util.ArrayList<>();
-        for (int periodsBack = back; periodsBack < back + count; periodsBack++) {
-            LocalDate period = "1wk".equals(interval) ? start.minusWeeks(periodsBack) : start.minusMonths(periodsBack);
-            double close = 50 + periodsBack;
-            rows.add(new Object[]{asset.getTickerSymbol(), interval, period.atStartOfDay(ZoneOffset.UTC).toEpochSecond(), close, close + 1,
-                    close - 1, close});
-        }
-        jdbc.batchUpdate("""
-                insert into candles (symbol, time_interval, timestamp, open_price, high_price, low_price, close_price, volume, source, updated_at)
-                values (?, ?, ?, ?, ?, ?, ?, 1000000, 'TWELVE_DATA', current_timestamp)
-                """, rows);
-    }
-
     private Map<String, MemberResult> screen(ScreenRules.ScreenRule rule, Universe universe, StockAsset... members) {
         entityManager.flush();
         entityManager.clear();
@@ -169,60 +149,6 @@ class ScreenEvaluatorIntegrationTest {
             assertThat(result.details()).containsExactly("600");
         });
         assertThat(index.values()).filteredOn(result -> !result.checked()).noneMatch(MemberResult::matched);
-    }
-
-    @Test
-    void weeklyAndMonthlyIndicatorsReadCandlesThatReachTheScreenDaysWeekAndMonth() {
-        StockAsset current = stock(1_250, DAY, "TWELVE_DATA");
-        periods(current, "1wk", 60, 0);
-        periods(current, "1mo", 24, 0);
-        StockAsset lastWeek = stock(1_250, DAY, "TWELVE_DATA");
-        periods(lastWeek, "1wk", 60, 1);
-        periods(lastWeek, "1mo", 24, 1);
-        StockAsset none = stock(1_250, DAY, "TWELVE_DATA");
-        StockAsset yahooWeek = stock(1_250, DAY, "TWELVE_DATA");
-        periods(yahooWeek, "1wk", 60, 0);
-        LocalDate threeWeeksBack = LocalDate.of(2026, 10, 19);
-        jdbc.update("update candles set source = 'YAHOO_FINANCE' where symbol = ? and time_interval = '1wk' and timestamp = ?",
-                yahooWeek.getTickerSymbol(), threeWeeksBack.atStartOfDay(ZoneOffset.UTC).toEpochSecond());
-        ScreenRules.ScreenRule weekly = rule("""
-                {"id":"c1","kind":"VALUE","subject":{"kind":"PRICE","field":"CLOSE"},"operator":"ABOVE",
-                 "compare":{"kind":"INDICATOR","type":"SMA","parameters":{"period":10,"timeframe":"1wk"},"output":"value"}}""");
-        ScreenRules.ScreenRule monthly = rule("""
-                {"id":"c1","kind":"VALUE","subject":{"kind":"PRICE","field":"CLOSE"},"operator":"ABOVE",
-                 "compare":{"kind":"INDICATOR","type":"SMA","parameters":{"period":6,"timeframe":"1mo"},"output":"value"}}""");
-
-        Map<String, MemberResult> byWeek = screen(weekly, Universe.INDEX, current, lastWeek, none, yahooWeek);
-        Map<String, MemberResult> byMonth = screen(monthly, Universe.INDEX, current, lastWeek, none);
-
-        // DAY's week is still forming, so its value is the average of the ten weeks before it: 51 to 60.
-        assertThat(byWeek.get(current.getTickerSymbol())).satisfies(result -> {
-            assertThat(result.status()).isEqualTo(MemberStatus.CHECKED);
-            assertThat(((Number) result.result().conditions().getFirst().facts().get("compare")).doubleValue()).isCloseTo(55.5, within(1e-9));
-        });
-        // Without DAY's week the value would be the week before last's: not checked instead, with the newest week stored.
-        assertThat(byWeek.get(lastWeek.getTickerSymbol())).satisfies(result -> {
-            assertThat(result.status()).isEqualTo(MemberStatus.WEEKLY_OUTDATED);
-            assertThat(result.lastData()).isEqualTo(LocalDate.of(2026, 11, 2));
-        });
-        assertThat(byWeek.get(none.getTickerSymbol())).satisfies(result -> {
-            assertThat(result.status()).isEqualTo(MemberStatus.WEEKLY_OUTDATED);
-            assertThat(result.lastData()).isNull();
-        });
-        assertThat(byWeek.get(yahooWeek.getTickerSymbol())).satisfies(result -> {
-            assertThat(result.status()).isEqualTo(MemberStatus.SOURCE);
-            assertThat(result.details()).containsExactly(yahooWeek.getTickerSymbol() + " 1wk " + threeWeeksBack);
-        });
-        assertThat(byMonth.get(current.getTickerSymbol())).satisfies(result -> {
-            assertThat(result.status()).isEqualTo(MemberStatus.CHECKED);
-            assertThat(((Number) result.result().conditions().getFirst().facts().get("compare")).doubleValue()).isCloseTo(53.5, within(1e-9));
-        });
-        assertThat(byMonth.get(lastWeek.getTickerSymbol())).satisfies(result -> {
-            assertThat(result.status()).isEqualTo(MemberStatus.MONTHLY_OUTDATED);
-            assertThat(result.lastData()).isEqualTo(LocalDate.of(2026, 10, 1));
-        });
-        assertThat(byMonth.get(none.getTickerSymbol()).status()).isEqualTo(MemberStatus.MONTHLY_OUTDATED);
-        verifyNoInteractions(twelveData, yahoo);
     }
 
     @Test

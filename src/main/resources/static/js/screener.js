@@ -1278,7 +1278,7 @@
 
   // ------------------------------------------------------------------ not checked
 
-  const REASONS = ['PREPARING', 'NOT_PREPARED', 'NEEDS_HISTORY', 'STALE', 'MISSING', 'NEWER_DATA', 'SOURCE', 'WEEKLY_OUTDATED', 'MONTHLY_OUTDATED', 'UNAVAILABLE', 'NOT_US', 'LISTING_UNVERIFIED'];
+  const REASONS = ['PREPARING', 'NOT_PREPARED', 'NEEDS_HISTORY', 'STALE', 'MISSING', 'NEWER_DATA', 'SOURCE', 'UNAVAILABLE', 'NOT_US', 'LISTING_UNVERIFIED'];
 
   function renderNotChecked(run) {
     const total = run.notChecked?.total || 0;
@@ -1312,12 +1312,9 @@
         list = el('ul', 'sc-not-checked-list');
         nodes.notCheckedBody.append(list);
       }
-      // One reason for every stock: the line above the list says it, so the rows don't repeat it.
-      const reasons = Object.values(state.run.notChecked?.byReason || {}).filter(Boolean).length;
       body.rows.forEach(row => {
         const item = el('li');
-        item.append(el('strong', null, row.symbol));
-        if (reasons !== 1) item.append(el('span', null, i18n.t(`screener.notChecked.${row.reason}`)));
+        item.append(el('strong', null, row.symbol), el('span', null, i18n.t(`screener.notChecked.${row.reason}`)));
         if (row.lastData) item.append(el('span', 'sc-muted', i18n.t('screener.notChecked.lastData', shortDay(String(row.lastData).slice(0, 10)))));
         list.append(item);
       });

@@ -1067,7 +1067,9 @@ body:has(.ca-page) .sw-assistant .sw-assistant-fab { display: none; }
     .ca-readout { grid-area: readout; flex-direction: row; align-items: center; justify-content: flex-start; padding: 0; text-align: left; }
     .ca-footer { gap: var(--space-2); min-height: 60px; padding: var(--space-2) var(--space-3) calc(var(--space-2) + env(safe-area-inset-bottom, 0px)); }
     .ca-footer-info { display: none; }
-    .ca-footer-info:has(.ca-footer-status:not(:empty)), .ca-footer-info:has(.ca-footer-problem) { display: flex; flex-basis: 100%; }
+    /* The footer has one status line; "no empty status" rather than ":has(.ca-footer-status:not(:empty))", since a
+       :not() inside :has() makes Chrome recheck :has() state for every element added anywhere on the page. */
+    .ca-footer-info:not(:has(.ca-footer-status:empty)), .ca-footer-info:has(.ca-footer-problem) { display: flex; flex-basis: 100%; }
     .ca-footer-info .ca-footer-summary:not(:has(.ca-footer-problem)) { display: none; }
     .ca-footer-info .ca-footer-summary { min-width: 0; overflow: visible; white-space: normal; }
     .ca-footer { flex-wrap: wrap; }
@@ -1258,8 +1260,10 @@ th.ca-col-trade .ca-sort .ca-icon { position: absolute; top: 50%; left: 100%; ma
 .ca-field-full { grid-column: 1 / -1; }
 /* The fields read in order (direction, distance, kinds, zone, confirmation), so no later field fills a gap further up. */
 .ca-condition-body:has(.ca-divergence-kinds) { grid-auto-flow: row; }
-/* Its fields keep to their column: a long note or link wraps instead of running under the next field. */
-.ca-condition-body:has(.ca-divergence-kinds) > * { min-width: 0; }
+/* Its fields keep to their column: a long note or link wraps instead of running under the next field. A class set by
+   the builder, not ":has(.ca-divergence-kinds) > *": a :has() rule ending in a bare "*" makes Chrome restyle the whole
+   document on every insertion anywhere on the page. */
+.ca-condition-body > .ca-divergence-field { min-width: 0; }
 /* The kinds as tiles: the name, a drawing of price above and RSI below at the two lows, and what it suggests. */
 .ca-divergence-kinds { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 8px; }
 .ca-divergence-kind { display: grid; grid-template-columns: auto minmax(0, 1fr); grid-template-areas: "check name" "drawing drawing" "text text";

@@ -46,14 +46,12 @@ import static org.mockito.Mockito.when;
  * The prepared Dow day (PR C1) on a mocked Twelve Data: the probe finds D; members get one download each (1,200 bars
  * when their window is short or not from Twelve Data) and a facts row; the day closes READY. A window Twelve Data cannot
  * replace becomes SOURCE_PERSISTENT and waits a month; a long-stale member waits a week; credits running out leave the
- * day PREPARING until the 05:00 pass ends it PARTIAL; a used minute stops the slice without waiting; index members'
- * weekly candles are kept current once a week. Slices run in the test's thread, so everything stays in the test's
- * transaction. Weekly candles are off but in their own test, so the other tests count daily requests only.
+ * day PREPARING until the 05:00 pass ends it PARTIAL; a used minute stops the slice without waiting. Slices run in the
+ * test's thread, so everything stays in the test's transaction.
  */
 @SpringBootTest(properties = {"alerts.schedule.enabled=false", "alerts.email.enabled=false", "custom-alerts.background-enabled=false",
         "insider-activity.schedule-enabled=false", "screener.refresh.enabled=true", "screener.refresh.universes=dow",
-        "screener.refresh.cron=-", "screener.refresh.retry-cron=-", "screener.refresh.initial-delay-ms=3600000",
-        "screener.refresh.weekly.enabled=false"})
+        "screener.refresh.cron=-", "screener.refresh.retry-cron=-", "screener.refresh.initial-delay-ms=3600000"})
 @Transactional
 class PreparedDayJobIntegrationTest {
     @Autowired private PreparedDayJob job;
@@ -72,7 +70,6 @@ class PreparedDayJobIntegrationTest {
     private LocalDate day;
     private final Map<String, LocalDate> ends = new HashMap<>();
     private final Map<String, Integer> history = new HashMap<>();
-    private final Map<String, Integer> weeklyHistory = new HashMap<>();
     private List<String> dow;
 
     @BeforeEach
@@ -88,70 +85,14 @@ class PreparedDayJobIntegrationTest {
                     """, symbol, call.getArgument(1), call.getArgument(2), call.getArgument(3));
             return assets.findByTickerSymbolIgnoreCase(symbol).orElseThrow();
         });
-        when(twelveData.getTimeSeries(anyString(), anyString(), anyInt())).thenAnswer(call -> "1week".equals(call.getArgument(1))
-                ? weeks(call.getArgument(0), call.getArgument(2)) : bars(call.getArgument(0), call.getArgument(2)));
+        when(twelveData.getTimeSeries(anyString(), anyString(), anyInt()))
+                .thenAnswer(call -> bars(call.getArgument(0), call.getArgument(2)));
     }
 
     @AfterEach
     void nextMinuteIsThisInstancesOwn() {
         ReflectionTestUtils.setField(job, "nextMinute", Instant.EPOCH);
         job.configureScreenedLists(false, 300, 100);
-        job.configureWeekly(false);
-    }
-
-    @Test
-    void indexStocksGetTheirWeeklyCandlesOnTheFirstPreparedDayOfEachWeek() {
-        job.configureWeekly(true);
-        day = LocalDate.now(ZoneOffset.UTC).minusDays(14).with(java.time.temporal.TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY));
-        // Twelve Data has 50 weeks of this member; its older weekly rows, within the window, are from Yahoo.
-        String persistent = member(0);
-        weeklyHistory.put(persistent, 50);
-        List<Object[]> yahooWeeks = new ArrayList<>();
-        for (int weeksBack = 60; weeksBack <= 100; weeksBack++) {
-            yahooWeeks.add(new Object[]{persistent, day.minusWeeks(weeksBack).atStartOfDay(ZoneOffset.UTC).toEpochSecond()});
-        }
-        jdbc.batchUpdate("""
-                insert into candles (symbol, time_interval, timestamp, open_price, high_price, low_price, close_price, volume, source, updated_at)
-                values (?, '1wk', ?, 10, 11, 9, 10, 5, 'YAHOO_FINANCE', current_timestamp)
-                """, yahooWeeks);
-        // A stock only on a screened list: weekly candles are kept for index stocks.
-        jdbc.update("delete from screen_runs");
-        screenedList(account(), 1, "SCRW");
-        job.configureScreenedLists(true, 300, 100);
-
-        // Monday: every index member gets its newest 260 weeks once.
-        assertThat(job.open(false)).isEqualTo(PreparedDayJob.Outcome.OPENED);
-        workUntilDone();
-        assertThat(dayRow()).containsEntry("status", "READY").containsEntry("fresh", 30);
-        verify(twelveData, times(30)).getTimeSeries(not(eq(PreparedDayJob.BENCHMARK)), eq("1week"), eq(PreparedDayJob.WEEKLY_BARS));
-        verify(twelveData, never()).getTimeSeries(eq("SCRW"), eq("1week"), anyInt());
-        verify(twelveData, never()).getTimeSeries(eq(PreparedDayJob.BENCHMARK), eq("1week"), anyInt());
-        assertThat(jdbc.queryForMap("""
-                select count(*) rows, max(timestamp) newest, bool_and(source = 'TWELVE_DATA') twelve_data
-                from candles where symbol = 'AAPL' and time_interval = '1wk'
-                """)).containsEntry("rows", 260L).containsEntry("newest", timestamp(day)).containsEntry("twelve_data", true);
-        assertThat(state("AAPL").get("weekly_retry_on")).isNull();
-        assertThat(state(persistent)).containsEntry("weekly_retry_on", today().plusDays(30));
-
-        // Tuesday: the week's candle is stored, so no weekly requests.
-        clearInvocations(twelveData);
-        day = day.plusDays(1);
-        jdbc.update("update market_data_sync_state set last_success_at = now() - interval '1 day'");
-        assertThat(job.open(false)).isEqualTo(PreparedDayJob.Outcome.OPENED);
-        workUntilDone();
-        assertThat(dayRow()).containsEntry("status", "READY").containsEntry("fresh", 30);
-        verify(twelveData, never()).getTimeSeries(anyString(), eq("1week"), anyInt());
-
-        // The next Monday: once more, but the member whose Yahoo weeks Twelve Data cannot replace waits its month.
-        clearInvocations(twelveData);
-        day = day.plusDays(6);
-        jdbc.update("update market_data_sync_state set last_success_at = now() - interval '1 day'");
-        assertThat(job.open(false)).isEqualTo(PreparedDayJob.Outcome.OPENED);
-        workUntilDone();
-        verify(twelveData, times(29)).getTimeSeries(not(eq(PreparedDayJob.BENCHMARK)), eq("1week"), eq(PreparedDayJob.WEEKLY_BARS));
-        verify(twelveData, never()).getTimeSeries(eq(persistent), eq("1week"), anyInt());
-        assertThat(jdbc.queryForObject("select max(timestamp) from candles where symbol = 'AAPL' and time_interval = '1wk'", Long.class))
-                .isEqualTo(timestamp(day));
     }
 
     @Test
@@ -442,23 +383,6 @@ class PreparedDayJobIntegrationTest {
                     volume(date)));
         }
         return bars;
-    }
-
-    /** Weekly bars dated by their Monday, as Twelve Data's are stored, up to the week of the symbol's last day. */
-    private List<MarketDataBar> weeks(String symbol, int size) {
-        LocalDate monday = ends.getOrDefault(symbol, day).with(java.time.temporal.TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY));
-        int count = Math.min(size, weeklyHistory.getOrDefault(symbol, Integer.MAX_VALUE));
-        List<MarketDataBar> bars = new ArrayList<>();
-        for (LocalDate date = monday; bars.size() < count; date = date.minusWeeks(1)) {
-            double close = price(symbol, date);
-            bars.addFirst(new MarketDataBar(symbol, date.atStartOfDay(ZoneOffset.UTC).toEpochSecond(), close, close + 2, close - 2, close,
-                    volume(date) * 5));
-        }
-        return bars;
-    }
-
-    private static long timestamp(LocalDate date) {
-        return date.atStartOfDay(ZoneOffset.UTC).toEpochSecond();
     }
 
     private static double price(String symbol, LocalDate date) {
