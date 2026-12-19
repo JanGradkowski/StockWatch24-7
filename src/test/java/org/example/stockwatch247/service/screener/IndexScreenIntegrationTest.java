@@ -63,6 +63,8 @@ class IndexScreenIntegrationTest {
     @Autowired private StockAssetRepository assets;
     @Autowired private ScreenRunExecutor executor;
     @Autowired private ScreenUniverses universes;
+    @Autowired private ScreenPresetWarmup warmup;
+    @Autowired private ScreenPresets presets;
     @Autowired private CorporateActionService corporateActions;
     @Autowired private ObjectMapper json;
     @jakarta.persistence.PersistenceContext private jakarta.persistence.EntityManager entityManager;
@@ -179,6 +181,38 @@ class IndexScreenIntegrationTest {
     // ------------------------------------------------------------------ tests
 
     @Test
+    void presetScreensOfAReadyIndexDayAreComputedBeforeAnyoneAsks() throws Exception {
+        User user = account();
+        member(DAY);
+        member(DAY);
+        prepared(DAY.minusDays(1), "PREPARING", 2);
+        assertThat(warmup.warmReadyDays()).as("an index prepared for the first time has nothing to warm").isZero();
+        jdbc.update("update screen_prepared_days set status = 'READY' where universe_id = 'dow'");
+        prepared(DAY, "PREPARING", 2);
+        assertThat(warmup.warmReadyDays()).as("while tonight's day is prepared, the ready day is about to be replaced").isZero();
+        jdbc.update("update screen_prepared_days set status = 'READY' where universe_id = 'dow' and trading_day = ?", DAY);
+
+        // The outlook preset waits for prepared outlooks; every other preset is computed once for the day.
+        int expected = (int) presets.all().stream().filter(preset -> !"strong-buy-outlook".equals(preset.id())).count();
+        assertThat(warmup.warmReadyDays()).isEqualTo(expected);
+        assertThat(warmup.warmReadyDays()).as("a day is warmed once").isZero();
+        assertThat(jdbc.queryForObject("select count(*) from screen_result_sets where universe_key = ? and data_day = ? and status = 'READY'",
+                Integer.class, ScreenUniverses.indexKey("dow"), DAY)).isEqualTo(expected);
+        assertThat(jdbc.queryForObject("select count(*) from screen_runs where universe_key = ? and data_day = ?", Integer.class,
+                ScreenUniverses.indexKey("dow"), DAY)).as("no run is made for a warm-up").isZero();
+
+        ScreenPresets.Preset divergence = presets.find("bearish-rsi-divergence").orElseThrow();
+        Response started = send(user, post("/api/screens/runs"), """
+                {"universe":{"kind":"INDEX","id":"dow"},"interval":"DAILY","sort":"change,desc","presetId":"%s","definition":%s}
+                """.formatted(divergence.id(), divergence.definition()));
+        assertThat(started.status()).isEqualTo(200);
+        assertThat(started.body().path("status").asString()).as("a preset screen of the index reads the warmed set").isEqualTo("DONE");
+        assertThat(started.body().path("computed").asBoolean()).as("so it isn't a new screen for the day's quota").isFalse();
+        assertThat(started.body().path("dataDay").asString()).isEqualTo(DAY.toString());
+        verifyNoInteractions(twelveData, yahoo);
+    }
+
+    @Test
     void anIndexScreenReadsItsReadyDayAndItsResultsAreSharedBetweenAccounts() throws Exception {
         User first = account();
         User second = account();
@@ -216,6 +250,9 @@ class IndexScreenIntegrationTest {
         assertThat(done.body().path("universe").path("name").asString()).isEqualTo(dow);
         assertThat(done.body().path("checked").asInt()).isEqualTo(3);
         assertThat(done.body().path("matched").asInt()).isEqualTo(3);
+        JsonNode match = done.body().path("rows").get(0);
+        assertThat(match.path("sparkline").path("path").asString()).as("PR G: the last 30 closes").startsWith("M0.0 ").contains(" L100.0 ");
+        assertThat(match.path("signalAge").asInt()).as("a latest-value rule holds on the latest close").isZero();
         assertThat(jdbc.queryForObject("""
                 select reusable_until > current_timestamp + interval '47 hours' from screen_result_sets s join screen_runs r on r.cache_key = s.cache_key
                 where r.id = ?""", Boolean.class, started.id())).as("an index set is reused until the next day").isTrue();

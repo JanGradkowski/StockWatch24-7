@@ -21,7 +21,7 @@ import java.util.Map;
 @Service
 public class HomeStocksService {
     static final int LIMIT = 6;
-    static final int SPARKLINE_CLOSES = 30;
+    public static final int SPARKLINE_CLOSES = 30;
     // The sparkline is drawn in a 100 x 32 box with 2 units of room above and below the line.
     private static final double WIDTH = 100;
     private static final double TOP = 2;
@@ -111,8 +111,8 @@ public class HomeStocksService {
         return quotes;
     }
 
-    /** An SVG path through the closes, oldest on the left, scaled to fill the box's height. */
-    static String sparkline(List<Double> closes) {
+    /** An SVG path through the closes, oldest on the left, scaled to fill the box's height (the screener's rows too). */
+    public static String sparkline(List<Double> closes) {
         if (closes.size() < 2) return null;
         double min = closes.stream().mapToDouble(Double::doubleValue).min().orElseThrow();
         double max = closes.stream().mapToDouble(Double::doubleValue).max().orElseThrow();

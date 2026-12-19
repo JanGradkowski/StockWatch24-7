@@ -1047,6 +1047,32 @@ rule travels between the two pages, as the assistant's and the screen's drafts a
   (firing, re-arming); the new-tab link had no visible sign; the alert page offered the link for rules a screen can't
   read. All four fixed. Left as is: Cancel returns to the screener's default tab, not the one the user came from.
 
+#### G as built (2026-12-19)
+
+- **Signal column.** Each match row stores `signalAge`, the daily closes after its newest signal (0: the latest
+  close), next to the `latest_signal_at` sort column B1 already wrote. The newest signal is the latest of the passed
+  conditions' pattern detection or confirmation, divergence confirmation, or the candle a window condition held on
+  (`ScreenEvaluator.latestSignal`, which now also reads `confirmedAt`). The column ("Signal": the day, then "latest
+  close" or "N candles ago") shows only for rules that can hold on an earlier candle: a pattern, a divergence, "at
+  least once in the last", a sequence. Its heading sorts newest first (`signal,desc`).
+- **Sparklines.** Each match row stores the watchlist's sparkline of the last 30 closes (`HomeStocksService.sparkline`)
+  and whether it rose. It sits before the close on desktop, and in the close's place next to the change on phones;
+  `aria-hidden`, as the close and change say the numbers. Sets computed before G have none.
+- **Measured (4x CPU throttle, Edge, a real 53-stock list, 50-row page).** Drawing the sparklines adds no measurable
+  scripting: the table rebuilt with and without them took 0–5 ms of script and the same style and layout. The gate
+  (under 50 ms of scripting) holds. Found on the way, not from G: attaching the 50-row results table costs 110–1,100 ms
+  of style recalculation at 4x (with or without sparklines), likely from the many `:has()` rules the page loads. Left
+  for its own investigation.
+- **Nightly preset warm-up** (`ScreenPresetWarmup`, `screener.warmup.enabled`, default on). Every 10 minutes it looks
+  for indexes whose newest prepared day is READY and not yet warmed on this instance, and computes every preset's
+  result set on it, one at a time on a screener thread (never the shared scheduler). It claims sets as a run would, so
+  a set someone is computing is skipped and a run that asks meanwhile waits for it. Outlook presets wait for prepared
+  outlooks; an UPDATING index waits for its new day. A preset screen of an index then reads a stored set: done at once
+  and not a new screen for the quota. Test: 10 presets on a 2-stock Dow day in 292 ms.
+- **Weekly universes:** not built; they need the user's approval (credits on the paid plan).
+- **Design critique:** sparklines aligned down the column. Still open from B2: the "Why it matched" chip repeats a
+  one-condition rule on every row.
+
 ---
 
 ## 7. Saved screens and presets

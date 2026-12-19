@@ -687,7 +687,45 @@
 
   // ------------------------------------------------------------------ results table
 
-  const SORTS = [['symbol', 'asc'], ['change', 'desc'], ['outlook', 'desc'], ['conditions', 'desc']];
+  const SORTS = [['symbol', 'asc'], ['change', 'desc'], ['outlook', 'desc'], ['signal', 'desc'], ['conditions', 'desc']];
+
+  /**
+   * Plan §6.6, PR G: a rule dates its signals when a condition can hold on an earlier candle than the latest close (a
+   * pattern, a divergence, "at least once in the last", a sequence); a rule of latest values matches only on the close.
+   */
+  const datesSignals = definition => (definition?.groups || []).some(group => group.match === 'THEN'
+    || (group.conditions || []).some(condition => condition.kind === 'PATTERN' || condition.kind === 'DIVERGENCE' || condition.window?.mode === 'ANY'));
+
+  /** PR G: the last 30 closes as the watchlist draws them; decorative, since the close and the change say the numbers. */
+  function sparkline(spark) {
+    const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+    svg.setAttribute('viewBox', '0 0 100 32');
+    svg.setAttribute('preserveAspectRatio', 'none');
+    svg.setAttribute('aria-hidden', 'true');
+    svg.setAttribute('focusable', 'false');
+    svg.setAttribute('class', `sc-spark ${spark.rising ? 'is-up' : 'is-down'}`);
+    const path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+    path.setAttribute('d', spark.path);
+    svg.append(path);
+    return svg;
+  }
+
+  /** The day of the newest signal (daily candles are stamped at midnight UTC), then how many closes came after it. */
+  function signalCell(row) {
+    const cell = el('td', 'sc-col-signal');
+    cell.dataset.label = i18n.t('screener.col.signal');
+    if (row.latestSignalAt == null) {
+      cell.classList.add('is-empty');
+      cell.textContent = '—';
+      return cell;
+    }
+    cell.append(el('span', 'sc-signal-day', i18n.date(Number(row.latestSignalAt) * 1000, { day: 'numeric', month: 'short', timeZone: 'UTC' })));
+    if (row.signalAge != null) {
+      cell.append(el('span', 'sc-signal-age', row.signalAge === 0 ? i18n.t('screener.signal.latest')
+        : i18n.plural('screener.signal.age', row.signalAge, i18n.number(row.signalAge))));
+    }
+    return cell;
+  }
 
   /** Outlook classifications arrive in English ("Strong buy outlook"); the label is the page language's. */
   function outlookLabel(classification) {
@@ -721,7 +759,8 @@
     // Sorting by conditions met only means something when a stock can match on some of them.
     const anyMatch = run.definition?.match === 'ANY' || (run.definition?.groups || []).some(group => group.match === 'ANY');
     const outlooks = run.outlooks > 0;
-    const tableNode = el('table', outlooks ? 'sc-table has-outlook' : 'sc-table');
+    const signals = datesSignals(run.definition);
+    const tableNode = el('table', ['sc-table', outlooks && 'has-outlook', signals && 'has-signal'].filter(Boolean).join(' '));
     const caption = el('caption', 'visually-hidden', summaryText(run));
     const head = el('thead');
     const headRow = el('tr');
@@ -740,26 +779,29 @@
       return th;
     };
     // Plan §6.6, N14: the column shows once a listed stock has a prepared outlook.
-    headRow.append(column(i18n.t('screener.col.stock'), 'symbol', 'sc-col-stock'), column(i18n.t('screener.col.close'), null, 'sc-col-num'),
+    headRow.append(column(i18n.t('screener.col.stock'), 'symbol', 'sc-col-stock'), column(i18n.t('screener.col.close'), null, 'sc-col-num sc-col-close'),
       column(i18n.t('screener.col.change'), 'change', 'sc-col-num'));
     if (outlooks) headRow.append(column(i18n.t('screener.col.outlook'), 'outlook', 'sc-col-outlook'));
+    if (signals) headRow.append(column(i18n.t('screener.col.signal'), 'signal', 'sc-col-signal'));
     headRow.append(column(i18n.t('screener.col.why'), anyMatch ? 'conditions' : null, 'sc-col-why'), column('', null, 'sc-col-actions'));
     head.append(headRow);
     const body = el('tbody');
     const definition = run.definition;
-    run.rows.forEach(row => body.append(resultRow(row, definition, outlooks)));
+    run.rows.forEach(row => body.append(resultRow(row, definition, outlooks, signals)));
     tableNode.append(caption, head, body);
     return tableNode;
   }
 
-  function resultRow(row, definition, outlooks) {
+  function resultRow(row, definition, outlooks, signals) {
     const tr = el('tr');
     const stock = el('td', 'sc-col-stock');
     const symbolLine = el('span', 'sc-symbol-line');
     symbolLine.append(link(row.symbol, `/stock/${encodeURIComponent(row.symbol)}`));
     if (row.followed) symbolLine.append(el('span', 'sc-tag', i18n.t('screener.followed')));
     stock.append(symbolLine, el('span', 'sc-name', row.name || ''));
-    const close = el('td', 'sc-col-num', price(row.close));
+    const close = el('td', 'sc-col-num sc-col-close');
+    if (row.sparkline?.path) close.append(sparkline(row.sparkline));
+    close.append(el('span', 'sc-close-value', price(row.close)));
     const change = el('td', `sc-col-num sc-change${row.changePercent > 0 ? ' is-up' : row.changePercent < 0 ? ' is-down' : ''}`,
       row.changePercent == null ? '—' : signedChange(row.changePercent));
     const why = el('td', 'sc-col-why');
@@ -773,6 +815,7 @@
     ]));
     tr.append(stock, close, change);
     if (outlooks) tr.append(outlookCell(row));
+    if (signals) tr.append(signalCell(row));
     tr.append(why, actions);
     return tr;
   }

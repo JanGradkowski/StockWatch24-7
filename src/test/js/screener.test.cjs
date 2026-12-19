@@ -44,9 +44,10 @@ function doneRun(extra = {}) {
     notChecked: { total: 22, byReason: { PREPARING: 3, STALE: 15, NOT_US: 4 } }, page: 0, pages: 1,
     rows: [
       { symbol: 'NVDA', name: 'NVIDIA Corp', close: 180.5, changePercent: 2.25, conditionsMet: ids.length, totalConditions: ids.length,
-        conditions: ids.map(id => ({ id, passed: true })), followed: true, watchlistIds: [7] },
+        conditions: ids.map(id => ({ id, passed: true })), followed: true, watchlistIds: [7], latestSignalAt: 1797206400, signalAge: 0,
+        sparkline: { path: 'M0.0 30.0 L50.0 16.0 L100.0 2.0', rising: true } },
       { symbol: 'AMD', name: 'Advanced Micro Devices', close: 120, changePercent: -1.5, conditionsMet: ids.length, totalConditions: ids.length,
-        conditions: ids.map(id => ({ id, passed: true })), followed: false, watchlistIds: [7] }
+        conditions: ids.map(id => ({ id, passed: true })), followed: false, watchlistIds: [7], latestSignalAt: 1796947200, signalAge: 3 }
     ],
     error: null, expired: false, definition, ...extra
   };
@@ -267,7 +268,7 @@ test('with prepared outlooks the quick filter offers the outlook and results add
   document.querySelector('[data-sc-run]').click();
   await settle(window, 5);
   assert.match(document.querySelector('[data-sc-data-line]').textContent, / · Outlook: default settings$/);
-  assert.deepEqual([...document.querySelectorAll('.sc-table thead th')].map(th => th.textContent), ['Stock', 'Close', 'Change', 'Outlook', 'Why it matched', 'Actions']);
+  assert.deepEqual([...document.querySelectorAll('.sc-table thead th')].map(th => th.textContent), ['Stock', 'Close', 'Change', 'Outlook', 'Signal', 'Why it matched', 'Actions']);
   const cells = [...document.querySelectorAll('.sc-table tbody td.sc-col-outlook')];
   assert.deepEqual(cells.map(cell => cell.textContent), ['Strong buy +80+80 on a scale of ±100', '—'], 'a screen reader hears the scale once');
   assert.equal(cells[0].querySelector('.sc-outlook-score').getAttribute('aria-hidden'), 'true');
@@ -321,12 +322,46 @@ test('a finished run lists its matches with the sort state, chips, followed tag 
   assert.ok(rows[1].querySelector('.sc-change').classList.contains('is-down'));
   assert.ok(rows[0].querySelector('.sc-why .ca-chip'));
   assert.equal(document.querySelector('th[aria-sort="descending"]').textContent, 'Change');
-  assert.equal(document.querySelectorAll('th[aria-sort]').length, 2, 'conditions met sorts only rules that can match in part');
+  assert.deepEqual([...document.querySelectorAll('th[aria-sort]')].map(th => th.textContent), ['Stock', 'Change', 'Signal'],
+    'conditions met sorts only rules that can match in part; a rule with a pattern dates its signals');
+  assert.equal(rows[0].querySelector('.sc-col-signal').textContent, 'Dec 14latest close');
+  assert.equal(rows[1].querySelector('.sc-col-signal').textContent, 'Dec 113 candles ago');
+  const spark = rows[0].querySelector('.sc-col-close svg.sc-spark.is-up');
+  assert.equal(spark.getAttribute('aria-hidden'), 'true', 'the close and change say the numbers');
+  assert.equal(spark.querySelector('path').getAttribute('d'), 'M0.0 30.0 L50.0 16.0 L100.0 2.0');
+  assert.equal(rows[0].querySelector('.sc-close-value').textContent, '180.50');
+  assert.equal(rows[1].querySelector('.sc-spark'), null, 'a set computed before sparklines has none');
   assert.equal(document.querySelector('[data-sc-not-checked-summary]').textContent, 'Not checked (22)');
   assert.match(document.querySelector('[data-sc-not-checked-body]').textContent, /Preparing patterns: 3.*No data for this close yet: 15.*Outside the US: 4/);
   assert.ok(document.querySelector('[data-sc-pager]').hidden);
   assert.equal(window.location.search, `?run=${run.id}`);
   dom.window.close();
+});
+
+test('rules of latest values have no Signal column; the Signal heading sorts the newest signals first', async () => {
+  const latest = { version: 1, match: 'ALL', groups: [{ id: 'g1', match: 'ALL', conditions: [
+    { id: 'c1', kind: 'VALUE', subject: { kind: 'PRICE', field: 'CLOSE' }, operator: 'ABOVE', compare: { kind: 'VALUE', value: 100 }, window: { mode: 'LATEST' } }] }] };
+  const plain = load({ routes: { 'POST /api/screens/runs': () => ({ status: 200, body: doneRun({ definition: latest, presetId: null }) }) } });
+  await ready(plain.window);
+  plain.document.querySelector('[data-sc-run]').click();
+  await settle(plain.window, 5);
+  assert.ok(plain.document.querySelector('.sc-table'));
+  assert.equal(plain.document.querySelector('.sc-col-signal'), null, 'every match of a latest-value rule is on the latest close');
+
+  const run = doneRun();
+  let sortBody = null;
+  const { window, document } = load({ routes: {
+    'POST /api/screens/runs': () => ({ status: 200, body: run }),
+    [`POST /api/screens/runs/${run.id}/sort`]: options => { sortBody = JSON.parse(options.body); return { status: 200, body: { ...run, sort: sortBody.sort } }; }
+  } });
+  await ready(window);
+  document.querySelector('[data-sc-run]').click();
+  await settle(window, 5);
+  [...document.querySelectorAll('.sc-sort')].find(button => button.textContent === 'Signal').click();
+  await settle(window, 5);
+  assert.deepEqual(sortBody, { sort: 'signal,desc' });
+  assert.equal(document.querySelector('th[aria-sort="descending"]').textContent, 'Signal');
+  assert.match(document.querySelector('[data-sc-summary]').textContent, /sorted by newest signal first/);
 });
 
 test('clicking a column heading re-sorts the same run without running it again', async () => {
