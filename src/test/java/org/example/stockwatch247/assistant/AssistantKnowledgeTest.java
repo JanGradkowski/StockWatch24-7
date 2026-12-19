@@ -125,6 +125,8 @@ class AssistantKnowledgeTest {
         for (AppLanguage language : AppLanguage.values()) {
             for (AssistantKnowledge.Page page : knowledge.pages()) {
                 String prompt = knowledge.systemPrompt(language, page, null);
+                // Measured the same on every checkout: a Windows one has CRLF files.
+                assertThat(prompt).as(language + " " + page.id() + " line endings").doesNotContain("\r");
                 assertThat(prompt.length()).as(language + " " + page.id()).isLessThan(PROMPT_BUDGET_CHARACTERS);
             }
         }

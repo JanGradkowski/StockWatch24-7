@@ -79,12 +79,12 @@ public class AssistantKnowledge {
         for (String name : SHARED) {
             Resource resource = resolver.getResource("classpath:" + ROOT + name);
             if (!resource.exists()) throw new IllegalStateException("Missing assistant knowledge file " + name);
-            shared.put(name, resource.getContentAsString(StandardCharsets.UTF_8));
+            shared.put(name, text(resource));
         }
         Resource[] files = resolver.getResources("classpath*:" + ROOT + "pages/*.md");
         Arrays.sort(files, Comparator.comparing(Resource::getFilename));
         for (Resource file : files) {
-            Page page = page(file.getFilename(), file.getContentAsString(StandardCharsets.UTF_8));
+            Page page = page(file.getFilename(), text(file));
             if (pages.put(page.id(), page) != null) throw new IllegalStateException("Two assistant pages are called " + page.id());
         }
         for (AppLanguage language : AppLanguage.values()) {
@@ -157,6 +157,11 @@ public class AssistantKnowledge {
     }
 
     // ------------------------------------------------------------------ files
+
+    /** A file's text with LF line endings: a Windows checkout has CRLF, which made prompts ~700 characters longer. */
+    private static String text(Resource resource) throws IOException {
+        return resource.getContentAsString(StandardCharsets.UTF_8).replace("\r\n", "\n");
+    }
 
     private static Page page(String fileName, String text) {
         Matcher matcher = FRONT_MATTER.matcher(text);
