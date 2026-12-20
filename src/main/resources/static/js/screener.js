@@ -798,6 +798,12 @@
     const symbolLine = el('span', 'sc-symbol-line');
     symbolLine.append(link(row.symbol, `/stock/${encodeURIComponent(row.symbol)}`));
     if (row.followed) symbolLine.append(el('span', 'sc-tag', i18n.t('screener.followed')));
+    // Plan §2.5: some candles it read came from the fallback source (Yahoo Finance); it was checked all the same.
+    if (row.fallback) {
+      const tag = el('span', 'sc-tag', i18n.t('screener.fallback'));
+      tag.title = i18n.t('screener.fallback.title');
+      symbolLine.append(tag);
+    }
     stock.append(symbolLine, el('span', 'sc-name', row.name || ''));
     const close = el('td', 'sc-col-num sc-col-close');
     if (row.sparkline?.path) close.append(sparkline(row.sparkline));

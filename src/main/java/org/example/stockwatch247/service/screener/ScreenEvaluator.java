@@ -36,9 +36,6 @@ import java.util.function.Function;
 @Component
 public class ScreenEvaluator {
     private static final Logger log = LoggerFactory.getLogger(ScreenEvaluator.class);
-    /** Failing dates named for a stock whose rows fail the source rule. */
-    private static final int NAMED_DATES = 5;
-
     private final CustomAlertFactsLoader facts;
     private final ScreenCandleLoader loader;
     private final CandleRepository candles;
@@ -55,16 +52,13 @@ public class ScreenEvaluator {
     }
 
     /**
-     * Which stored rows a screen may read (plan §2.5): Twelve Data rows always; rows stored before sources were
-     * recorded (null) only on a person's own watchlist; Yahoo Finance rows never, since its terms forbid building a
-     * database from its data.
+     * The stocks a screen covers: an index's members or a person's own watchlist. Both read every stored row (plan
+     * §2.5, decision of 2026-12-20): Twelve Data's are the primary data, Yahoo Finance rows count as fallback data and
+     * mark the stock's result ({@link MemberResult#fallback()}), and rows stored before sources were recorded (null) are
+     * read as they are.
      */
     public enum Universe {
-        INDEX, WATCHLIST;
-
-        public boolean accepts(MarketDataProvider source) {
-            return source == MarketDataProvider.TWELVE_DATA || source == null && this == WATCHLIST;
-        }
+        INDEX, WATCHLIST
     }
 
     /** How a stock came out. Only CHECKED stocks were evaluated; the others say why not. */
@@ -74,7 +68,10 @@ public class ScreenEvaluator {
         MISSING,
         /** Its newest candle before the cut is older than the screen's day. */
         STALE,
-        /** Some rows the rule reads come from a source screens cannot use. */
+        /**
+         * Some rows the rule read came from a source screens could not use. No longer given since 2026-12-20, when
+         * Yahoo rows became fallback data; runs stored before then still name it.
+         */
         SOURCE,
         /** Fewer candles than the rule's indicators need. */
         NEEDS_HISTORY,
@@ -94,14 +91,15 @@ public class ScreenEvaluator {
     }
 
     /**
-     * One stock's outcome. {@code details} names what the status is about: failing dates, missing families,
+     * One stock's outcome. {@code details} names what the status is about: missing families,
      * unavailable conditions or the candles needed. {@code result}, {@code close} and {@code changePercent} (the
-     * screen day's close and its change from the close before) are set for CHECKED stocks; {@code micros} is the time
-     * its evaluation took, its rows already loaded.
+     * screen day's close and its change from the close before) are set for CHECKED stocks; {@code fallback} says some
+     * rows it read came from Yahoo Finance (plan §2.5); {@code micros} is the time its evaluation took, its rows already
+     * loaded.
      */
     public record MemberResult(String symbol, MemberStatus status, boolean matched, LocalDate lastData, List<String> details,
                                CustomAlertEvaluator.Result result, Double close, Double changePercent, Integer signalAge,
-                               List<Double> recentCloses, long micros) {
+                               List<Double> recentCloses, boolean fallback, long micros) {
         public MemberResult {
             details = List.copyOf(details);
             recentCloses = recentCloses == null ? List.of() : List.copyOf(recentCloses);
@@ -113,13 +111,13 @@ public class ScreenEvaluator {
 
         MemberResult timed(long micros) {
             return new MemberResult(symbol, status, matched, lastData, details, result, close, changePercent, signalAge, recentCloses,
-                    micros);
+                    fallback, micros);
         }
     }
 
     /**
      * Counts a run reports in its log line and the benchmark reads; {@code evaluated} stocks reached the rule (they
-     * were not missing, stale, on a refused source or short of history), so they read every family it uses.
+     * were not missing, stale or short of history), so they read every family it uses.
      */
     public record Stats(int members, int checked, int matched, int evaluated, long rowsRead, int storeHits, int storeMisses,
                         long millis) { }
@@ -167,8 +165,7 @@ public class ScreenEvaluator {
         if (!ScreenDataDay.fresh(rows.getLast().getTimestamp(), run.dataDay())) {
             return result(symbol, MemberStatus.STALE, lastData, List.of());
         }
-        List<String> failing = failingDates(rows, run.universe(), rows.getFirst().getTimestamp(), Long.MAX_VALUE);
-        if (!failing.isEmpty()) return result(symbol, MemberStatus.SOURCE, lastData, failing);
+        boolean fallback = hasFallback(rows, Long.MAX_VALUE);
         if (rule.usesPatterns() && ScreenDataDay.newer(memberRows.newestCompleted(), run.dataDay())) {
             return result(symbol, MemberStatus.NEWER_DATA, lastData, List.of());
         }
@@ -185,13 +182,10 @@ public class ScreenEvaluator {
             // The screen day's row has no usable close.
             return result(symbol, MemberStatus.UNAVAILABLE, lastData, List.of("PRICE"));
         }
-        if (rule.families().contains("ELLIOTT_WAVE")) {
+        if (!fallback && rule.families().contains("ELLIOTT_WAVE")) {
             // Wave counts also read the hourly candles of the same span (decision 9).
             String child = ElliottAlertInputs.childApiInterval(TimeInterval.DAILY);
-            if (child != null) {
-                List<String> hourly = failingRows(symbol, child, run.universe(), series.getFirst().getTimestamp(), run.cutoff());
-                if (!hourly.isEmpty()) return result(symbol, MemberStatus.SOURCE, lastData, hourly);
-            }
+            fallback = child != null && fallbackRows(symbol, child, series.getFirst().getTimestamp(), run.cutoff());
         }
 
         // Every indicator the rule reads, computed in one batch before evaluating (as checks and the preview do).
@@ -202,8 +196,7 @@ public class ScreenEvaluator {
         run.storeMisses += misses;
         run.storeHits += rule.families().size() - misses;
         if (misses > 0) return result(symbol, MemberStatus.NOT_PREPARED, lastData, List.copyOf(data.notPreparedFamilies()));
-        List<String> external = reads.failingExternalRows(series.getFirst().getTimestamp());
-        if (!external.isEmpty()) return result(symbol, MemberStatus.SOURCE, lastData, external);
+        fallback = fallback || reads.readFallback(series.getFirst().getTimestamp());
         // The not-checked list shows the newest weekly or monthly candle: the daily ones are current.
         MemberReads.Outdated outdated = reads.outdatedPeriods(run.dataDay());
         if (outdated != null) return result(symbol, outdated.status(), outdated.newest(), List.of());
@@ -216,7 +209,7 @@ public class ScreenEvaluator {
         Double previous = series.size() < 2 ? null : series.get(series.size() - 2).getClosePrice();
         Double change = close == null || previous == null || previous == 0 ? null : (close / previous - 1) * 100;
         return new MemberResult(symbol, MemberStatus.CHECKED, evaluated.matched(), lastData, List.of(), evaluated, close, change,
-                signalAge(series, latestSignal(evaluated)), recentCloses(series), 0);
+                signalAge(series, latestSignal(evaluated)), recentCloses(series), fallback, 0);
     }
 
     /**
@@ -256,26 +249,23 @@ public class ScreenEvaluator {
     }
 
     private static MemberResult result(String symbol, MemberStatus status, LocalDate lastData, List<String> details) {
-        return new MemberResult(symbol, status, false, lastData, details, null, null, null, null, List.of(), 0);
+        return new MemberResult(symbol, status, false, lastData, details, null, null, null, null, List.of(), false, 0);
     }
 
-    /** Days of {@code rows} from {@code from} on and before {@code before} whose source the universe does not accept. */
-    static List<String> failingDates(List<Candle> rows, Universe universe, long from, long before) {
-        List<String> failing = new ArrayList<>();
+    /** Whether any of {@code rows} before {@code before} is fallback data: from Yahoo Finance (plan §2.5). */
+    static boolean hasFallback(List<Candle> rows, long before) {
         for (Candle row : rows) {
-            long timestamp = row.getTimestamp();
-            if (timestamp < from || timestamp >= before || universe.accepts(row.getSource())) continue;
-            if (failing.size() == NAMED_DATES) break;
-            failing.add(ScreenDataDay.dayOf(timestamp).toString());
+            if (row.getTimestamp() >= before) break;
+            if (row.getSource() == MarketDataProvider.YAHOO_FINANCE) return true;
         }
-        return failing;
+        return false;
     }
 
-    private List<String> failingRows(String symbol, String interval, Universe universe, long from, long before) {
-        String rejected = universe == Universe.INDEX ? "(source is null or source <> 'TWELVE_DATA')" : "source = 'YAHOO_FINANCE'";
-        return jdbc.query("select timestamp from candles where symbol = ? and time_interval = ? and timestamp >= ? and timestamp < ? and "
-                        + rejected + " order by timestamp limit " + NAMED_DATES,
-                (result, row) -> ScreenDataDay.dayOf(result.getLong(1)).toString(), symbol, interval, from, before);
+    private boolean fallbackRows(String symbol, String interval, long from, long before) {
+        return Boolean.TRUE.equals(jdbc.queryForObject("""
+                select exists (select 1 from candles where symbol = ? and time_interval = ? and timestamp >= ? and timestamp < ?
+                               and source = 'YAHOO_FINANCE')
+                """, Boolean.class, symbol, interval, from, before));
     }
 
     /** State shared by one run's members: stored series of comparison symbols and higher timeframes, read once. */
@@ -374,19 +364,16 @@ public class ScreenEvaluator {
         /** A weekly or monthly series that ends too early, and the day its newest candle begins (null: none stored). */
         record Outdated(MemberStatus status, LocalDate newest) { }
 
-        /** Failing rows among those read, from the member's first candle on: "SYMBOL interval date". */
-        List<String> failingExternalRows(long from) {
-            List<String> failing = new ArrayList<>();
+        /** Whether the rows read of other symbols and timeframes include fallback data, from the member's first candle on. */
+        boolean readFallback(long from) {
             for (Map.Entry<String, Long> read : readUpTo.entrySet()) {
-                List<Candle> rows = run.stored.getOrDefault(read.getKey(), List.of());
-                String label = read.getKey().replace('|', ' ');
                 long before = read.getValue() == Long.MAX_VALUE ? Long.MAX_VALUE : read.getValue() + 1;
-                for (String day : failingDates(rows, run.universe(), from, before)) {
-                    if (failing.size() == NAMED_DATES) return failing;
-                    failing.add(label + " " + day);
+                for (Candle row : run.stored.getOrDefault(read.getKey(), List.of())) {
+                    if (row.getTimestamp() >= before) break;
+                    if (row.getTimestamp() >= from && row.getSource() == MarketDataProvider.YAHOO_FINANCE) return true;
                 }
             }
-            return failing;
+            return false;
         }
     }
 }

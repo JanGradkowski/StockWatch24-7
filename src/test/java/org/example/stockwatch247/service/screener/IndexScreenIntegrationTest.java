@@ -230,6 +230,12 @@ class IndexScreenIntegrationTest {
         assertThat(notYet.body().path("error").asString()).startsWith("This index is being prepared for the first time tonight.");
 
         List<StockAsset> members = List.of(member(DAY), member(DAY), member(DAY));
+        // One member's row before DAY came from Yahoo Finance: fallback data, so it is checked and marked (plan §2.5).
+        String fallback = members.get(1).getTickerSymbol();
+        jdbc.update("""
+                update candles set source = 'YAHOO_FINANCE' where symbol = ? and time_interval = '1d'
+                  and timestamp = (select max(timestamp) from candles where symbol = ? and time_interval = '1d' and timestamp < ?)
+                """, fallback, fallback, DAY.atStartOfDay(ZoneOffset.UTC).toEpochSecond());
         prepared(DAY, "READY", 3);
         JsonNode catalog = read(first, "/api/screens/catalog").body();
         JsonNode ready = index(catalog, "dow");
@@ -253,6 +259,12 @@ class IndexScreenIntegrationTest {
         JsonNode match = done.body().path("rows").get(0);
         assertThat(match.path("sparkline").path("path").asString()).as("PR G: the last 30 closes").startsWith("M0.0 ").contains(" L100.0 ");
         assertThat(match.path("signalAge").asInt()).as("a latest-value rule holds on the latest close").isZero();
+        JsonNode rows = done.body().path("rows");
+        for (int index = 0; index < rows.size(); index++) {
+            JsonNode row = rows.get(index);
+            assertThat(row.path("fallback").asBoolean()).as(row.path("symbol").asString())
+                    .isEqualTo(fallback.equals(row.path("symbol").asString()));
+        }
         assertThat(jdbc.queryForObject("""
                 select reusable_until > current_timestamp + interval '47 hours' from screen_result_sets s join screen_runs r on r.cache_key = s.cache_key
                 where r.id = ?""", Boolean.class, started.id())).as("an index set is reused until the next day").isTrue();

@@ -45,6 +45,7 @@ matching, the user creates a custom alert, which the page starts from the screen
   **{{msg:screener.tab.saved}}** tab (up to 25 per account). A saved screen sends nothing; it runs only when the user
   runs it, and each run counts like any other.
 - A "not checked" section: stocks the screen skipped and why. Not checked is never "no match".
+- A **{{msg:js.screener.fallback}}** tag on a match: some of its candles came from the backup data source; it was checked as usual.
 - **{{msg:js.screener.recent}}**: screens of the last 7 days; results are kept for a week.
 
 ## Data and timing

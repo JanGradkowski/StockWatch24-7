@@ -266,6 +266,7 @@ public class PreparedDayJob {
                     update screen_member_facts f set status = 'PENDING', lease_owner = null, lease_until = null, last_error = null
                     from screen_universe_members m
                     where m.universe_id = any (?) and f.stock_asset_id = m.stock_asset_id and f.interval = 'DAILY'
+                      -- SOURCE: facts of nights before 2026-12-20, when rows not from Twelve Data kept a member out.
                       and f.candle_timestamp = ? and f.status in ('STALE', 'MISSING', 'SOURCE', 'SKIPPED')
                       and not exists (select 1 from screen_member_state s where s.stock_asset_id = f.stock_asset_id
                                       and s.next_attempt_on > ?)
@@ -311,7 +312,8 @@ public class PreparedDayJob {
     /**
      * Plan §1.6, open question 1: the outlook's market-relative vote reads {@code ^GSPC}. One request a night, or a
      * second, whole one when the stored window has rows from elsewhere. Whether the plan in use serves the index is
-     * logged; outlooks drop the vote when its rows fail the source rule.
+     * logged; outlooks drop the vote when the day's row is missing. Rows from Yahoo Finance count as fallback data
+     * (decision of 2026-12-20).
      */
     void refreshBenchmark(LocalDate day) {
         String outcome;
@@ -321,7 +323,7 @@ public class PreparedDayJob {
             // Without a stored window the first request brings the whole one: the comparison reads 420 rows.
             int size = stored != null && stored >= BENCHMARK_ROWS ? DELTA_BARS : WINDOW + 1;
             MarketDataService.CandleSyncResult result = market.refreshForScreens(BENCHMARK, "1d", size, true);
-            if (result.failureMessage() == null && size == DELTA_BARS && !benchmarkUsable(day)) {
+            if (result.failureMessage() == null && size == DELTA_BARS && !benchmarkFromTwelveData(day)) {
                 result = market.refreshForScreens(BENCHMARK, "1d", WINDOW + 1, false);
             }
             outcome = result.failureMessage() != null ? result.failureMessage() : String.valueOf(result.source());
@@ -331,16 +333,25 @@ public class PreparedDayJob {
         boolean usable = benchmarkUsable(day);
         // This night's members read this answer, not one an earlier pass kept for the same day.
         benchmarkByDay.put(day, usable);
-        if (usable) {
-            log.info("Screener refresh: {} for {} ({}); outlooks count the market-relative vote.", BENCHMARK, day, outcome);
-        } else {
-            log.warn("Screener refresh: {} has no Twelve Data window for {} ({}); outlooks drop the market-relative vote.",
+        if (!usable) {
+            log.warn("Screener refresh: {} has no row for {} ({}); outlooks drop the market-relative vote.", BENCHMARK, day, outcome);
+        } else if (!benchmarkFromTwelveData(day)) {
+            log.info("Screener refresh: {} for {} ({}); outlooks count the market-relative vote, partly from fallback rows.",
                     BENCHMARK, day, outcome);
+        } else {
+            log.info("Screener refresh: {} for {} ({}); outlooks count the market-relative vote.", BENCHMARK, day, outcome);
         }
     }
 
-    /** The benchmark has {@code day}'s row and its whole compared window comes from Twelve Data (N7). */
+    /** The benchmark has {@code day}'s row, from any source (N7; Yahoo rows count as fallback data since 2026-12-20). */
     boolean benchmarkUsable(LocalDate day) {
+        return Boolean.TRUE.equals(jdbc.queryForObject("""
+                select exists (select 1 from candles where symbol = ? and time_interval = '1d' and timestamp = ?)
+                """, Boolean.class, BENCHMARK, timestamp(day)));
+    }
+
+    /** The benchmark has {@code day}'s row and its whole compared window comes from Twelve Data: no re-download needed. */
+    private boolean benchmarkFromTwelveData(LocalDate day) {
         return Boolean.TRUE.equals(jdbc.queryForObject("""
                 select coalesce(bool_or(timestamp = ?) and bool_and(source = 'TWELVE_DATA'), false) from (
                     select timestamp, source from candles where symbol = ? and time_interval = '1d' and timestamp <= ?
@@ -487,12 +498,14 @@ public class PreparedDayJob {
 
     record Result(int spent, Stop stop) { }
 
-    enum Status { FRESH, STALE, SOURCE, MISSING }
+    enum Status { FRESH, STALE, MISSING }
 
     /**
      * One member. No request when it is already on D with a whole window from Twelve Data. Otherwise one download:
-     * the newest 30 bars, or 1,200 when the window fails the source rule, has a gap a delta cannot fill, or is short and
-     * has not had a whole download this month (a short window after one is a young listing). Then its status and facts.
+     * the newest 30 bars, or 1,200 when the window has a gap a delta cannot fill, or has rows not from Twelve Data or is
+     * short and has not had a whole download this month (a short window after one is a young listing). Then its status
+     * and facts. Rows not from Twelve Data don't keep it from being FRESH: screens read Yahoo rows as fallback data
+     * (decision of 2026-12-20), and the monthly whole download keeps trying to replace them.
      */
     Result prepare(Claimed member, int creditsLeft) {
         LocalDate day = member.day();
@@ -501,9 +514,8 @@ public class PreparedDayJob {
         LocalDate wholeOn = (LocalDate) state.get("whole_download_on");
         boolean wholeRecently = wholeOn != null && wholeOn.isAfter(today.minusDays(RETRY_DAYS));
         Window window = window(member.symbol(), day);
-        boolean whole = !window.failing().isEmpty() || window.newest() == null
-                || sessionsBetween(ScreenDataDay.dayOf(window.newest()), day) > DELTA_BARS - 5
-                || window.rows() < WINDOW && !wholeRecently;
+        boolean whole = window.newest() == null || sessionsBetween(ScreenDataDay.dayOf(window.newest()), day) > DELTA_BARS - 5
+                || (!window.failing().isEmpty() || window.rows() < WINDOW) && !wholeRecently;
         int spent = 0;
         boolean downloaded = false;
         if (!window.onDay() || whole) {
@@ -525,11 +537,9 @@ public class PreparedDayJob {
             }
             window = window(member.symbol(), day);
         }
-        Status status = window.newest() == null ? Status.MISSING
-                : !window.onDay() ? Status.STALE
-                : !window.failing().isEmpty() ? Status.SOURCE : Status.FRESH;
+        Status status = window.newest() == null ? Status.MISSING : !window.onDay() ? Status.STALE : Status.FRESH;
         record(member, window, status);
-        if (status == Status.SOURCE && downloaded && whole) persistentSource(member, window);
+        if (status == Status.FRESH && !window.failing().isEmpty() && downloaded && whole) persistentSource(member, window);
         if (status == Status.FRESH) spent += hourly(member, window, state, creditsLeft - spent);
         if (status == Status.FRESH && weekly) spent += longer(Longer.WEEKLY, member, window, state, creditsLeft - spent);
         if (status == Status.FRESH && monthly) spent += longer(Longer.MONTHLY, member, window, state, creditsLeft - spent);
@@ -580,7 +590,7 @@ public class PreparedDayJob {
 
     /**
      * §2.5: stored hourly rows not from Twelve Data within the series' span get one hourly download (1 credit). Rows
-     * still failing afterwards wait a month; until then those members' Elliott conditions are not checked.
+     * still failing afterwards wait a month; until then screens read them as fallback data.
      */
     private int hourly(Claimed member, Window window, Map<String, Object> state, int creditsLeft) {
         LocalDate retryOn = (LocalDate) state.get("hourly_retry_on");
@@ -690,18 +700,21 @@ public class PreparedDayJob {
                     where stock_asset_id = ? and interval = 'DAILY' and candle_timestamp = ?
                     """, close, previous, volume, outlook == null ? null : outlook.classification(), outlook == null ? null : outlook.score(),
                     outlook != null && !outlook.marketVote(), member.assetId(), dayTimestamp);
+            // A window that still has rows not from Twelve Data keeps its record of them (persistentSource).
+            boolean replaced = window.failing().isEmpty();
             jdbc.update("""
                     insert into screen_member_state (stock_asset_id) values (?)
-                    on conflict (stock_asset_id) do update set source_persistent_since = null, source_failing_dates = null,
+                    on conflict (stock_asset_id) do update set
+                        source_persistent_since = case when ? then null else screen_member_state.source_persistent_since end,
+                        source_failing_dates = case when ? then null else screen_member_state.source_failing_dates end,
                         stale_since = null, next_attempt_on = null
-                    """, member.assetId());
+                    """, member.assetId(), replaced, replaced);
             SharedAnalysisStore analysis = store.getIfAvailable();
             if (analysis != null) analysis.request(member.assetId(), TimeInterval.DAILY, SharedAnalysisStore.SCREENED);
             return;
         }
         String error = switch (status) {
             case STALE -> "No candle for " + member.day() + "; newest " + ScreenDataDay.dayOf(window.newest());
-            case SOURCE -> "Rows not from Twelve Data: " + String.join(", ", window.failing());
             default -> "No candles.";
         };
         jdbc.update("""
@@ -755,19 +768,21 @@ public class PreparedDayJob {
         return sessions;
     }
 
-    /** §2.5: a whole Twelve Data window that still fails the rule is SOURCE_PERSISTENT: logged, retried monthly. */
+    /**
+     * §2.5: a window that still has rows not from Twelve Data after a whole download is SOURCE_PERSISTENT: logged and
+     * recorded with its dates. Screens read those rows as fallback data, so the member stays in the nightly queue; the
+     * next whole download tries again in a month.
+     */
     private void persistentSource(Claimed member, Window window) {
         String dates = String.join(", ", window.failing());
-        log.warn("Screener refresh: {} keeps rows not from Twelve Data after a 1,200-bar download ({}); retried in {} days.",
-                member.symbol(), dates, RETRY_DAYS);
+        log.info("Screener refresh: {} keeps rows not from Twelve Data after a 1,200-bar download ({}); screens read them as"
+                + " fallback data; tried again in {} days.", member.symbol(), dates, RETRY_DAYS);
         jdbc.update("""
-                insert into screen_member_state (stock_asset_id, source_persistent_since, source_failing_dates, next_attempt_on)
-                values (?, ?, ?, ?)
+                insert into screen_member_state (stock_asset_id, source_persistent_since, source_failing_dates) values (?, ?, ?)
                 on conflict (stock_asset_id) do update set
                     source_persistent_since = coalesce(screen_member_state.source_persistent_since, excluded.source_persistent_since),
-                    source_failing_dates = excluded.source_failing_dates, next_attempt_on = excluded.next_attempt_on
-                """, member.assetId(), requests.today(), dates.length() > 500 ? dates.substring(0, 500) : dates,
-                requests.today().plusDays(RETRY_DAYS));
+                    source_failing_dates = excluded.source_failing_dates
+                """, member.assetId(), requests.today(), dates.length() > 500 ? dates.substring(0, 500) : dates);
     }
 
     // ------------------------------------------------------------------ closing

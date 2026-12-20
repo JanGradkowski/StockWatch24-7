@@ -385,10 +385,9 @@ class PreparedDayJobIntegrationTest {
     }
 
     @Test
-    void outlooksDropTheMarketVoteWhenTheBenchmarkIsNotFromTwelveData() {
-        // A plan that doesn't serve the index, and older rows from elsewhere: the vote can't be counted (plan §1.6, N7).
+    void outlooksDropTheMarketVoteWithoutTheBenchmarksDay() {
+        // A plan that doesn't serve the index, and no rows of it stored: the vote can't be counted (plan §1.6, N7).
         when(twelveData.getTimeSeries(eq(PreparedDayJob.BENCHMARK), anyString(), anyInt())).thenThrow(new IllegalStateException("**symbol** not available"));
-        yahooWindow(PreparedDayJob.BENCHMARK);
 
         assertThat(job.open(false)).isEqualTo(PreparedDayJob.Outcome.OPENED);
         workUntilDone();
@@ -400,7 +399,21 @@ class PreparedDayJobIntegrationTest {
     }
 
     @Test
-    void windowsTwelveDataCannotReplaceWaitAMonthAndLongStaleMembersAWeek() {
+    void outlooksCountTheMarketVoteFromFallbackBenchmarkRows() {
+        // The same plan, with the index's rows from Yahoo Finance: fallback data, so the vote counts (decision of 2026-12-20).
+        when(twelveData.getTimeSeries(eq(PreparedDayJob.BENCHMARK), anyString(), anyInt())).thenThrow(new IllegalStateException("**symbol** not available"));
+        yahooWindow(PreparedDayJob.BENCHMARK);
+
+        assertThat(job.open(false)).isEqualTo(PreparedDayJob.Outcome.OPENED);
+        workUntilDone();
+
+        assertThat(dayRow()).containsEntry("status", "READY").containsEntry("fresh", 30);
+        assertThat(jdbc.queryForObject("select count(*) from screen_member_facts where benchmark_vote_dropped", Integer.class)).isZero();
+        assertThat(job.benchmarkUsable(day)).isTrue();
+    }
+
+    @Test
+    void windowsTwelveDataCannotReplaceAreReadAsFallbackAndLongStaleMembersWaitAWeek() {
         String persistent = member(0);
         String replaced = member(1);
         String longStale = member(2);
@@ -414,9 +427,10 @@ class PreparedDayJobIntegrationTest {
         ends.put(briefStale, minusSessions(day, 2));
         workUntilDone();
 
-        assertThat(facts(persistent, day)).containsEntry("status", "SOURCE");
-        assertThat(state(persistent)).containsEntry("source_persistent_since", today())
-                .containsEntry("next_attempt_on", today().plusDays(30));
+        // Its Yahoo rows count as fallback data: fresh, recorded, and still in the nightly queue.
+        assertThat(facts(persistent, day)).containsEntry("status", "FRESH");
+        assertThat(state(persistent)).containsEntry("source_persistent_since", today()).containsEntry("whole_download_on", today());
+        assertThat(state(persistent).get("next_attempt_on")).isNull();
         assertThat((String) state(persistent).get("source_failing_dates")).isNotBlank();
         assertThat(facts(replaced, day)).containsEntry("status", "FRESH");
         assertThat(jdbc.queryForObject("select count(*) from candles where symbol = ? and source = 'YAHOO_FINANCE'", Integer.class, replaced))
@@ -425,7 +439,7 @@ class PreparedDayJobIntegrationTest {
         assertThat(state(longStale)).containsEntry("next_attempt_on", today().plusDays(7));
         assertThat(facts(briefStale, day)).containsEntry("status", "STALE");
         assertThat(state(briefStale).get("next_attempt_on")).isNull();
-        assertThat(dayRow()).containsEntry("status", "READY").containsEntry("fresh", 27).containsEntry("not_checked", 3);
+        assertThat(dayRow()).containsEntry("status", "READY").containsEntry("fresh", 28).containsEntry("not_checked", 2);
 
         // 05:00: the failures are retried, except those waiting for their date.
         clearInvocations(twelveData);
@@ -436,7 +450,18 @@ class PreparedDayJobIntegrationTest {
         verify(twelveData, never()).getTimeSeries(eq(persistent), anyString(), anyInt());
         verify(twelveData, never()).getTimeSeries(eq(longStale), anyString(), anyInt());
         assertThat(facts(briefStale, day)).containsEntry("status", "FRESH");
-        assertThat(dayRow()).containsEntry("status", "READY").containsEntry("fresh", 28).containsEntry("not_checked", 2);
+        assertThat(dayRow()).containsEntry("status", "READY").containsEntry("fresh", 29).containsEntry("not_checked", 1);
+
+        // The next weekday: the member with fallback rows gets the usual 30 bars; its next whole download is a month away.
+        clearInvocations(twelveData);
+        day = weekdayAfter(day);
+        jdbc.update("update market_data_sync_state set last_success_at = now() - interval '1 day'");
+        assertThat(job.open(false)).isEqualTo(PreparedDayJob.Outcome.OPENED);
+        workUntilDone();
+        verify(twelveData).getTimeSeries(eq(persistent), eq("1day"), eq(PreparedDayJob.DELTA_BARS));
+        verify(twelveData, never()).getTimeSeries(eq(persistent), anyString(), eq(1_200));
+        assertThat(facts(persistent, day)).containsEntry("status", "FRESH");
+        assertThat(state(persistent)).containsEntry("source_persistent_since", today());
     }
 
     @Test
@@ -594,6 +619,12 @@ class PreparedDayJobIntegrationTest {
 
     private static LocalDate today() {
         return LocalDate.now(ZoneOffset.UTC);
+    }
+
+    private static LocalDate weekdayAfter(LocalDate date) {
+        LocalDate next = date.plusDays(1);
+        while (next.getDayOfWeek() == DayOfWeek.SATURDAY || next.getDayOfWeek() == DayOfWeek.SUNDAY) next = next.plusDays(1);
+        return next;
     }
 
     private static LocalDate weekday(LocalDate date) {

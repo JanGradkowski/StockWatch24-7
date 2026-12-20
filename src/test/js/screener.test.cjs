@@ -300,8 +300,10 @@ test('alerts on other closes or with filings cannot be screened', async () => {
   dom.window.close();
 });
 
-test('a finished run lists its matches with the sort state, chips, followed tag and not-checked reasons', async () => {
+test('a finished run lists its matches with the sort state, chips, followed and fallback tags and not-checked reasons', async () => {
   const run = doneRun();
+  // Some candles behind this match came from the fallback source: checked all the same, and tagged.
+  run.rows[1].fallback = true;
   const { dom, window, document, requests } = load({ routes: { 'POST /api/screens/runs': () => ({ status: 200, body: run }) } });
   await ready(window);
   document.querySelector('[data-sc-run]').click();
@@ -318,6 +320,9 @@ test('a finished run lists its matches with the sort state, chips, followed tag 
   assert.equal(rows.length, 2);
   assert.match(rows[0].textContent, /NVDA/);
   assert.match(rows[0].textContent, /Followed/);
+  assert.deepEqual([...rows[1].querySelectorAll('.sc-tag')].map(tag => [tag.textContent, tag.title]),
+    [['Fallback data', 'Some candles behind this result come from the backup data source.']]);
+  assert.doesNotMatch(rows[0].textContent, /Fallback/);
   assert.match(rows[0].querySelector('.sc-change').textContent, /^\+2\.25?%$/);
   assert.ok(rows[1].querySelector('.sc-change').classList.contains('is-down'));
   assert.ok(rows[0].querySelector('.sc-why .ca-chip'));

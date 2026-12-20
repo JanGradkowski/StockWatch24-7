@@ -420,6 +420,8 @@ public class ScreenRunExecutor {
             spark.put("rising", closes.getLast() >= closes.getFirst());
         }
         row.put("lastData", outcome.lastData() == null ? null : outcome.lastData().toString());
+        // Plan §2.5: some rows it read came from Yahoo Finance, the fallback source; the row says so.
+        if (outcome.fallback()) row.put("fallback", true);
         return new Row(member.assetId(), member.symbol(), true, null, outcome.changePercent(), latest, result.matchedConditions(),
                 outlookScore, row);
     }
