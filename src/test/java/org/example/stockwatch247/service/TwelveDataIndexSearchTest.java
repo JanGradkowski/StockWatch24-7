@@ -21,6 +21,22 @@ import static org.springframework.test.web.client.response.MockRestResponseCreat
 class TwelveDataIndexSearchTest {
 
     @Test
+    void yahooFinanceAnswersWhenTwelveDataSearchCannot() {
+        StockAssetRepository repository = mock(StockAssetRepository.class);
+        when(repository.findAll()).thenReturn(List.of());
+        // No key: Twelve Data refuses before any request.
+        TwelveDataService service = new TwelveDataService(
+                new RestTemplate(), tools.jackson.databind.json.JsonMapper.builder().build(), repository, "", "https://api.twelvedata.com");
+        YahooFinanceService yahoo = mock(YahooFinanceService.class);
+        when(yahoo.searchSymbols(org.mockito.ArgumentMatchers.anyString())).thenReturn(List.of(Map.of(
+                "symbol", "ZXQW", "name", "Example Holdings", "region", "NASDAQ", "micCode", "XNAS", "provider", "YAHOO_FINANCE")));
+        service.useYahooFinance(yahoo);
+
+        assertThat(service.searchSymbols("ZXQW")).anySatisfy(suggestion -> assertThat(suggestion)
+                .containsEntry("symbol", "ZXQW").containsEntry("provider", "YAHOO_FINANCE"));
+    }
+
+    @Test
     void returnsBuiltInIndexSuggestionWhenProviderSearchIsUnavailable() {
         StockAssetRepository repository = mock(StockAssetRepository.class);
         when(repository.findAll()).thenReturn(List.of());

@@ -2674,6 +2674,7 @@
   // previous candle of the selected interval.
   const LIVE_QUOTE_REFRESH_MS = 60_000;
   const LIVE_QUOTE_IDLE_MS = 15 * 60_000;
+  const QUOTE_SOURCES = new Set(['Twelve Data', 'Yahoo Finance']);
   let liveQuote = null;
   let liveQuoteTimer = null;
   let liveQuoteFetchedAt = 0;
@@ -2731,8 +2732,8 @@
       const response = await fetch(`/api/stocks/${encodedTicker}/live`);
       if (!response.ok) throw new Error(`HTTP ${response.status}`);
       const update = await response.json();
-      // A stored candle is not a quote; the candle header already shows that close.
-      if (update?.source === 'Twelve Data' && Number.isFinite(Number(update.price))) {
+      // A stored candle is not a quote; the candle header already shows that close. Yahoo Finance is the fallback.
+      if (QUOTE_SOURCES.has(update?.source) && Number.isFinite(Number(update.price))) {
         liveQuote = update;
         renderLiveQuote();
         if (update.marketOpen === false) next = LIVE_QUOTE_IDLE_MS;

@@ -16,6 +16,8 @@ public class LivePricingService {
     private final SharedQuoteCache quoteCache;
     private final MarketDataSyncCoordinator syncCoordinator;
     private final long quoteCacheTtlSeconds;
+    /** Decision of 2026-12-20: Yahoo Finance's quote when Twelve Data has none, before the stored close. */
+    private YahooFinanceService yahooFinanceService;
 
     public LivePricingService(TwelveDataService twelveDataService,
                               CandleRepository candleRepository,
@@ -27,6 +29,11 @@ public class LivePricingService {
         this.quoteCache = quoteCache;
         this.syncCoordinator = syncCoordinator;
         this.quoteCacheTtlSeconds = quoteCacheTtlSeconds;
+    }
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void useYahooFinance(YahooFinanceService yahooFinanceService) {
+        this.yahooFinanceService = yahooFinanceService;
     }
 
     public Map<String, Object> getLatestPrice(String rawSymbol) {
@@ -69,6 +76,14 @@ public class LivePricingService {
                 log.warn("Twelve Data latest price unavailable for " + symbol + ": " + e.getMessage());
             }
 
+            Map<String, Object> fallbackQuote = yahooQuote(symbol);
+            if (!fallbackQuote.isEmpty()) {
+                quoteCache.put(symbol, fallbackQuote);
+                syncCoordinator.markSuccessful(claim);
+                completed = true;
+                return fallbackQuote;
+            }
+
             Map<String, Object> storedQuote = getStoredQuote(symbol);
             if (!storedQuote.isEmpty()) {
                 quoteCache.put(symbol, storedQuote);
@@ -82,6 +97,28 @@ public class LivePricingService {
             if (!completed) {
                 syncCoordinator.release(claim);
             }
+        }
+    }
+
+    /** Yahoo Finance's quote in the same shape, source "Yahoo Finance"; empty when it has none or is off. */
+    private Map<String, Object> yahooQuote(String symbol) {
+        if (yahooFinanceService == null) return Map.of();
+        try {
+            var latest = yahooFinanceService.getQuote(symbol);
+            if (latest.isEmpty()) return Map.of();
+            YahooFinanceService.YahooQuote quoteData = latest.get();
+            Map<String, Object> values = new java.util.LinkedHashMap<>();
+            values.put("symbol", symbol);
+            values.put("price", quoteData.price());
+            values.put("changePercent", quoteData.percentChange());
+            values.put("timestamp", quoteData.timestamp());
+            values.put("quotedAt", quoteData.timestamp());
+            values.put("source", "Yahoo Finance");
+            if (quoteData.marketOpen() != null) values.put("marketOpen", quoteData.marketOpen());
+            return java.util.Collections.unmodifiableMap(values);
+        } catch (RuntimeException e) {
+            log.warn("Yahoo Finance latest price unavailable for " + symbol + ": " + e.getMessage());
+            return Map.of();
         }
     }
 

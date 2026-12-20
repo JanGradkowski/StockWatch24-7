@@ -36,6 +36,57 @@ import static org.springframework.test.web.client.response.MockRestResponseCreat
 class YahooFinanceServiceTest {
 
     @Test
+    void aQuoteComesFromTheChartMetaWithTheRegularSessionsTimes() {
+        var rest = new RestTemplate();
+        var server = MockRestServiceServer.bindTo(rest).build();
+        long now = java.time.Instant.now().getEpochSecond();
+        server.expect(requestTo(allOf(containsString("/v8/finance/chart/AAPL?"), containsString("range=1d"))))
+                .andRespond(withSuccess("""
+                        {"chart":{"result":[{"meta":{"symbol":"AAPL","exchangeName":"NMS","currency":"USD",
+                          "regularMarketPrice":209.0,"chartPreviousClose":200.0,"regularMarketTime":%d,
+                          "currentTradingPeriod":{"regular":{"start":%d,"end":%d}}}}],"error":null}}
+                        """.formatted(now - 60, now - 3_600, now + 3_600), MediaType.APPLICATION_JSON));
+        var service = new YahooFinanceService(rest, new ObjectMapper(), mock(StockAssetRepository.class),
+                "https://query1.finance.yahoo.com", true);
+
+        var quote = service.getQuote("AAPL").orElseThrow();
+
+        assertThat(quote.price()).isEqualTo(209.0);
+        assertThat(quote.percentChange()).isCloseTo(4.5, org.assertj.core.data.Offset.offset(1e-9));
+        assertThat(quote.timestamp()).isEqualTo(now - 60);
+        assertThat(quote.marketOpen()).isTrue();
+        server.verify();
+    }
+
+    @Test
+    void searchKeepsOnlyListingsTheAppNamesTheSameWay() {
+        var rest = new RestTemplate();
+        var server = MockRestServiceServer.bindTo(rest).build();
+        server.expect(requestTo(allOf(containsString("/v1/finance/search?"), containsString("q=berk"))))
+                .andRespond(withSuccess("""
+                        {"quotes":[
+                          {"symbol":"BRK-B","longname":"Berkshire Hathaway Inc.","exchange":"NYQ","exchDisp":"NYSE","quoteType":"EQUITY"},
+                          {"symbol":"AAPL","shortname":"Apple Inc.","exchange":"NMS","exchDisp":"NASDAQ","quoteType":"EQUITY"},
+                          {"symbol":"SAP.DE","longname":"SAP SE","exchange":"GER","exchDisp":"XETRA","quoteType":"EQUITY"},
+                          {"symbol":"005930.KS","longname":"Samsung Electronics","exchange":"KSC","exchDisp":"KSE","quoteType":"EQUITY"},
+                          {"symbol":"BTC-USD","shortname":"Bitcoin USD","exchange":"CCC","exchDisp":"CCC","quoteType":"CRYPTOCURRENCY"},
+                          {"symbol":"^GSPC","shortname":"S&P 500","exchange":"SNP","exchDisp":"SNP","quoteType":"INDEX"}
+                        ]}
+                        """, MediaType.APPLICATION_JSON));
+        var service = new YahooFinanceService(rest, new ObjectMapper(), mock(StockAssetRepository.class),
+                "https://query1.finance.yahoo.com", true);
+
+        var suggestions = service.searchSymbols("berk");
+
+        assertThat(suggestions).extracting(s -> s.get("symbol")).containsExactly("BRK.B", "AAPL", "SAP.DE", "^GSPC");
+        assertThat(suggestions).extracting(s -> s.get("micCode")).containsExactly("XNYS", "XNAS", "XETR", "");
+        assertThat(suggestions.getFirst()).containsEntry("name", "Berkshire Hathaway Inc.").containsEntry("region", "NYSE")
+                .containsEntry("currency", "USD").containsEntry("provider", "YAHOO_FINANCE").containsEntry("initials", "BR");
+        assertThat(suggestions.getLast()).containsEntry("instrumentType", "INDEX");
+        server.verify();
+    }
+
+    @Test
     void transportOutageStopsAliasSearchAndOtherTickersUntilCooldownExpires() {
         var rest = new RestTemplate();
         var server = MockRestServiceServer.bindTo(rest).build();

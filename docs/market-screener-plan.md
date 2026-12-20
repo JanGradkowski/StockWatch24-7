@@ -18,11 +18,11 @@ of the listed matches, or turn the screen into a custom alert.
 | 1 | Universes: own watchlists first (no credits); then S&P 500 + Nasdaq-100 + Dow together (518 distinct stocks) in the index PR |
 | 2 | Quotas: 30 freshly computed + 200 in all per account per UTC day, 10 a minute, one active screen per account; revisit after the benchmark and two weeks of logs |
 | 3 | Presets = alert template gallery: one shared server-side catalog with a `screenable` flag, read by the builder and the screener |
-| 4 | Twelve Data today is the **free** Basic plan (8 credits/min, 800/day; not for commercial use). Paid plan at launch, business plan if users come. The nightly index refresh ships behind its own switch, off |
+| 4 | Twelve Data today is the **free** Basic plan (8 credits/min, 800/day; not for commercial use). Paid plan at launch, business plan if users come. The nightly index refresh ships behind its own switch, off. **Since 2026-12-20:** no paid plan is needed: Yahoo Finance is the night's fallback for what the credits can't cover, so all three indexes run on the free plan (§2.4) |
 | 5 | All signed-in accounts may use the screener (same accepted risk as the rest of the app). Results only for the account that ran them; nothing public; no allowlist |
 | 6 | ~~Yahoo rows are skipped~~ **Changed 2026-12-20** (private client, not a commercial launch): Yahoo rows count as fallback data. Each candle's source is still recorded; screens of indexes and watchlists read every row and check the stock, and a match with Yahoo rows among those read is tagged "Fallback data". The night still re-downloads from Twelve Data to replace them (a whole window at most monthly). Legacy rows of unknown source are read as they are |
 | 7 | Match cap 100: at most 100 matches listed (two pages of 50); the rest counted ("214 more: narrow the rule") |
-| 8 | Screened watchlists get a nightly refresh on the paid plan: members of lists screened in the last 7 days, within a capped share, own switch (off on the free plan), never touching the alert checks' reserve. Patterns for fresh members are prepared without credits either way |
+| 8 | Screened watchlists get a nightly refresh on the paid plan: members of lists screened in the last 7 days, within a capped share, own switch (off on the free plan), never touching the alert checks' reserve. Patterns for fresh members are prepared without credits either way. **Since 2026-12-20** the Yahoo Finance fallback covers them on the free plan too |
 | 9 | Elliott hourly candles follow the Yahoo rule too. **Since 2026-12-20:** Yahoo hourly rows behind the count are fallback data like any other (the match is tagged), not "not checked" |
 
 Engineering default (not asked): the sort is fixed when a run starts. Clicking another column re-sorts the same result
@@ -299,7 +299,18 @@ global minute window (`MarketDataProviderRequestBudget.java:99–108`, `TwelveDa
 | Override | `screener.refresh.reserve` replaces the measured value, e.g. to run the Dow subset on a database that tracks many stocks |
 | Headroom | global daily limit − used today − reserve. The job uses min(screener share, headroom), index members first, then screened-list members up to their cap. The rest stay STALE; the day is PARTIAL; the log lists every input |
 | Minute rate | ≤ 60 % of the global minute limit; after a 429 the slice returns until the next minute |
-| Startup check | ERROR log when a refresh switch is on, the global daily limit is under 3,000 and the prepared stocks exceed 60; INFO "development subset" otherwise |
+| Startup check | ERROR log when a refresh switch is on, the global daily limit is under 3,000 and the prepared stocks exceed 60; INFO "development subset" otherwise. Since 2026-12-20: with the Yahoo Finance fallback on, INFO that the stocks the credits don't cover come from Yahoo Finance |
+| Yahoo Finance fallback (since 2026-12-20) | `screener.refresh.yahoo-fallback.enabled` (default **true**). Twelve Data stays first while the night has credits. When they run out (or Twelve Data has no data for a stock, or no key), the same download comes from Yahoo Finance (`MarketDataService.refreshForScreensFromYahoo`): the probe, the `^GSPC` day, a member's missing days (a whole window when it has none or a short one, else 30 bars) and its missing week or month. Rows are stored as `YAHOO_FINANCE`, so screens tag them "Fallback data"; Twelve Data rows are never replaced (N5). Yahoo Finance never spends credits; its requests are paced (`screener.refresh.yahoo-fallback.interval-ms`, 2,000) and, when it refuses them (429, 5xx), the slice waits a minute. A used Twelve Data minute still waits for the next minute rather than going to Yahoo Finance. Replacing Yahoo rows stays Twelve Data's job (it can't be done from Yahoo Finance), as do hourly re-downloads. Off, the night behaves as before: it stops at the end of the credits |
+
+**Yahoo Finance as fallback everywhere (2026-12-20).** Every Twelve Data path now has one:
+
+| Path | Fallback |
+|---|---|
+| Chart and check candles (`syncCandles`), older history | Yahoo Finance (before this plan) |
+| Instrument checks, listing metadata, the stock page's `/meta` | Yahoo Finance first or after Twelve Data (before this plan) |
+| The screener's night (`PreparedDayJob`) | Yahoo Finance, as above |
+| Latest quote (`/api/stocks/{symbol}/live`, demo trades) | Yahoo Finance's chart meta (`YahooFinanceService.getQuote`, source "Yahoo Finance"), then the stored close. The stock page shows it as the latest quote |
+| Symbol search | Yahoo Finance's search (`YahooFinanceService.searchSymbols`) when Twelve Data's fails: US listings, the exchanges `MarketListingSymbols` knows, and indexes, merged after the built-in matches |
 
 ### 2.5 Candle source (P0, decisions 6 and 9, R8, N1, N3, N5–N7)
 
@@ -371,12 +382,13 @@ No delete path is added (Still open).
 |---|---|
 | Switches off (default) | Watchlist screens work on stored data; SCREENED preparation prepares patterns (CPU only). Index universes appear as disabled options "Not prepared on this server" with one line: "Index screens need the nightly index data, which is off here." No run, no empty results |
 | `screener.refresh.enabled=true`, `screener.refresh.universes=dow`, `screener.refresh.reserve` set | The Dow 30 is prepared inside the headroom: 3 probe + 30 a night, + 30 once for the re-download (about 16 minutes the first night at 4/min). S&P 500 and Nasdaq-100 stay "Not prepared on this server". The reserve override is **required** here: refused reservations are not counted, so on the free plan the measured reserve comes out at about the daily limit and leaves no headroom |
+| Since 2026-12-20: `screener.refresh.universes=sp500,nasdaq100,dow` (Yahoo Finance fallback on) | All 518 stocks are prepared every night: Twelve Data while the headroom lasts, Yahoo Finance for the rest (2 s apart: roughly 20 to 40 minutes, more on the first night of a week or month). Their matches are tagged "Fallback data" until Twelve Data's credits reach them |
 
 ### 2.8 Launch steps (decisions 4 and 8)
 
 | # | Step |
 |---|---|
-| 1 | Move to a paid plan: Grow 55 at least for the refresh; Venture when other people see results commercially |
+| 1 | Move to a paid plan: Grow 55 at least for the refresh; Venture when other people see results commercially. **Since 2026-12-20 optional** (a private client, no commercial launch): with the Yahoo Finance fallback the free plan runs every index; a paid plan only means fewer "Fallback data" tags |
 | 2 | Set `TWELVE_DATA_MINUTE_REQUEST_LIMIT` ≤ 90 % of the plan's credits per minute (49 on Grow 55) and `TWELVE_DATA_DAILY_REQUEST_LIMIT` high (paid plans have no daily cap), e.g. 100,000 |
 | 3 | Raise `market-data.twelve-data.interactive-minute-request-limit` and `interactive-daily-request-limit` (defaults 3 and 250, `MarketDataProviderRequestBudget.java:35–36`; no property line, so set `MARKET_DATA_TWELVE_DATA_INTERACTIVE_MINUTE_REQUEST_LIMIT` and `…_DAILY_…`), e.g. 20/min and 5,000/day, so chart views of index members stop falling back to Yahoo |
 | 4 | `SCREENER_REFRESH_ENABLED=true`, `SCREENER_REFRESH_UNIVERSES=sp500,nasdaq100,dow` |
