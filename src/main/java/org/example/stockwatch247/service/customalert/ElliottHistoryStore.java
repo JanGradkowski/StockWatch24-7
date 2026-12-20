@@ -174,21 +174,27 @@ public class ElliottHistoryStore {
         return claimNext(owner, lease, Integer.MAX_VALUE);
     }
 
-    /** As above, among builds of at most {@code maxPriority} (0: only those a preview is waiting for). */
+    /**
+     * As above, among builds of at most {@code maxPriority} (0: only those a preview is waiting for). The pick is a
+     * materialized CTE so it runs once: as a subquery in UPDATE's FROM list a rerun per row could lease two builds
+     * (see {@code SharedAnalysisStore.claimNext}).
+     */
     public Optional<Claim> claimNext(String owner, Duration lease, int maxPriority) {
         return db.query("""
+                with next as materialized (
+                    select stock_asset_id, interval, settings_key from custom_alert_elliott_coverage
+                    where (status = 'PENDING' or (status = 'RUNNING' and lease_until < current_timestamp)) and priority <= ?
+                    order by priority, requested_at limit 1 for update skip locked)
                 update custom_alert_elliott_coverage c set status = 'RUNNING', lease_owner = ?, lease_until = ?,
                     attempts = c.attempts + 1, updated_at = current_timestamp
-                from (select stock_asset_id, interval, settings_key from custom_alert_elliott_coverage
-                      where (status = 'PENDING' or (status = 'RUNNING' and lease_until < current_timestamp)) and priority <= ?
-                      order by priority, requested_at limit 1 for update skip locked) next
+                from next
                 where c.stock_asset_id = next.stock_asset_id and c.interval = next.interval and c.settings_key = next.settings_key
                 returning c.stock_asset_id, c.interval, c.settings_key, c.user_id, c.covered_from, c.covered_to,
                     c.prefix_fingerprint, c.tail_fingerprints
                 """, (row, index) -> new Claim(row.getLong("stock_asset_id"), TimeInterval.valueOf(row.getString("interval")),
                 row.getString("settings_key"), (Long) row.getObject("user_id"), (Long) row.getObject("covered_from"),
                 (Long) row.getObject("covered_to"), owner, row.getString("prefix_fingerprint"), row.getString("tail_fingerprints")),
-                owner, Timestamp.from(Instant.now().plus(lease)), maxPriority).stream().findFirst();
+                maxPriority, owner, Timestamp.from(Instant.now().plus(lease))).stream().findFirst();
     }
 
     /** Scheduled alert checks are waiting or running: background work that nobody waits for gives them the processor. */
