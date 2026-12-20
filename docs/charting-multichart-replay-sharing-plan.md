@@ -1,7 +1,10 @@
 # Charting plan: multi-chart layouts, bar replay and shareable charts
 
-Date: 2026-11-30 · Status: **final plan, not built.** It went through a draft, two independent review rounds against
-the code (29 findings in round 1, 13 in round 2, all applied) and the user's decisions. Read from `main` at 419c9ed.
+Date: 2026-11-30 · Status: **built and merged** (#90–#106, the last on 2026-12-13). Candle replay was built and then
+removed (first note below). Not built: overlays on charts 2–4, the intraday multi-timeframe view (its own plan later)
+and public share links (they need a Twelve Data business plan). Before the build, the plan went through a draft, two
+independent review rounds against the code (29 findings in round 1, 13 in round 2, all applied) and the user's
+decisions. Read from `main` at 419c9ed.
 
 > **Update 2026-12-12: candle replay was removed.** Replay was built (PRs 4–6 and the replay part of PR 11) and then
 > taken out at the user's request in the PR that finished multi-chart: the client, `ReplayController`,
