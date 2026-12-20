@@ -444,8 +444,8 @@ public class MarketDataService {
     }
 
     /**
-     * The screener's nightly refresh (docs/market-screener-plan.md §2.5): Twelve Data only, never Yahoo, inside the
-     * screener's request windows. {@code outputSize} goes up to 1,200 daily bars, so one credit replaces a whole
+     * The screener's nightly refresh (docs/market-screener-plan.md §2.5) from Twelve Data, inside the screener's
+     * request windows; {@link #refreshForScreensFromYahoo} is its fallback. {@code outputSize} goes up to 1,200 daily bars, so one credit replaces a whole
      * 1,199-row window whose rows came from elsewhere, and up to 5,000 intraday bars. With {@code respectCooldown}, a stock another worker synced recently is
      * read from the database instead (the probe). A refused reservation is thrown, so the job can stop its slice.
      */
@@ -480,6 +480,48 @@ public class MarketDataService {
             log.info("Screen refresh symbol={} interval={} requested={} returned={} persisted={} relabelled={}",
                     symbol, interval, size, bars.size(), persisted.changed(), persisted.relabelled());
             return new CandleSyncResult(CandleSource.TWELVE_DATA, persisted.changed(), null);
+        } finally {
+            if (!successful) syncCoordinator.release(claim);
+        }
+    }
+
+    /**
+     * The screener's fallback (decision of 2026-12-20): the same refresh from Yahoo Finance, for when Twelve Data can't
+     * serve it (the night's credits are used, or it has no data for the stock). Rows are stored as YAHOO_FINANCE, so
+     * screens tag them as fallback data, and stored Twelve Data rows are never replaced by them (N5). No credits; a
+     * Yahoo Finance that refuses requests (429, 5xx) throws {@link YahooFinanceService.ProviderUnavailableException},
+     * so the job can wait instead of asking again at once.
+     */
+    public CandleSyncResult refreshForScreensFromYahoo(String rawSymbol, String rawInterval, int outputSize) {
+        String symbol = SecurityInputValidator.requireMarketSymbol(rawSymbol);
+        String interval = SecurityInputValidator.requireInterval(rawInterval);
+        int size = Math.max(1, Math.min(interval.endsWith("min") ? SCREEN_REFRESH_MAX_INTRADAY_BARS : SCREEN_REFRESH_MAX_BARS, outputSize));
+        MarketDataSyncCoordinator.Claim claim = syncCoordinator.tryClaim(symbol, interval, 0L, syncLeaseSeconds);
+        if (!claim.acquired()) {
+            return new CandleSyncResult(claim.status() == MarketDataSyncCoordinator.ClaimStatus.IN_PROGRESS
+                    ? CandleSource.CACHE_REFRESH_IN_PROGRESS : CandleSource.CACHE, 0, null);
+        }
+        boolean successful = false;
+        try {
+            List<MarketDataBar> bars;
+            try {
+                bars = yahooFinanceService.getTimeSeries(symbol, interval, size);
+            } catch (YahooFinanceService.ProviderUnavailableException unavailable) {
+                throw unavailable;
+            } catch (Exception failure) {
+                return new CandleSyncResult(CandleSource.NONE, 0, "Yahoo Finance: " + failureMessage(failure));
+            }
+            if (bars.isEmpty()) return new CandleSyncResult(CandleSource.NONE, 0, "Yahoo Finance returned no candles.");
+            ensureAsset(symbol);
+            Persisted persisted = persistChangedCandles(symbol, interval, bars, CandleSource.YAHOO_FINANCE, false);
+            syncCoordinator.markSuccessful(claim);
+            successful = true;
+            if (persisted.changed() > 0 && eventPublisher != null) {
+                eventPublisher.publishEvent(new CandleDataChangedEvent(symbol, interval, persisted.changed()));
+            }
+            log.info("Screen refresh (fallback) symbol={} interval={} requested={} returned={} source=YAHOO_FINANCE persisted={} keptTwelveData={}",
+                    symbol, interval, size, bars.size(), persisted.changed(), persisted.keptTwelveData());
+            return new CandleSyncResult(CandleSource.YAHOO_FINANCE, persisted.changed(), null);
         } finally {
             if (!successful) syncCoordinator.release(claim);
         }

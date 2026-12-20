@@ -56,8 +56,11 @@ public class YahooFinanceService {
     @Value("${yahoo-finance.failure-cooldown-seconds:60}")
     private long failureCooldownSeconds = 60;
 
-    /** A transport/provider outage cannot be repaired by trying another ticker alias. */
-    static final class ProviderUnavailableException extends IllegalStateException {
+    /**
+     * Yahoo Finance refuses requests for now (429, 401, 403, 5xx): asking again before its cooldown is pointless. A
+     * transport or provider outage cannot be repaired by trying another ticker alias either.
+     */
+    public static final class ProviderUnavailableException extends IllegalStateException {
         ProviderUnavailableException(String message, Throwable cause) { super(message, cause); }
     }
 
@@ -186,6 +189,119 @@ public class YahooFinanceService {
                 && candleRepository.countBySymbolAndTimeInterval(symbol, "1wk") == 0
                 && candleRepository.countBySymbolAndTimeInterval(symbol, "1mo") == 0;
     }
+
+    /**
+     * A quote from the chart endpoint's meta, the fallback for Twelve Data's /quote (decision of 2026-12-20): the
+     * regular session's latest price, its change from the previous close, the time of that trade, and whether the
+     * regular session is trading now (null when Yahoo Finance doesn't say).
+     */
+    public record YahooQuote(String symbol, double price, double percentChange, long timestamp, Boolean marketOpen) { }
+
+    public Optional<YahooQuote> getQuote(String rawSymbol) {
+        if (!enabled) {
+            throw new IllegalStateException("Yahoo Finance fallback is disabled.");
+        }
+        String symbol = SecurityInputValidator.requireMarketSymbol(rawSymbol);
+        Optional<StockAsset> asset = stockAssetRepository.findByTickerSymbolIgnoreCase(symbol);
+        for (String candidate : initialCandidates(symbol, asset)) {
+            try {
+                URI uri = UriComponentsBuilder.fromUriString(baseUrl)
+                        .pathSegment("v8", "finance", "chart", candidate)
+                        .queryParam("interval", "1d")
+                        .queryParam("range", "1d")
+                        .build()
+                        .encode()
+                        .toUri();
+                JsonNode result = query(uri).path("chart").path("result");
+                if (!result.isArray() || result.isEmpty()) continue;
+                JsonNode meta = result.get(0).path("meta");
+                verifyCandidateCompatibility(asset.orElse(null), candidate, meta);
+                JsonNode price = meta.path("regularMarketPrice");
+                if (!price.isNumber() || !(price.asDouble() > 0)) continue;
+                JsonNode previous = meta.path("previousClose").isNumber() ? meta.path("previousClose") : meta.path("chartPreviousClose");
+                double change = previous.isNumber() && previous.asDouble() > 0
+                        ? (price.asDouble() - previous.asDouble()) / previous.asDouble() * 100 : 0.0;
+                long now = Instant.now().getEpochSecond();
+                long traded = meta.path("regularMarketTime").isNumber() ? meta.path("regularMarketTime").asLong() : now;
+                JsonNode regular = meta.path("currentTradingPeriod").path("regular");
+                Boolean open = regular.path("start").isNumber() && regular.path("end").isNumber()
+                        ? now >= regular.path("start").asLong() && now < regular.path("end").asLong() : null;
+                return Optional.of(new YahooQuote(symbol, price.asDouble(), change, traded, open));
+            } catch (RuntimeException e) {
+                if (e instanceof ProviderUnavailableException) throw e;
+                log.debug("Yahoo Finance quote unavailable for {} as {}: {}", symbol, candidate, e.getMessage());
+            }
+        }
+        return Optional.empty();
+    }
+
+    /**
+     * Symbol suggestions from Yahoo Finance's search, the fallback for Twelve Data's (decision of 2026-12-20), in the
+     * same shape. Only listings the app names the same way are kept: US ones (a class dash becomes a dot), the
+     * exchanges of {@link org.example.stockwatch247.market.MarketListingSymbols}, and indexes.
+     */
+    public List<java.util.Map<String, Object>> searchSymbols(String rawQuery) {
+        if (!enabled) {
+            throw new IllegalStateException("Yahoo Finance fallback is disabled.");
+        }
+        String searchQuery = SecurityInputValidator.requireSearchQuery(rawQuery);
+        URI uri = UriComponentsBuilder.fromUriString(baseUrl)
+                .pathSegment("v1", "finance", "search")
+                .queryParam("q", searchQuery)
+                .queryParam("quotesCount", 10)
+                .queryParam("newsCount", 0)
+                .build()
+                .encode()
+                .toUri();
+        JsonNode quotes = query(uri).path("quotes");
+        if (!quotes.isArray()) return List.of();
+        java.util.Map<String, java.util.Map<String, Object>> bySymbol = new java.util.LinkedHashMap<>();
+        for (JsonNode quote : quotes) {
+            String quoteType = quote.path("quoteType").asText("");
+            String yahooSymbol = normalizeSymbol(quote.path("symbol").asText(""));
+            if (!isSupportedQuoteType(quoteType) || yahooSymbol.isBlank()) continue;
+            String exchange = normalizeSymbol(quote.path("exchange").asText(""));
+            String usMic = US_EXCHANGE_MICS.get(exchange);
+            String symbol;
+            String mic;
+            if (yahooSymbol.startsWith("^")) {
+                symbol = yahooSymbol;
+                mic = "";
+            } else if (usMic != null && yahooSymbol.matches("[A-Z0-9]{1,6}(-[A-Z])?")) {
+                symbol = yahooSymbol.replace('-', '.');
+                mic = usMic;
+            } else if (org.example.stockwatch247.market.MarketListingSymbols.mic(yahooSymbol) != null) {
+                symbol = yahooSymbol;
+                mic = org.example.stockwatch247.market.MarketListingSymbols.mic(yahooSymbol);
+            } else {
+                continue;
+            }
+            try {
+                symbol = SecurityInputValidator.requireMarketSymbol(symbol);
+            } catch (RuntimeException invalid) {
+                continue;
+            }
+            java.util.Map<String, Object> suggestion = new java.util.HashMap<>();
+            suggestion.put("symbol", symbol);
+            suggestion.put("name", firstNonBlank(firstNonBlank(quote.path("longname").asText(""), quote.path("shortname").asText("")), symbol));
+            suggestion.put("region", firstNonBlank(quote.path("exchDisp").asText(""), exchange));
+            suggestion.put("micCode", mic);
+            suggestion.put("country", usMic != null ? "United States" : "");
+            suggestion.put("currency", usMic != null ? "USD" : "");
+            suggestion.put("instrumentType", "INDEX".equalsIgnoreCase(quoteType) ? InstrumentType.INDEX.name()
+                    : "ETF".equalsIgnoreCase(quoteType) ? InstrumentType.ETF.name() : InstrumentType.EQUITY.name());
+            suggestion.put("provider", MarketDataProvider.YAHOO_FINANCE.name());
+            String display = symbol.startsWith("^") ? symbol.substring(1) : symbol;
+            suggestion.put("initials", display.length() > 1 ? display.substring(0, 2) : display);
+            bySymbol.putIfAbsent(symbol, suggestion);
+        }
+        return bySymbol.values().stream().limit(8).toList();
+    }
+
+    /** Yahoo Finance's codes for US exchanges, and their MICs. */
+    private static final java.util.Map<String, String> US_EXCHANGE_MICS = java.util.Map.of(
+            "NMS", "XNAS", "NGM", "XNAS", "NCM", "XNAS", "NAS", "XNAS",
+            "NYQ", "XNYS", "ASE", "XASE", "PCX", "ARCX", "BTS", "BATS");
 
     public StockAsset refreshStockAssetMetadata(String rawSymbol) {
         if (!enabled) {

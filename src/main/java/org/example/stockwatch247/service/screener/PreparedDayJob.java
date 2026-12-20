@@ -6,6 +6,7 @@ import org.example.stockwatch247.service.CandleCompletionService;
 import org.example.stockwatch247.service.ElliottAlertInputs;
 import org.example.stockwatch247.service.MarketDataProviderRequestBudget;
 import org.example.stockwatch247.service.MarketDataService;
+import org.example.stockwatch247.service.YahooFinanceService;
 import org.example.stockwatch247.service.TechnicalOutlookService;
 import org.example.stockwatch247.service.customalert.ElliottHistoryStore;
 import org.example.stockwatch247.service.customalert.SharedAnalysisStore;
@@ -39,17 +40,20 @@ import java.util.UUID;
 
 /**
  * The screener's prepared days (docs/market-screener-plan.md §1.9, §2.3–§2.6, PR C1): the members of the configured US
- * indexes, kept current from Twelve Data alone inside the credits that checks leave.
+ * indexes, kept current from Twelve Data inside the credits that checks leave, and from Yahoo Finance as fallback for
+ * what those credits or Twelve Data can't cover (decision of 2026-12-20).
  * <ol>
  *     <li><b>Opening</b> (00:15 and 05:00 UTC, Tuesday to Saturday, one instance): membership from the snapshot; a probe
  *     of three Dow members finds the day D the provider has (a holiday probes no newer day and costs three credits);
  *     each member gets a PENDING row for D. The 05:00 pass also retries the night's failures.</li>
  *     <li><b>Slices</b> (the {@code universe-day} queue, 20 seconds, any instance): claim PENDING members with a lease.
  *     A member already on D whose window came from Twelve Data needs nothing; others get one download. A slice pauses
- *     while alert checks run, stops at the end of the credits checks leave ({@link ScreenRefreshBudget}), and returns
- *     when the screener's minute is used: the next dispatch after the minute goes on. Nothing sleeps.</li>
- *     <li><b>Closing</b>: a slice that leaves no PENDING member closes the day READY. The 05:00 pass skips members its
- *     credits cannot reach and ends the day PARTIAL.</li>
+ *     while alert checks run, goes on from Yahoo Finance at the end of the credits checks leave
+ *     ({@link ScreenRefreshBudget}; with the fallback off it stops there), and returns when the screener's minute is
+ *     used or Yahoo Finance refuses requests: the next dispatch after the minute goes on. Only the Yahoo Finance
+ *     pacing (2 seconds between its requests) sleeps.</li>
+ *     <li><b>Closing</b>: a slice that leaves no PENDING member closes the day READY. Without the fallback, the 05:00
+ *     pass skips members its credits cannot reach and ends the day PARTIAL.</li>
  * </ol>
  * Fresh members get close, previous close and volume for D and a SCREENED pattern request (CPU in the analysis store's
  * own lanes). Off unless {@code screener.refresh.enabled}.
@@ -94,6 +98,12 @@ public class PreparedDayJob {
     private int screenedPerAccount = 100;
     private boolean weekly = true;
     private boolean monthly = true;
+    /** Decision of 2026-12-20: Yahoo Finance fills in what the night's Twelve Data credits can't. */
+    private boolean yahooFallback = true;
+    private long yahooIntervalNanos = java.util.concurrent.TimeUnit.SECONDS.toNanos(2);
+    private long lastYahooRequest;
+    private final Object yahooPace = new Object();
+    private final java.util.concurrent.atomic.AtomicInteger yahooCount = new java.util.concurrent.atomic.AtomicInteger();
     /** The screener's minute was used: this instance's slices wait until then. */
     private volatile Instant nextMinute = Instant.EPOCH;
     private volatile Instant pauseLogged = Instant.EPOCH;
@@ -152,6 +162,17 @@ public class PreparedDayJob {
         this.monthly = enabled;
     }
 
+    /**
+     * Decision of 2026-12-20: Yahoo Finance is the night's fallback, so the indexes are prepared without a paid Twelve
+     * Data plan. Its requests are paced ({@code interval}, 2 s by default: the three indexes take about 20 minutes).
+     */
+    @Autowired
+    void configureYahooFallback(@Value("${screener.refresh.yahoo-fallback.enabled:true}") boolean enabled,
+                                @Value("${screener.refresh.yahoo-fallback.interval-ms:2000}") long intervalMillis) {
+        this.yahooFallback = enabled;
+        this.yahooIntervalNanos = java.util.concurrent.TimeUnit.MILLISECONDS.toNanos(Math.max(0, intervalMillis));
+    }
+
     /** The universes a night prepares: the configured indexes, then the screened lists when they are on. */
     private List<String> tonightsUniverses() {
         if (!screenedLists) return universes;
@@ -190,12 +211,19 @@ public class PreparedDayJob {
         if (Boolean.TRUE.equals(pending)) dispatcher.submit("universe-day", this::work);
     }
 
-    /** §2.4: a refresh this large needs a paid plan; the free plan fits a development subset only. */
+    /**
+     * §2.4: a refresh this large needs a paid plan's credits, or Yahoo Finance as fallback for what the free plan's
+     * can't cover (decision of 2026-12-20).
+     */
     @EventListener(ApplicationReadyEvent.class)
     public void startupCheck() {
         if (!enabled) return;
         int stocks = members.snapshotSize(universes);
-        if (requests.dailyLimit() < 3_000 && stocks > 60) {
+        if (requests.dailyLimit() < 3_000 && stocks > 60 && yahooFallback) {
+            log.info("Screener refresh on for {} ({} stocks) with a Twelve Data daily limit of {}: the stocks its credits don't cover"
+                    + " come from Yahoo Finance as fallback data, one request every {} ms.", universes, stocks, requests.dailyLimit(),
+                    java.util.concurrent.TimeUnit.NANOSECONDS.toMillis(yahooIntervalNanos));
+        } else if (requests.dailyLimit() < 3_000 && stocks > 60) {
             log.error("screener.refresh.enabled is on for {} ({} stocks) with a Twelve Data daily limit of {}: that needs a paid plan."
                     + " Use screener.refresh.universes=dow and screener.refresh.reserve for a development subset.", universes, stocks,
                     requests.dailyLimit());
@@ -238,8 +266,8 @@ public class PreparedDayJob {
         }
         int reached = probeRefresh();
         if (reached < 2) {
-            log.warn("Screener refresh: Twelve Data answered for {} of the probe stocks {}; the night is not opened and the {} pass tries again.",
-                    reached, PROBE, finalPass ? "next night's" : "05:00");
+            log.warn("Screener refresh: Twelve Data{} answered for {} of the probe stocks {}; the night is not opened and the {} pass tries again.",
+                    yahooFallback ? " or Yahoo Finance" : "", reached, PROBE, finalPass ? "next night's" : "05:00");
             return Outcome.PROVIDER_UNREACHABLE;
         }
         LocalDate day = probe().orElse(null);
@@ -330,6 +358,13 @@ public class PreparedDayJob {
         } catch (MarketDataProviderRequestBudget.BudgetUnavailableException refused) {
             outcome = "refused by the request budget: " + refused.getMessage();
         }
+        if (!benchmarkUsable(day) && yahooFallback) {
+            Integer any = jdbc.queryForObject("select count(*) from candles where symbol = ? and time_interval = '1d'", Integer.class, BENCHMARK);
+            MarketDataService.CandleSyncResult fallback = fromYahoo(BENCHMARK, "1d",
+                    any != null && any >= BENCHMARK_ROWS ? DELTA_BARS : WINDOW + 1);
+            outcome += "; Yahoo Finance: " + (fallback == null ? "refusing requests"
+                    : fallback.failureMessage() != null ? fallback.failureMessage() : fallback.source());
+        }
         boolean usable = benchmarkUsable(day);
         // This night's members read this answer, not one an earlier pass kept for the same day.
         benchmarkByDay.put(day, usable);
@@ -368,19 +403,24 @@ public class PreparedDayJob {
     int probeRefresh() {
         int reached = 0;
         for (String symbol : PROBE) {
+            MarketDataService.CandleSyncResult result = null;
             try {
-                MarketDataService.CandleSyncResult result = market.refreshForScreens(symbol, "1d", DELTA_BARS, true);
+                result = market.refreshForScreens(symbol, "1d", DELTA_BARS, true);
                 if (result.failureMessage() != null) {
                     log.warn("Screener refresh: probe {} not refreshed: {}", symbol, result.failureMessage());
-                } else {
-                    reached++;
-                    if (result.source() != MarketDataService.CandleSource.TWELVE_DATA) {
-                        log.info("Screener refresh: probe {} refreshed recently ({}), reading stored rows.", symbol, result.source());
-                    }
+                } else if (result.source() != MarketDataService.CandleSource.TWELVE_DATA) {
+                    log.info("Screener refresh: probe {} refreshed recently ({}), reading stored rows.", symbol, result.source());
                 }
             } catch (MarketDataProviderRequestBudget.BudgetUnavailableException refused) {
                 log.warn("Screener refresh: probe {} refused by the request budget: {}", symbol, refused.getMessage());
             }
+            if ((result == null || result.failureMessage() != null) && yahooFallback) {
+                result = fromYahoo(symbol, "1d", DELTA_BARS);
+                if (result != null && result.failureMessage() != null) {
+                    log.warn("Screener refresh: probe {} not refreshed from Yahoo Finance either: {}", symbol, result.failureMessage());
+                }
+            }
+            if (result != null && result.failureMessage() == null) reached++;
         }
         return reached;
     }
@@ -514,22 +554,25 @@ public class PreparedDayJob {
         LocalDate wholeOn = (LocalDate) state.get("whole_download_on");
         boolean wholeRecently = wholeOn != null && wholeOn.isAfter(today.minusDays(RETRY_DAYS));
         Window window = window(member.symbol(), day);
-        boolean whole = window.newest() == null || sessionsBetween(ScreenDataDay.dayOf(window.newest()), day) > DELTA_BARS - 5
-                || (!window.failing().isEmpty() || window.rows() < WINDOW) && !wholeRecently;
+        // Whole for the data's sake (none stored, or a gap a delta can't fill), or to replace rows from elsewhere or
+        // lengthen a short window, at most once a month from Twelve Data. A Yahoo Finance fallback can't replace rows
+        // from elsewhere, so it comes for missing data or a short window only.
+        boolean wholeForData = window.newest() == null || sessionsBetween(ScreenDataDay.dayOf(window.newest()), day) > DELTA_BARS - 5;
+        boolean whole = wholeForData || (!window.failing().isEmpty() || window.rows() < WINDOW) && !wholeRecently;
         int spent = 0;
-        boolean downloaded = false;
+        boolean fromTwelveData = false;
         if (!window.onDay() || whole) {
-            if (creditsLeft <= 0) return new Result(0, Stop.OUT_OF_CREDITS);
-            MarketDataService.CandleSyncResult result;
-            try {
-                result = market.refreshForScreens(member.symbol(), "1d", whole ? MarketDataService.SCREEN_REFRESH_MAX_BARS : DELTA_BARS, false);
-            } catch (MarketDataProviderRequestBudget.BudgetUnavailableException refused) {
-                return new Result(0, refused.minuteWindow() ? Stop.NEXT_MINUTE : Stop.OUT_OF_CREDITS);
+            Fetched fetched = fetch(member.symbol(), "1d", whole ? MarketDataService.SCREEN_REFRESH_MAX_BARS : DELTA_BARS,
+                    wholeForData || window.rows() < WINDOW ? MarketDataService.SCREEN_REFRESH_MAX_BARS : DELTA_BARS, creditsLeft,
+                    !window.onDay() || window.rows() < WINDOW);
+            if (fetched.stop() != Stop.NONE) return new Result(fetched.spent(), fetched.stop());
+            spent += fetched.spent();
+            MarketDataService.CandleSyncResult result = fetched.result();
+            if (result != null && result.failureMessage() != null) {
+                log.info("Screener refresh: {} not refreshed: {}", member.symbol(), result.failureMessage());
             }
-            if (result.source() == MarketDataService.CandleSource.TWELVE_DATA || result.source() == MarketDataService.CandleSource.NONE) spent++;
-            downloaded = result.source() == MarketDataService.CandleSource.TWELVE_DATA;
-            if (result.failureMessage() != null) log.info("Screener refresh: {} not refreshed: {}", member.symbol(), result.failureMessage());
-            if (downloaded && whole) {
+            fromTwelveData = result != null && result.source() == MarketDataService.CandleSource.TWELVE_DATA;
+            if (fromTwelveData && whole) {
                 jdbc.update("""
                         insert into screen_member_state (stock_asset_id, whole_download_on) values (?, ?)
                         on conflict (stock_asset_id) do update set whole_download_on = excluded.whole_download_on
@@ -539,7 +582,7 @@ public class PreparedDayJob {
         }
         Status status = window.newest() == null ? Status.MISSING : !window.onDay() ? Status.STALE : Status.FRESH;
         record(member, window, status);
-        if (status == Status.FRESH && !window.failing().isEmpty() && downloaded && whole) persistentSource(member, window);
+        if (status == Status.FRESH && !window.failing().isEmpty() && fromTwelveData && whole) persistentSource(member, window);
         if (status == Status.FRESH) spent += hourly(member, window, state, creditsLeft - spent);
         if (status == Status.FRESH && weekly) spent += longer(Longer.WEEKLY, member, window, state, creditsLeft - spent);
         if (status == Status.FRESH && monthly) spent += longer(Longer.MONTHLY, member, window, state, creditsLeft - spent);
@@ -647,20 +690,21 @@ public class PreparedDayJob {
      * Rows still not from Twelve Data afterwards wait a month, as hourly rows do.
      */
     private int longer(Longer kind, Claimed member, Window window, Map<String, Object> state, int creditsLeft) {
+        if (window.oldest() == null) return 0;
         LocalDate retryOn = (LocalDate) state.get(kind.retryColumn);
-        if (retryOn != null && retryOn.isAfter(requests.today()) || creditsLeft <= 0 || window.oldest() == null) return 0;
+        boolean waiting = retryOn != null && retryOn.isAfter(requests.today());
         long before = cut(member.day());
         long periodStart = timestamp(kind.periodStart(member.day()));
         Map<String, Object> stored = longerRows(kind, member.symbol(), window.oldest(), before);
         Number newest = (Number) stored.get("newest");
+        boolean reaches = newest != null && newest.longValue() >= periodStart;
         boolean failing = Boolean.TRUE.equals(stored.get("failing"));
-        if (newest != null && newest.longValue() >= periodStart && !failing) return 0;
-        MarketDataService.CandleSyncResult result;
-        try {
-            result = market.refreshForScreens(member.symbol(), kind.interval, kind.bars, false);
-        } catch (MarketDataProviderRequestBudget.BudgetUnavailableException refused) {
-            return 0;
-        }
+        // Missing D's week (month): any source fills it, Yahoo Finance as fallback, and straight from Yahoo Finance while
+        // Twelve Data's last download left rows from elsewhere. Rows only not from Twelve Data: Twelve Data alone
+        // replaces them, and a download that left them waits a month.
+        if (reaches && (!failing || waiting)) return 0;
+        Fetched fetched = fetch(member.symbol(), kind.interval, kind.bars, kind.bars, waiting ? 0 : creditsLeft, !reaches);
+        if (fetched.twelveData() == null) return fetched.spent();
         boolean still = Boolean.TRUE.equals(longerRows(kind, member.symbol(), window.oldest(), before).get("failing"));
         if (still) {
             log.info("Screener refresh: {} keeps {} rows not from Twelve Data; retried in {} days.", member.symbol(), kind.interval,
@@ -670,7 +714,64 @@ public class PreparedDayJob {
         jdbc.update("insert into screen_member_state (stock_asset_id, " + kind.retryColumn + ") values (?, ?)"
                 + " on conflict (stock_asset_id) do update set " + kind.retryColumn + " = excluded." + kind.retryColumn,
                 member.assetId(), still ? requests.today().plusDays(RETRY_DAYS) : null);
-        return result.source() == MarketDataService.CandleSource.TWELVE_DATA || result.source() == MarketDataService.CandleSource.NONE ? 1 : 0;
+        return fetched.spent();
+    }
+
+    /**
+     * A download and what it cost: {@code result} is the one whose rows were kept, null when no provider was asked;
+     * {@code twelveData} is Twelve Data's, null when it wasn't asked.
+     */
+    record Fetched(MarketDataService.CandleSyncResult result, MarketDataService.CandleSyncResult twelveData, int spent, Stop stop) { }
+
+    /**
+     * One download for the night, from Twelve Data while the night has credits. With {@code fallback}, Yahoo Finance
+     * fills in when Twelve Data can't serve it: the night's credits are used, or it has no data for the stock (decision
+     * of 2026-12-20); {@code yahooBars} may ask it for less, since a whole Twelve Data download that only replaces
+     * other sources' rows has no point there. A used Twelve Data minute waits for the next one: the day's credits are
+     * scarcer than the night's time. A Yahoo Finance that refuses requests stops the slice for a minute.
+     */
+    private Fetched fetch(String symbol, String interval, int bars, int yahooBars, int creditsLeft, boolean fallback) {
+        MarketDataService.CandleSyncResult result = null;
+        int spent = 0;
+        boolean outOfCredits = creditsLeft <= 0;
+        if (!outOfCredits) {
+            try {
+                result = market.refreshForScreens(symbol, interval, bars, false);
+                if (result.source() == MarketDataService.CandleSource.TWELVE_DATA || result.source() == MarketDataService.CandleSource.NONE) spent = 1;
+                if (result.failureMessage() == null) return new Fetched(result, result, spent, Stop.NONE);
+            } catch (MarketDataProviderRequestBudget.BudgetUnavailableException refused) {
+                if (refused.minuteWindow()) return new Fetched(null, null, 0, Stop.NEXT_MINUTE);
+                outOfCredits = true;
+            }
+        }
+        if (!yahooFallback) return new Fetched(result, result, spent, outOfCredits ? Stop.OUT_OF_CREDITS : Stop.NONE);
+        if (!fallback) return new Fetched(result, result, spent, Stop.NONE);
+        MarketDataService.CandleSyncResult fallbackResult = fromYahoo(symbol, interval, yahooBars);
+        return fallbackResult == null ? new Fetched(result, result, spent, Stop.NEXT_MINUTE)
+                : new Fetched(fallbackResult, result, spent, Stop.NONE);
+    }
+
+    /** One paced Yahoo Finance download, or null while Yahoo Finance refuses requests. */
+    private MarketDataService.CandleSyncResult fromYahoo(String symbol, String interval, int bars) {
+        synchronized (yahooPace) {
+            long wait = lastYahooRequest + yahooIntervalNanos - System.nanoTime();
+            if (lastYahooRequest != 0 && wait > 0) {
+                try {
+                    java.util.concurrent.TimeUnit.NANOSECONDS.sleep(wait);
+                } catch (InterruptedException interrupted) {
+                    Thread.currentThread().interrupt();
+                    return null;
+                }
+            }
+            lastYahooRequest = System.nanoTime();
+        }
+        yahooCount.incrementAndGet();
+        try {
+            return market.refreshForScreensFromYahoo(symbol, interval, bars);
+        } catch (YahooFinanceService.ProviderUnavailableException unavailable) {
+            log.warn("Screener refresh: Yahoo Finance refuses requests ({}); the night waits a minute.", unavailable.getMessage());
+            return null;
+        }
     }
 
     /** The newest stored candle of the kind before {@code before}, and whether any from {@code from} on is not from Twelve Data. */
@@ -825,8 +926,9 @@ public class PreparedDayJob {
             }
             int outlooked = outlookCount.getAndSet(0);
             long outlookMillis = outlookNanos.getAndSet(0) / 1_000_000L;
-            log.info("Screener refresh on {}: requests this slice {}{}; outlooks {} in {} ms; {}.", day, spent, outOfCredits ? ", out of credits" : "",
-                    outlooked, outlookMillis, jdbc.queryForList("select universe_id || ' ' || status || ' ' || fresh || '/' || members from screen_prepared_days"
+            int fallbackRequests = yahooCount.getAndSet(0);
+            log.info("Screener refresh on {}: requests this slice {}{}{}; outlooks {} in {} ms; {}.", day, spent, outOfCredits ? ", out of credits" : "",
+                    fallbackRequests > 0 ? " (+" + fallbackRequests + " to Yahoo Finance)" : "", outlooked, outlookMillis, jdbc.queryForList("select universe_id || ' ' || status || ' ' || fresh || '/' || members from screen_prepared_days"
                             + " where universe_id = any (?) and trading_day = ?", String.class, ids, day));
         }
         forgetOld();

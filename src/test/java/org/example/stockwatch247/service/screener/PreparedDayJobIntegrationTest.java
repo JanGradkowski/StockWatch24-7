@@ -103,6 +103,7 @@ class PreparedDayJobIntegrationTest {
         job.configureScreenedLists(false, 300, 100);
         job.configureWeekly(false);
         job.configureMonthly(false);
+        job.configureYahooFallback(true, 0);
     }
 
     @Test
@@ -319,8 +320,8 @@ class PreparedDayJobIntegrationTest {
     }
 
     @Test
-    void aProbeThatCannotReachTwelveDataOpensNoNight() {
-        // Old stored rows say nothing about which day the provider has: without a key or in an outage, nothing opens.
+    void aProbeNeitherProviderReachesOpensNoNight() {
+        // Old stored rows say nothing about which day the providers have: with neither answering, nothing opens.
         jdbc.update("""
                 insert into candles (symbol, time_interval, timestamp, open_price, high_price, low_price, close_price, volume, source, updated_at)
                 values ('AAPL', '1d', ?, 10, 11, 9, 10, 5, 'TWELVE_DATA', current_timestamp), ('MSFT', '1d', ?, 10, 11, 9, 10, 5, 'TWELVE_DATA', current_timestamp)
@@ -466,7 +467,8 @@ class PreparedDayJobIntegrationTest {
 
     @Test
     void creditsRunningOutLeaveTheDayPreparingUntilTheFiveOClockPassEndsItPartial() {
-        // Opening measures once, then the first slice may spend 5.
+        // Without the Yahoo Finance fallback. Opening measures once, then the first slice may spend 5.
+        job.configureYahooFallback(false, 0);
         when(budget.measure()).thenReturn(allowance(5), allowance(5), allowance(0));
 
         job.open(false);
@@ -482,6 +484,90 @@ class PreparedDayJobIntegrationTest {
                 .containsEntry("final_pass", true);
         assertThat(pending()).isZero();
         assertThat(universes.readyIndexDay()).contains(day);
+    }
+
+    @Test
+    void creditsRunningOutHandTheRestOfTheNightToYahooFinance() {
+        // Decision of 2026-12-20. Opening measures once, then the first slice may spend 5.
+        when(budget.measure()).thenReturn(allowance(5), allowance(5), allowance(0));
+        yahooServes();
+        job.configureWeekly(true);
+        job.configureMonthly(false);
+
+        job.open(false);
+        workUntilDone();
+
+        assertThat(dayRow()).containsEntry("status", "READY").containsEntry("fresh", 30).containsEntry("requests_used", 5);
+        assertThat(pending()).isZero();
+        assertThat(universes.readyIndexDay()).contains(day);
+        assertThat(jdbc.queryForObject("""
+                select count(distinct symbol) from candles where time_interval = '1d' and source = 'YAHOO_FINANCE' and symbol <> ?
+                """, Integer.class, PreparedDayJob.BENCHMARK)).as("members Twelve Data's 5 credits didn't cover (2 each with the week)")
+                .isEqualTo(27);
+        // A member without rows got its whole window from Yahoo Finance.
+        String late = jdbc.queryForObject("""
+                select symbol from candles where time_interval = '1d' and source = 'YAHOO_FINANCE' and symbol <> all (?)
+                group by symbol having count(*) = 1200 limit 1
+                """, String.class, (Object) PreparedDayJob.PROBE.toArray(String[]::new));
+        assertThat(facts(late, day)).containsEntry("status", "FRESH");
+        // Weekly candles too: D's week is missing, so Yahoo Finance fills it.
+        assertThat(jdbc.queryForObject("select count(*) from candles where symbol = ? and time_interval = '1wk' and source = 'YAHOO_FINANCE'",
+                Integer.class, late)).isPositive();
+        verify(yahoo, never()).getTimeSeries(anyString(), eq("1d"), eq(PreparedDayJob.DELTA_BARS));
+
+        // The next day without credits: a 30-bar delta from Yahoo Finance, and the Twelve Data rows it overlaps stay.
+        String early = jdbc.queryForObject("""
+                select symbol from candles where time_interval = '1d' and source = 'TWELVE_DATA' and symbol <> all (?) and symbol <> ?
+                group by symbol having count(*) = 1200 limit 1
+                """, String.class, PreparedDayJob.PROBE.toArray(String[]::new), PreparedDayJob.BENCHMARK);
+        assertThat(facts(early, day)).containsEntry("status", "FRESH");
+        LocalDate previous = day;
+        day = day.plusDays(day.getDayOfWeek() == DayOfWeek.FRIDAY ? 3 : 1);
+        allow(0);
+        jdbc.update("update market_data_sync_state set last_success_at = now() - interval '1 day'");
+        assertThat(job.open(false)).isEqualTo(PreparedDayJob.Outcome.OPENED);
+        workUntilDone();
+        assertThat(dayRow()).containsEntry("status", "READY").containsEntry("fresh", 30).containsEntry("requests_used", 0);
+        verify(yahoo).getTimeSeries(eq(early), eq("1d"), eq(PreparedDayJob.DELTA_BARS));
+        assertThat(jdbc.queryForObject("select source from candles where symbol = ? and time_interval = '1d' and timestamp = ?",
+                String.class, early, timestamp(previous))).isEqualTo("TWELVE_DATA");
+        assertThat(jdbc.queryForObject("select source from candles where symbol = ? and time_interval = '1d' and timestamp = ?",
+                String.class, early, timestamp(day))).isEqualTo("YAHOO_FINANCE");
+    }
+
+    @Test
+    void withoutTwelveDataTheWholeNightComesFromYahooFinance() {
+        // No key: the probe, the benchmark and every member come from Yahoo Finance, as fallback data.
+        when(twelveData.getTimeSeries(anyString(), anyString(), anyInt()))
+                .thenThrow(new IllegalStateException("Twelve Data API key is not configured."));
+        yahooServes();
+
+        assertThat(job.open(false)).isEqualTo(PreparedDayJob.Outcome.OPENED);
+        workUntilDone();
+
+        assertThat(dayRow()).containsEntry("status", "READY").containsEntry("fresh", 30);
+        assertThat(universes.readyIndexDay()).contains(day);
+        assertThat(facts("AAPL", day)).containsEntry("status", "FRESH").containsEntry("benchmark_vote_dropped", false);
+        assertThat(jdbc.queryForObject("select count(*) from candles where time_interval = '1d' and source is distinct from 'YAHOO_FINANCE'",
+                Integer.class)).isZero();
+        assertThat(jdbc.queryForObject("select count(*) from candles where symbol = ? and time_interval = '1d'", Integer.class,
+                PreparedDayJob.BENCHMARK)).isGreaterThanOrEqualTo(PreparedDayJob.WINDOW);
+    }
+
+    @Test
+    void aYahooFinanceThatRefusesRequestsMakesTheNightWaitAMinute() {
+        job.configureWeekly(false);
+        job.configureMonthly(false);
+        when(budget.measure()).thenReturn(allowance(5), allowance(5), allowance(0));
+        when(yahoo.getTimeSeries(anyString(), anyString(), anyInt())).thenThrow(YahooFinanceService.ProviderUnavailableException.class);
+
+        job.open(false);
+        int handled = job.work();
+
+        assertThat(handled).isEqualTo(5);
+        assertThat(job.work()).as("the next slice waits for the next minute").isZero();
+        assertThat(pending()).isEqualTo(25);
+        assertThat(dayRow()).containsEntry("status", "PREPARING").containsEntry("fresh", 5);
     }
 
     @Test
@@ -586,6 +672,14 @@ class PreparedDayJobIntegrationTest {
         return dow.stream().filter(symbol -> !PreparedDayJob.PROBE.contains(symbol)).toList().get(index);
     }
 
+    /** Yahoo Finance serves what the Twelve Data stubs would, by its own interval names. */
+    private void yahooServes() {
+        when(yahoo.getTimeSeries(anyString(), anyString(), anyInt())).thenAnswer(call -> switch ((String) call.getArgument(1)) {
+            case "1wk" -> weeks(call.getArgument(0), call.getArgument(2));
+            case "1mo" -> months(call.getArgument(0), call.getArgument(2));
+            default -> bars(call.getArgument(0), call.getArgument(2));
+        });
+    }
     private void allow(int allowed) {
         when(budget.measure()).thenReturn(allowance(allowed));
     }

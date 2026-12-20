@@ -72,6 +72,14 @@ public class TwelveDataService {
         this(restTemplate, objectMapper, stockAssetRepository, null, apiKey, baseUrl);
     }
 
+    /** Decision of 2026-12-20: Yahoo Finance's search when Twelve Data's can't answer. */
+    private YahooFinanceService yahooFinanceService;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void useYahooFinance(YahooFinanceService yahooFinanceService) {
+        this.yahooFinanceService = yahooFinanceService;
+    }
+
     @PostConstruct
     void initializeTickerSearchIndex() {
         refreshTickerSearchIndex();
@@ -271,7 +279,7 @@ public class TwelveDataService {
                     .toUri();
             JsonNode data = query(uri).path("data");
             if (!data.isArray()) {
-                results = builtInMatches;
+                results = mergeSuggestions(builtInMatches, yahooSuggestions(query));
             } else {
                 Map<String, ProviderAssetCandidate> bestByListing = new LinkedHashMap<>();
                 for (JsonNode item : data) {
@@ -293,11 +301,21 @@ public class TwelveDataService {
             }
         } catch (RuntimeException e) {
             log.warn("Twelve Data symbol search unavailable: " + e.getMessage());
-            results = builtInMatches;
+            results = mergeSuggestions(builtInMatches, yahooSuggestions(query));
         }
 
         searchCache.put(query, results, now);
         return results;
+    }
+
+    private List<Map<String, Object>> yahooSuggestions(String query) {
+        if (yahooFinanceService == null) return List.of();
+        try {
+            return yahooFinanceService.searchSymbols(query);
+        } catch (RuntimeException e) {
+            log.warn("Yahoo Finance symbol search unavailable: " + e.getMessage());
+            return List.of();
+        }
     }
 
     public List<Map<String, Object>> searchLocalSymbols(String rawQuery) {
