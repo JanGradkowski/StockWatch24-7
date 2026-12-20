@@ -74,7 +74,7 @@ public class ScreenRunExecutor {
 
     public ScreenRunExecutor(JdbcTemplate jdbc, TransactionTemplate transactions, ScreenUniverses universes, ScreenEvaluator evaluator,
                              ChartIndicatorCatalog catalog, SharedAnalysisStore store, StockAssetRepository assets, ObjectMapper json,
-                             @Value("${screener.enabled:false}") boolean enabled,
+                             @Value("${screener.enabled:true}") boolean enabled,
                              @Value("${screener.background:true}") boolean background,
                              @Value("${screener.threads:2}") int threads) {
         this.jdbc = jdbc;

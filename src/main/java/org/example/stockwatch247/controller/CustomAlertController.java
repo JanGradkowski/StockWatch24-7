@@ -35,7 +35,7 @@ public class CustomAlertController {
     private final tools.jackson.databind.ObjectMapper json;
     private org.example.stockwatch247.service.customalert.CustomAlertTradePlans tradePlans;
     /** Screener plan, PR F: the builder edits a screen's rule ({@code for=screen}) only while the screener is on. */
-    @org.springframework.beans.factory.annotation.Value("${screener.enabled:false}")
+    @org.springframework.beans.factory.annotation.Value("${screener.enabled:true}")
     private boolean screenerEnabled;
     private org.example.stockwatch247.service.screener.ScreenRunService screens;
 

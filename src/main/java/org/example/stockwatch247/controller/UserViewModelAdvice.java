@@ -14,7 +14,7 @@ public class UserViewModelAdvice {
     public UserViewModelAdvice(UserRepository users) { this.users = users; }
     @org.springframework.beans.factory.annotation.Value("${pwa.enabled:true}")
     private boolean pwaEnabled = true;
-    @org.springframework.beans.factory.annotation.Value("${screener.enabled:false}")
+    @org.springframework.beans.factory.annotation.Value("${screener.enabled:true}")
     private boolean screenerEnabled;
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private org.example.stockwatch247.service.channel.ChannelSettingsService alertChannels;
