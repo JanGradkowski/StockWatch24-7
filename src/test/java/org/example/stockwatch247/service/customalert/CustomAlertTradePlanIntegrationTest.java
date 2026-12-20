@@ -67,7 +67,8 @@ class CustomAlertTradePlanIntegrationTest {
     }
 
     private String stock() {
-        String symbol = "ZT" + UUID.randomUUID().toString().replace("-", "").substring(0, 5).toUpperCase();
+        // Eight hex digits: one test makes 50 stocks, and five digits (a million names) collided on CI.
+        String symbol = "ZT" + UUID.randomUUID().toString().replace("-", "").substring(0, 8).toUpperCase();
         jdbc.update("insert into stock_assets (ticker_symbol, company_name, exchange, currency, instrument_type) values (?, ?, 'TEST', 'USD', 'EQUITY')",
                 symbol, symbol + " Inc.");
         return symbol;
