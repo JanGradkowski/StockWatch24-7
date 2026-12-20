@@ -259,19 +259,25 @@ public class SharedAnalysisStore {
     /**
      * Claims the best waiting request (or one whose worker stopped). Once the hour's budget for stocks nobody follows
      * is spent only followed and screened stocks are claimed; screened ones only while their own budget lasts.
+     * <p>
+     * The pick is a materialized CTE so it runs once. As a subquery in UPDATE's FROM list the planner may scan the
+     * table first and rerun the pick for each row; a rerun skips the row this statement just leased, so one claim
+     * leased two requests and left the second untouched until its lease ran out.
      */
     private Optional<Request> claimNext(boolean budgetLeft, boolean screenedBudgetLeft) {
         return db.query("""
+                with next as materialized (
+                    select stock_asset_id, interval from analysis_requests
+                    where (lease_owner is null or lease_until < current_timestamp) and attempts < 3
+                      and (priority = ? or (priority = ? and ?) or (priority not in (?, ?) and ?))
+                    order by priority, requested_at limit 1 for update skip locked)
                 update analysis_requests r set lease_owner = ?, lease_until = ?, attempts = r.attempts + 1
-                from (select stock_asset_id, interval from analysis_requests
-                      where (lease_owner is null or lease_until < current_timestamp) and attempts < 3
-                        and (priority = ? or (priority = ? and ?) or (priority not in (?, ?) and ?))
-                      order by priority, requested_at limit 1 for update skip locked) next
+                from next
                 where r.stock_asset_id = next.stock_asset_id and r.interval = next.interval
                 returning r.stock_asset_id, r.interval, r.priority
                 """, (row, index) -> new Request(row.getLong(1), TimeInterval.valueOf(row.getString(2)), row.getInt(3)),
-                owner, Timestamp.from(Instant.now().plus(LEASE)), FOLLOWED, SCREENED, screenedBudgetLeft, FOLLOWED, SCREENED,
-                budgetLeft).stream().findFirst();
+                FOLLOWED, SCREENED, screenedBudgetLeft, FOLLOWED, SCREENED, budgetLeft,
+                owner, Timestamp.from(Instant.now().plus(LEASE))).stream().findFirst();
     }
 
     private synchronized void newHour() {
