@@ -141,7 +141,7 @@ with the POST.
 |---|---|---|
 | VALUE (prices, indicators, crosses, highs within 500 candles) | Yes | Stored candles only |
 | All-time price | No | The preview downloads monthly candles for it (`CustomAlertPreview.java:140–147`); rejected via `usesAllTimePrice()` (`CustomAlertDefinition.java:256`) |
-| Weekly-timeframe indicator | Only if the newest stored `1wk` candle covers the week of `dataDay` and the weekly rows read pass the source rule (monthly likewise for its month) | R20, N7; index stocks' weekly candles refreshed nightly since 2026-12-19 (§ "Weekly refresh as built") |
+| Weekly-timeframe indicator | Only if the newest stored `1wk` candle covers the week of `dataDay` and the weekly rows read pass the source rule (monthly likewise for its month) | R20, N7; the night's stocks' weekly candles refreshed since 2026-12-19, monthly since 2026-12-20 (§ "Weekly refresh as built") |
 | Comparison symbol | Only if its rows pass the source rule | §2.5 |
 | DIVERGENCE (RSI) | Yes | — |
 | PATTERN candlestick, harmonic | Yes, factory settings, from the store | — |
@@ -1098,9 +1098,13 @@ The user's decision (2026-12-19): the screener can refresh weekly candles for in
   download leaves failing wait 30 days (`screen_member_state.weekly_retry_on`, V117). Stocks only on screened lists are
   left out (the decision named index stocks). Cost: one request per index stock per week (30 on the free plan's Dow,
   about 520 a week for the three indexes, which overlap).
-- **Not built:** monthly candles are not refreshed, so monthly indicators on index screens show as out of date unless
-  something else stored the month; weekly candles of screened-list stocks likewise. Both are one request per stock (a
-  month, or a week) if the user wants them.
+- **Monthly refresh, and screened lists too (2026-12-20).** The user's decision: refresh weekly and monthly candles.
+  The same step now keeps monthly candles current (`screener.refresh.monthly.enabled`, default on): the newest 240
+  months (1 credit) when they don't reach D's month or have rows not from Twelve Data within the window, so once a
+  month, on its first prepared day; rows a download leaves failing wait 30 days (`monthly_retry_on`, V118). Both now
+  cover every stock the night prepares, stocks only on screened watchlists included (no longer index stocks only).
+  Cost: one request per stock a week and one a month (about 520 and 520 for the three indexes, plus the screened
+  lists' stocks, at most 300).
 - **Design critique:** the "last data" date of these rows showed the current daily close, contradicting the reason; it
   now shows the newest weekly or monthly candle. When one reason covers every stock not checked, the rows no longer
   repeat it (the line above the list says it), for every reason.

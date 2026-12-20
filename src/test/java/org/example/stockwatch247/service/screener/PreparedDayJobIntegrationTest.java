@@ -46,14 +46,15 @@ import static org.mockito.Mockito.when;
  * The prepared Dow day (PR C1) on a mocked Twelve Data: the probe finds D; members get one download each (1,200 bars
  * when their window is short or not from Twelve Data) and a facts row; the day closes READY. A window Twelve Data cannot
  * replace becomes SOURCE_PERSISTENT and waits a month; a long-stale member waits a week; credits running out leave the
- * day PREPARING until the 05:00 pass ends it PARTIAL; a used minute stops the slice without waiting; index members'
- * weekly candles are kept current once a week. Slices run in the test's thread, so everything stays in the test's
- * transaction. Weekly candles are off but in their own test, so the other tests count daily requests only.
+ * day PREPARING until the 05:00 pass ends it PARTIAL; a used minute stops the slice without waiting; the night's stocks'
+ * weekly and monthly candles are kept current once a week and once a month. Slices run in the test's thread, so
+ * everything stays in the test's transaction. Weekly and monthly candles are off but in their own tests, so the other
+ * tests count daily requests only.
  */
 @SpringBootTest(properties = {"alerts.schedule.enabled=false", "alerts.email.enabled=false", "custom-alerts.background-enabled=false",
         "insider-activity.schedule-enabled=false", "screener.refresh.enabled=true", "screener.refresh.universes=dow",
         "screener.refresh.cron=-", "screener.refresh.retry-cron=-", "screener.refresh.initial-delay-ms=3600000",
-        "screener.refresh.weekly.enabled=false"})
+        "screener.refresh.weekly.enabled=false", "screener.refresh.monthly.enabled=false"})
 @Transactional
 class PreparedDayJobIntegrationTest {
     @Autowired private PreparedDayJob job;
@@ -73,6 +74,7 @@ class PreparedDayJobIntegrationTest {
     private final Map<String, LocalDate> ends = new HashMap<>();
     private final Map<String, Integer> history = new HashMap<>();
     private final Map<String, Integer> weeklyHistory = new HashMap<>();
+    private final Map<String, Integer> monthlyHistory = new HashMap<>();
     private List<String> dow;
 
     @BeforeEach
@@ -88,8 +90,11 @@ class PreparedDayJobIntegrationTest {
                     """, symbol, call.getArgument(1), call.getArgument(2), call.getArgument(3));
             return assets.findByTickerSymbolIgnoreCase(symbol).orElseThrow();
         });
-        when(twelveData.getTimeSeries(anyString(), anyString(), anyInt())).thenAnswer(call -> "1week".equals(call.getArgument(1))
-                ? weeks(call.getArgument(0), call.getArgument(2)) : bars(call.getArgument(0), call.getArgument(2)));
+        when(twelveData.getTimeSeries(anyString(), anyString(), anyInt())).thenAnswer(call -> switch ((String) call.getArgument(1)) {
+            case "1week" -> weeks(call.getArgument(0), call.getArgument(2));
+            case "1month" -> months(call.getArgument(0), call.getArgument(2));
+            default -> bars(call.getArgument(0), call.getArgument(2));
+        });
     }
 
     @AfterEach
@@ -97,10 +102,11 @@ class PreparedDayJobIntegrationTest {
         ReflectionTestUtils.setField(job, "nextMinute", Instant.EPOCH);
         job.configureScreenedLists(false, 300, 100);
         job.configureWeekly(false);
+        job.configureMonthly(false);
     }
 
     @Test
-    void indexStocksGetTheirWeeklyCandlesOnTheFirstPreparedDayOfEachWeek() {
+    void theNightsStocksGetTheirWeeklyCandlesOnTheFirstPreparedDayOfEachWeek() {
         job.configureWeekly(true);
         day = LocalDate.now(ZoneOffset.UTC).minusDays(14).with(java.time.temporal.TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY));
         // Twelve Data has 50 weeks of this member; its older weekly rows, within the window, are from Yahoo.
@@ -114,17 +120,17 @@ class PreparedDayJobIntegrationTest {
                 insert into candles (symbol, time_interval, timestamp, open_price, high_price, low_price, close_price, volume, source, updated_at)
                 values (?, '1wk', ?, 10, 11, 9, 10, 5, 'YAHOO_FINANCE', current_timestamp)
                 """, yahooWeeks);
-        // A stock only on a screened list: weekly candles are kept for index stocks.
+        // A stock only on a screened list gets its weekly candles too (decision of 2026-12-20).
         jdbc.update("delete from screen_runs");
         screenedList(account(), 1, "SCRW");
         job.configureScreenedLists(true, 300, 100);
 
-        // Monday: every index member gets its newest 260 weeks once.
+        // Monday: every index member, and the screened list's stock, gets its newest 260 weeks once.
         assertThat(job.open(false)).isEqualTo(PreparedDayJob.Outcome.OPENED);
         workUntilDone();
         assertThat(dayRow()).containsEntry("status", "READY").containsEntry("fresh", 30);
-        verify(twelveData, times(30)).getTimeSeries(not(eq(PreparedDayJob.BENCHMARK)), eq("1week"), eq(PreparedDayJob.WEEKLY_BARS));
-        verify(twelveData, never()).getTimeSeries(eq("SCRW"), eq("1week"), anyInt());
+        verify(twelveData, times(31)).getTimeSeries(not(eq(PreparedDayJob.BENCHMARK)), eq("1week"), eq(PreparedDayJob.WEEKLY_BARS));
+        verify(twelveData).getTimeSeries(eq("SCRW"), eq("1week"), eq(PreparedDayJob.WEEKLY_BARS));
         verify(twelveData, never()).getTimeSeries(eq(PreparedDayJob.BENCHMARK), eq("1week"), anyInt());
         assertThat(jdbc.queryForMap("""
                 select count(*) rows, max(timestamp) newest, bool_and(source = 'TWELVE_DATA') twelve_data
@@ -148,10 +154,63 @@ class PreparedDayJobIntegrationTest {
         jdbc.update("update market_data_sync_state set last_success_at = now() - interval '1 day'");
         assertThat(job.open(false)).isEqualTo(PreparedDayJob.Outcome.OPENED);
         workUntilDone();
-        verify(twelveData, times(29)).getTimeSeries(not(eq(PreparedDayJob.BENCHMARK)), eq("1week"), eq(PreparedDayJob.WEEKLY_BARS));
+        verify(twelveData, times(30)).getTimeSeries(not(eq(PreparedDayJob.BENCHMARK)), eq("1week"), eq(PreparedDayJob.WEEKLY_BARS));
         verify(twelveData, never()).getTimeSeries(eq(persistent), eq("1week"), anyInt());
         assertThat(jdbc.queryForObject("select max(timestamp) from candles where symbol = 'AAPL' and time_interval = '1wk'", Long.class))
                 .isEqualTo(timestamp(day));
+    }
+
+    @Test
+    void theNightsStocksGetTheirMonthlyCandlesOnTheFirstPreparedDayOfEachMonth() {
+        job.configureMonthly(true);
+        // A weekday in the middle of last month, the next one, and then one in this month.
+        LocalDate thisMonth = weekday(LocalDate.now(ZoneOffset.UTC).minusDays(7));
+        day = weekday(thisMonth.minusMonths(1).withDayOfMonth(15));
+        // Twelve Data has 30 months of this member; its older monthly rows, within the window, are from Yahoo.
+        String persistent = member(0);
+        monthlyHistory.put(persistent, 30);
+        List<Object[]> yahooMonths = new ArrayList<>();
+        for (int monthsBack = 32; monthsBack <= 50; monthsBack++) {
+            yahooMonths.add(new Object[]{persistent, timestamp(day.withDayOfMonth(1).minusMonths(monthsBack))});
+        }
+        jdbc.batchUpdate("""
+                insert into candles (symbol, time_interval, timestamp, open_price, high_price, low_price, close_price, volume, source, updated_at)
+                values (?, '1mo', ?, 10, 11, 9, 10, 5, 'YAHOO_FINANCE', current_timestamp)
+                """, yahooMonths);
+        jdbc.update("delete from screen_runs");
+        screenedList(account(), 1, "SCRM");
+        job.configureScreenedLists(true, 300, 100);
+
+        // The first prepared day of the month: each index member and the screened list's stock get 240 months once.
+        // (The day can be more than 30 days back, so its day row is already pruned when the night closes.)
+        assertThat(job.open(false)).isEqualTo(PreparedDayJob.Outcome.OPENED);
+        workUntilDone();
+        verify(twelveData, times(31)).getTimeSeries(not(eq(PreparedDayJob.BENCHMARK)), eq("1month"), eq(PreparedDayJob.MONTHLY_BARS));
+        verify(twelveData).getTimeSeries(eq("SCRM"), eq("1month"), eq(PreparedDayJob.MONTHLY_BARS));
+        verify(twelveData, never()).getTimeSeries(anyString(), eq("1week"), anyInt());
+        assertThat(jdbc.queryForMap("""
+                select max(timestamp) newest, bool_and(source = 'TWELVE_DATA') twelve_data
+                from candles where symbol = 'AAPL' and time_interval = '1mo'
+                """)).containsEntry("newest", timestamp(day.withDayOfMonth(1))).containsEntry("twelve_data", true);
+        assertThat(state("AAPL").get("monthly_retry_on")).isNull();
+        assertThat(state(persistent)).containsEntry("monthly_retry_on", today().plusDays(30));
+
+        // The next weekday, same month: the month's candle is stored, so no monthly requests.
+        clearInvocations(twelveData);
+        day = weekday(day.plusDays(3));
+        jdbc.update("update market_data_sync_state set last_success_at = now() - interval '1 day'");
+        assertThat(job.open(false)).isEqualTo(PreparedDayJob.Outcome.OPENED);
+        workUntilDone();
+        verify(twelveData, never()).getTimeSeries(anyString(), eq("1month"), anyInt());
+
+        // A day of the next month: once more, but the member whose Yahoo months Twelve Data cannot replace waits.
+        clearInvocations(twelveData);
+        day = thisMonth;
+        jdbc.update("update market_data_sync_state set last_success_at = now() - interval '1 day'");
+        assertThat(job.open(false)).isEqualTo(PreparedDayJob.Outcome.OPENED);
+        workUntilDone();
+        verify(twelveData, times(30)).getTimeSeries(not(eq(PreparedDayJob.BENCHMARK)), eq("1month"), eq(PreparedDayJob.MONTHLY_BARS));
+        verify(twelveData, never()).getTimeSeries(eq(persistent), eq("1month"), anyInt());
     }
 
     @Test
@@ -453,6 +512,19 @@ class PreparedDayJobIntegrationTest {
             double close = price(symbol, date);
             bars.addFirst(new MarketDataBar(symbol, date.atStartOfDay(ZoneOffset.UTC).toEpochSecond(), close, close + 2, close - 2, close,
                     volume(date) * 5));
+        }
+        return bars;
+    }
+
+    /** Monthly bars dated by the month's first day, as Twelve Data's are stored, up to the month of the symbol's last day. */
+    private List<MarketDataBar> months(String symbol, int size) {
+        LocalDate first = ends.getOrDefault(symbol, day).withDayOfMonth(1);
+        int count = Math.min(size, monthlyHistory.getOrDefault(symbol, Integer.MAX_VALUE));
+        List<MarketDataBar> bars = new ArrayList<>();
+        for (LocalDate date = first; bars.size() < count; date = date.minusMonths(1)) {
+            double close = price(symbol, date);
+            bars.addFirst(new MarketDataBar(symbol, date.atStartOfDay(ZoneOffset.UTC).toEpochSecond(), close, close + 4, close - 4, close,
+                    volume(date) * 20));
         }
         return bars;
     }
