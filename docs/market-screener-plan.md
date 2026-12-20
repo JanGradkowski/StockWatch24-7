@@ -293,7 +293,7 @@ global minute window (`MarketDataProviderRequestBudget.java:99–108`, `TwelveDa
 
 | Rule | Detail |
 |---|---|
-| Own switches | `screener.refresh.enabled` (index members) and `screener.refresh.screened-lists.enabled` (decision 8), both default **false**; separate from `screener.enabled` |
+| Own switches | `screener.refresh.enabled` (index members) and `screener.refresh.screened-lists.enabled` (decision 8), both default **false**; separate from `screener.enabled`. **Since 2026-12-20 both default true** (`SCREENER_REFRESH_ENABLED`, `SCREENER_REFRESH_SCREENED_LISTS_ENABLED`), with `screener.refresh.universes` = `sp500,nasdaq100,dow` and `screener.refresh.reserve` = 600 (`SCREENER_REFRESH_RESERVE`; empty measures it); tests keep them off |
 | Own windows | The `screener()` scope sets BACKGROUND (so interactive windows are skipped, `MarketDataProviderRequestBudget.java:85–96`) and also consumes `TWELVE_DATA_SCREENER` day and minute windows |
 | Measured reserve | `market_data_provider_usage` keeps only the current window (V53: key `(provider, window_kind)`), so P0 adds `market_data_provider_daily_usage` (one upsert per reserved request). Reserve = highest daily global use of the last 7 days minus the screener's own use that day, + 10 % |
 | Override | `screener.refresh.reserve` replaces the measured value, e.g. to run the Dow subset on a database that tracks many stocks |
@@ -380,7 +380,7 @@ No delete path is added (Still open).
 
 | Setting | Result |
 |---|---|
-| Switches off (default) | Watchlist screens work on stored data; SCREENED preparation prepares patterns (CPU only). Index universes appear as disabled options "Not prepared on this server" with one line: "Index screens need the nightly index data, which is off here." No run, no empty results |
+| Switches off (the default until 2026-12-20) | Watchlist screens work on stored data; SCREENED preparation prepares patterns (CPU only). Index universes appear as disabled options "Not prepared on this server" with one line: "Index screens need the nightly index data, which is off here." No run, no empty results |
 | `screener.refresh.enabled=true`, `screener.refresh.universes=dow`, `screener.refresh.reserve` set | The Dow 30 is prepared inside the headroom: 3 probe + 30 a night, + 30 once for the re-download (about 16 minutes the first night at 4/min). S&P 500 and Nasdaq-100 stay "Not prepared on this server". The reserve override is **required** here: refused reservations are not counted, so on the free plan the measured reserve comes out at about the daily limit and leaves no headroom |
 | Since 2026-12-20: `screener.refresh.universes=sp500,nasdaq100,dow` (Yahoo Finance fallback on) | All 518 stocks are prepared every night: Twelve Data while the headroom lasts, Yahoo Finance for the rest (2 s apart: roughly 20 to 40 minutes, more on the first night of a week or month). Their matches are tagged "Fallback data" until Twelve Data's credits reach them |
 
@@ -391,8 +391,8 @@ No delete path is added (Still open).
 | 1 | Move to a paid plan: Grow 55 at least for the refresh; Venture when other people see results commercially. **Since 2026-12-20 optional** (a private client, no commercial launch): with the Yahoo Finance fallback the free plan runs every index; a paid plan only means fewer "Fallback data" tags |
 | 2 | Set `TWELVE_DATA_MINUTE_REQUEST_LIMIT` ≤ 90 % of the plan's credits per minute (49 on Grow 55) and `TWELVE_DATA_DAILY_REQUEST_LIMIT` high (paid plans have no daily cap), e.g. 100,000 |
 | 3 | Raise `market-data.twelve-data.interactive-minute-request-limit` and `interactive-daily-request-limit` (defaults 3 and 250, `MarketDataProviderRequestBudget.java:35–36`; no property line, so set `MARKET_DATA_TWELVE_DATA_INTERACTIVE_MINUTE_REQUEST_LIMIT` and `…_DAILY_…`), e.g. 20/min and 5,000/day, so chart views of index members stop falling back to Yahoo |
-| 4 | `SCREENER_REFRESH_ENABLED=true`, `SCREENER_REFRESH_UNIVERSES=sp500,nasdaq100,dow` |
-| 5 | `SCREENER_REFRESH_SCREENED_LISTS_ENABLED=true`; check `screener.refresh.screened-lists.max-stocks` (default 300) |
+| 4 | `SCREENER_REFRESH_ENABLED=true`, `SCREENER_REFRESH_UNIVERSES=sp500,nasdaq100,dow` (the defaults since 2026-12-20). On a paid plan, set `SCREENER_REFRESH_RESERVE` empty so the reserve is measured |
+| 5 | `SCREENER_REFRESH_SCREENED_LISTS_ENABLED=true` (the default since 2026-12-20); check `screener.refresh.screened-lists.max-stocks` (default 300) |
 | 6 | Nothing else: re-downloads run automatically in the first nights (≤ 518 daily + hourly ones); the page says "Preparing" until READY |
 | 7 | Read the first nights' logs: credits, reserve inputs, fresh and not-checked counts, `SOURCE_PERSISTENT` members, the `^GSPC` result |
 
