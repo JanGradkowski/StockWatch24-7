@@ -149,20 +149,27 @@ class ScreenEvaluatorIntegrationTest {
         Map<String, MemberResult> index = screen(ema, Universe.INDEX, checked, missing, stale, yahooRow, legacyRow, shortHistory);
         Map<String, MemberResult> watchlist = screen(ema, Universe.WATCHLIST, yahooRow, legacyRow);
 
-        assertThat(index.get(checked.getTickerSymbol()).status()).isEqualTo(MemberStatus.CHECKED);
+        assertThat(index.get(checked.getTickerSymbol())).satisfies(result -> {
+            assertThat(result.status()).isEqualTo(MemberStatus.CHECKED);
+            assertThat(result.fallback()).isFalse();
+        });
         assertThat(index.get(missing.getTickerSymbol()).status()).isEqualTo(MemberStatus.MISSING);
         assertThat(index.get(stale.getTickerSymbol())).satisfies(result -> {
             assertThat(result.status()).isEqualTo(MemberStatus.STALE);
             assertThat(result.lastData()).isEqualTo(DAY.minusDays(1));
         });
-        assertThat(index.get(yahooRow.getTickerSymbol())).satisfies(result -> {
-            assertThat(result.status()).isEqualTo(MemberStatus.SOURCE);
-            assertThat(result.details()).containsExactly(DAY.minusDays(7).toString());
-        });
-        // A row stored before sources were recorded: not for index screens, fine on a person's own list.
-        assertThat(index.get(legacyRow.getTickerSymbol()).status()).isEqualTo(MemberStatus.SOURCE);
-        assertThat(watchlist.get(legacyRow.getTickerSymbol()).status()).isEqualTo(MemberStatus.CHECKED);
-        assertThat(watchlist.get(yahooRow.getTickerSymbol()).status()).isEqualTo(MemberStatus.SOURCE);
+        // A Yahoo row is fallback data (decision of 2026-12-20): checked, and the result says so, on either screen.
+        for (Map<String, MemberResult> screen : List.of(index, watchlist)) {
+            assertThat(screen.get(yahooRow.getTickerSymbol())).satisfies(result -> {
+                assertThat(result.status()).isEqualTo(MemberStatus.CHECKED);
+                assertThat(result.fallback()).isTrue();
+            });
+            // A row stored before sources were recorded is read as it is.
+            assertThat(screen.get(legacyRow.getTickerSymbol())).satisfies(result -> {
+                assertThat(result.status()).isEqualTo(MemberStatus.CHECKED);
+                assertThat(result.fallback()).isFalse();
+            });
+        }
         // EMA(200) settles over 600 candles; 150 are stored.
         assertThat(index.get(shortHistory.getTickerSymbol())).satisfies(result -> {
             assertThat(result.status()).isEqualTo(MemberStatus.NEEDS_HISTORY);
@@ -209,10 +216,13 @@ class ScreenEvaluatorIntegrationTest {
             assertThat(result.status()).isEqualTo(MemberStatus.WEEKLY_OUTDATED);
             assertThat(result.lastData()).isNull();
         });
+        // A Yahoo week among those read: checked as fallback data, with the same value.
         assertThat(byWeek.get(yahooWeek.getTickerSymbol())).satisfies(result -> {
-            assertThat(result.status()).isEqualTo(MemberStatus.SOURCE);
-            assertThat(result.details()).containsExactly(yahooWeek.getTickerSymbol() + " 1wk " + threeWeeksBack);
+            assertThat(result.status()).isEqualTo(MemberStatus.CHECKED);
+            assertThat(result.fallback()).isTrue();
+            assertThat(((Number) result.result().conditions().getFirst().facts().get("compare")).doubleValue()).isCloseTo(55.5, within(1e-9));
         });
+        assertThat(byWeek.get(current.getTickerSymbol()).fallback()).isFalse();
         assertThat(byMonth.get(current.getTickerSymbol())).satisfies(result -> {
             assertThat(result.status()).isEqualTo(MemberStatus.CHECKED);
             assertThat(((Number) result.result().conditions().getFirst().facts().get("compare")).doubleValue()).isCloseTo(53.5, within(1e-9));

@@ -20,10 +20,10 @@ of the listed matches, or turn the screen into a custom alert.
 | 3 | Presets = alert template gallery: one shared server-side catalog with a `screenable` flag, read by the builder and the screener |
 | 4 | Twelve Data today is the **free** Basic plan (8 credits/min, 800/day; not for commercial use). Paid plan at launch, business plan if users come. The nightly index refresh ships behind its own switch, off |
 | 5 | All signed-in accounts may use the screener (same accepted risk as the rest of the app). Results only for the account that ran them; nothing public; no allowlist |
-| 6 | Yahoo rows are skipped: record each candle's source from now on; index screens read only Twelve Data rows (one-time re-download on the paid plan); a member with Yahoo rows in its window is "not checked"; legacy rows of unknown source stay usable in the user's own watchlists |
+| 6 | ~~Yahoo rows are skipped~~ **Changed 2026-12-20** (private client, not a commercial launch): Yahoo rows count as fallback data. Each candle's source is still recorded; screens of indexes and watchlists read every row and check the stock, and a match with Yahoo rows among those read is tagged "Fallback data". The night still re-downloads from Twelve Data to replace them (a whole window at most monthly). Legacy rows of unknown source are read as they are |
 | 7 | Match cap 100: at most 100 matches listed (two pages of 50); the rest counted ("214 more: narrow the rule") |
 | 8 | Screened watchlists get a nightly refresh on the paid plan: members of lists screened in the last 7 days, within a capped share, own switch (off on the free plan), never touching the alert checks' reserve. Patterns for fresh members are prepared without credits either way |
-| 9 | Elliott hourly candles follow the Yahoo rule too: an Elliott condition is "not checked" when the hourly candles behind the count include Yahoo rows |
+| 9 | Elliott hourly candles follow the Yahoo rule too. **Since 2026-12-20:** Yahoo hourly rows behind the count are fallback data like any other (the match is tagged), not "not checked" |
 
 Engineering default (not asked): the sort is fixed when a run starts. Clicking another column re-sorts the same result
 set through `POST /api/screens/runs/{id}/sort`: a new run on the same set that never recomputes (counts toward the 200,
@@ -141,11 +141,11 @@ with the POST.
 |---|---|---|
 | VALUE (prices, indicators, crosses, highs within 500 candles) | Yes | Stored candles only |
 | All-time price | No | The preview downloads monthly candles for it (`CustomAlertPreview.java:140–147`); rejected via `usesAllTimePrice()` (`CustomAlertDefinition.java:256`) |
-| Weekly-timeframe indicator | Only if the newest stored `1wk` candle covers the week of `dataDay` and the weekly rows read pass the source rule (monthly likewise for its month) | R20, N7; the night's stocks' weekly candles refreshed since 2026-12-19, monthly since 2026-12-20 (§ "Weekly refresh as built") |
-| Comparison symbol | Only if its rows pass the source rule | §2.5 |
+| Weekly-timeframe indicator | Only if the newest stored `1wk` candle covers the week of `dataDay` (monthly likewise for its month); Yahoo rows among those read tag the match as fallback data | R20, N7; the night's stocks' weekly candles refreshed since 2026-12-19, monthly since 2026-12-20 (§ "Weekly refresh as built") |
+| Comparison symbol | Yes; Yahoo rows among those read tag the match as fallback data | §2.5 |
 | DIVERGENCE (RSI) | Yes | — |
 | PATTERN candlestick, harmonic | Yes, factory settings, from the store | — |
-| PATTERN Elliott | Yes, factory settings, from the store; not checked when the stored hourly rows behind the key (`CustomAlertFactsLoader.java:674–677`) fail the source rule (decision 9) | The nightly snapshot reads stored hourly rows only; without any, the count validates on the daily series (`ElliottAlertInputs.java:55–91`) |
+| PATTERN Elliott | Yes, factory settings, from the store; Yahoo hourly rows behind the key (`CustomAlertFactsLoader.java:674–677`) tag the match as fallback data (decision 9, changed 2026-12-20) | The nightly snapshot reads stored hourly rows only; without any, the count validates on the daily series (`ElliottAlertInputs.java:55–91`) |
 | OUTLOOK | From a READY index day (PR C) | Factory profile (§1.6) |
 | INSIDER / CONGRESS | No | Filings exist only for subscribed stocks; rejected via `usesActivity()` (261) |
 | Screen interval | Daily only | — |
@@ -325,14 +325,23 @@ global minute window (`MarketDataProviderRequestBudget.java:99–108`, `TwelveDa
 
 | Screen | `TWELVE_DATA` | NULL (legacy) | `YAHOO_FINANCE` |
 |---|---|---|---|
-| Index | Yes | No (until re-downloaded) | No |
-| Watchlist | Yes | Yes | No |
+| Index | Yes | Yes (since 2026-12-20; before: no) | Fallback data, tagged (since 2026-12-20; before: no) |
+| Watchlist | Yes | Yes | Fallback data, tagged (since 2026-12-20; before: no) |
+
+**Since 2026-12-20** (decision 6 changed): no row makes a stock "not checked" any more. `ScreenEvaluator` sets
+`MemberResult.fallback` when any row read (the member's window, other symbols and timeframes, Elliott's hourly rows)
+is from Yahoo Finance; the match row stores `"fallback": true` and the page tags it "Fallback data" ("Dane
+zapasowe"), with "Some candles behind this result come from the backup data source." as its tooltip. `SOURCE` stays
+in the status list for runs stored before then. The `^GSPC` vote needs only the day's row; Yahoo rows count.
 
 **Re-download** (nightly job, paid plan): a member whose window fails the rule gets one Twelve-Data-only download of
 **1,200 bars** (1 credit). The 1,000 cap in `syncCandles` (`MarketDataService.java:344`) is lifted for this path only.
 Index members with stored hourly rows that fail the rule get one hourly download the same way (1 credit, up to 5,000
 bars). If the window still fails afterwards (a Yahoo date Twelve Data does not return, or old Yahoo history beyond
 Twelve Data's reach), the member becomes `SOURCE_PERSISTENT` with the failing dates, is retried monthly, and is logged.
+Since 2026-12-20 such a member is FRESH all the same (screens read its Yahoo rows as fallback data) and stays in the
+nightly queue: the monthly retry is its next whole download (`whole_download_on`), not a month out of the queue
+(V119 put the members already waiting back in).
 No delete path is added (Still open).
 
 ### 2.6 Member status
@@ -341,7 +350,7 @@ No delete path is added (Still open).
 |---|---|---|
 | FRESH | §1.7; window passes the source rule | Checked |
 | STALE | Newest candle before the cut is older than `dataDay` | "Last data: 11 Dec"; after 3 sessions "No new data since 11 Dec; it may have left the index or changed ticker" |
-| SOURCE / SOURCE_PERSISTENT | Window fails the source rule | "Data source not available for screens" |
+| SOURCE / SOURCE_PERSISTENT | Window fails the source rule. Not given since 2026-12-20 (fallback data is checked); kept for older runs | "Data source not available for screens" |
 | NEEDS_HISTORY | Fewer candles than the rule's warm-up | "Needs 200 candles" |
 | PREPARING | Newest completed candle on `dataDay`, pattern snapshot missing, SCREENED request queued | "Preparing patterns" |
 | NOT_PREPARED | Snapshot or outlook missing for `dataDay`, not queueable; or the member is ahead of `dataDay` (pattern rules) | "Not prepared for screens yet" / "Has newer data than this screen's day" |
@@ -497,7 +506,7 @@ from the next night.
 
 **Dead tickers**
 - A member STALE for more than 10 sessions is retried weekly (R18).
-- A member still SOURCE after a 1,200-bar download becomes `SOURCE_PERSISTENT` and is retried in 30 days.
+- A member still SOURCE after a 1,200-bar download becomes `SOURCE_PERSISTENT` and is retried in 30 days. (Until 2026-12-20; since then it is FRESH with fallback rows and stays in the queue, §2.5.)
 
 **Development subset on the free plan:** `SCREENER_REFRESH_ENABLED=true`, `SCREENER_REFRESH_UNIVERSES=dow`,
 `SCREENER_REFRESH_RESERVE=600`.
