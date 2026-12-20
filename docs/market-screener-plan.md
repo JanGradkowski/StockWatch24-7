@@ -384,8 +384,11 @@ caps: `screener.max-universe-stocks` 600 and `screener.refresh.screened-lists.ma
 
 ### 2.10 Index membership
 
-Snapshots dated 2026-09-15 (`market/watchlist-indexes.json`): S&P 500 503, Nasdaq-100 102, Dow 30; 518 distinct. The page
-shows "Members as of 15 Sep 2026"; `screen_universe_members` is rebuilt from the JSON at startup.
+Snapshots dated 2026-12-20 (`market/watchlist-indexes.json`): S&P 500 503, Nasdaq-100 101, Dow 30; 518 distinct. The
+first quarterly update (2026-12-20) read the three Wikipedia lists named in the file: S&P 500 +9/−9, Nasdaq-100 +MRNA
+−KHC −WBD, Dow unchanged; six exchange transfers. Changes taking effect at December's rebalance (21 Dec) were not on
+the pages yet: the next update picks them up. The page shows the date ("Members as of 20 Dec 2026");
+`screen_universe_members` is rebuilt from the JSON at startup.
 
 ### 2.11 Watchlist data (N2, decision 8)
 
