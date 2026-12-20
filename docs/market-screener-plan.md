@@ -1073,6 +1073,11 @@ rule travels between the two pages, as the assistant's and the screen's drafts a
 - **Weekly universes:** not built in G; the user approved them on 2026-12-19, see "Weekly refresh as built".
 - **Design critique:** sparklines aligned down the column. Still open from B2: the "Why it matched" chip repeats a
   one-condition rule on every row.
+- **"Why it matched" readings (2026-12-20):** closed the item above. Each chip shows what the stock measured: a price
+  against a line as its distance ("10.4% above SMA (200): 608.6"; the price is in the Close column), an indicator as its
+  value (and the line it was compared with), a top or bottom as how far from it, a pattern by name and day, a divergence
+  as its two readings, and the day when the reading came from an earlier candle of the window. The rule's wording is
+  the chip's tooltip; negated conditions keep the rule. "N of M conditions met" shows only when some were not met.
 
 #### Weekly refresh as built (2026-12-19)
 

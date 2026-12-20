@@ -338,6 +338,53 @@ test('a finished run lists its matches with the sort state, chips, followed tag 
   dom.window.close();
 });
 
+test('"Why it matched" shows what each stock measured, with the rule in the tooltip', async () => {
+  const day = iso => Date.parse(`${iso}T21:00:00Z`) / 1000;
+  const base = doneRun();
+  const engulfing = { pattern: 'BULLISH_ENGULFING', type: 'BULLISH_ENGULFING', detectedAt: day('2026-12-11'), confirmedAt: day('2026-12-14') };
+  const run = doneRun({ rows: [
+    // Read on the run's day: the value alone (a constant 30 is not repeated); the pattern by name and day.
+    { ...base.rows[0], conditions: [{ id: 'c1', passed: true, facts: { value: 27.44, at: day('2026-12-14') } }, { id: 'c2', passed: true, facts: engulfing }] },
+    // Read earlier in the window: the day is named. No facts (an older result set): the rule, as before.
+    { ...base.rows[1], conditionsMet: 1, totalConditions: 2,
+      conditions: [{ id: 'c1', passed: true, facts: { value: 29.1, at: day('2026-12-11') } }, { id: 'c2', passed: false }] }
+  ] });
+  const { dom, window, document } = load({ routes: { 'POST /api/screens/runs': () => ({ status: 200, body: run }) } });
+  await ready(window);
+  document.querySelector('[data-sc-run]').click();
+  await settle(window, 5);
+  const [first, second] = document.querySelectorAll('.sc-table tbody tr');
+  const chips = row => [...row.querySelectorAll('.sc-why .ca-chip-text')];
+  assert.deepEqual(chips(first).map(chip => chip.textContent), ['RSI (14) 27.44', 'Bullish engulfing · Dec 14']);
+  assert.match(chips(first)[0].title, /^RSI \(14\) .*30[\s\S]*\nRSI \(14\) 27\.44$/, 'the tooltip keeps the rule, then the reading');
+  assert.ok(!first.querySelector('.sc-met'), 'every condition met needs no "2 of 2"');
+  assert.deepEqual(chips(second).map(chip => chip.textContent), ['RSI (14) 29.1 · on Dec 11']);
+  assert.equal(second.querySelector('.sc-met').textContent, '1 of 2 conditions met');
+  dom.window.close();
+});
+
+test('a price against a line says how far apart they are, since the Close column has the price', async () => {
+  const definition = { version: 1, match: 'ALL', groups: [{ id: 'g1', match: 'ALL', conditions: [{ id: 'c1', negate: false, kind: 'VALUE',
+    subject: { kind: 'PRICE', field: 'CLOSE' }, operator: 'ABOVE',
+    compare: { kind: 'INDICATOR', type: 'SMA', parameters: { period: 200 }, output: 'value' }, window: { mode: 'LATEST' } }] }] };
+  const base = doneRun();
+  const at = Date.parse('2026-12-14T21:00:00Z') / 1000;
+  const run = doneRun({ definition, presetId: null, rows: [
+    { ...base.rows[0], conditionsMet: 1, totalConditions: 1, conditions: [{ id: 'c1', passed: true, facts: { value: 671.65, compare: 608.6, at } }] },
+    // Under the line: the same words, below.
+    { ...base.rows[1], conditionsMet: 1, totalConditions: 1, conditions: [{ id: 'c1', passed: true, facts: { value: 90, compare: 100, at } }] }
+  ] });
+  run.definition.groups[0].conditions = [definition.groups[0].conditions[0]];
+  const { dom, window, document } = load({ routes: { 'POST /api/screens/runs': () => ({ status: 200, body: run }) } });
+  await ready(window);
+  document.querySelector('[data-sc-run]').click();
+  await settle(window, 5);
+  const [first, second] = document.querySelectorAll('.sc-table tbody tr');
+  assert.equal(first.querySelector('.sc-why .ca-chip-text').textContent, '10.4% above SMA (200): 608.6');
+  assert.equal(second.querySelector('.sc-why .ca-chip-text').textContent, '10.0% below SMA (200): 100');
+  dom.window.close();
+});
+
 test('rules of latest values have no Signal column; the Signal heading sorts the newest signals first', async () => {
   const latest = { version: 1, match: 'ALL', groups: [{ id: 'g1', match: 'ALL', conditions: [
     { id: 'c1', kind: 'VALUE', subject: { kind: 'PRICE', field: 'CLOSE' }, operator: 'ABOVE', compare: { kind: 'VALUE', value: 100 }, window: { mode: 'LATEST' } }] }] };

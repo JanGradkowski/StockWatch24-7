@@ -1227,19 +1227,78 @@
     });
   }
 
-  /** Why a stock matched: the passed conditions as chips, at most two, then "+N". */
+  /**
+   * Why a stock matched: the passed conditions as chips, at most two, then "+N". A chip says what this stock measured
+   * ("10.4% above SMA (200): 608.6", "Bullish engulfing · Dec 4"), so rows of one rule don't all repeat it; the rule's
+   * wording stays in the chip's tooltip. "2 of 3 conditions met" shows only when some were not met.
+   */
   function whyChips(row, definition) {
-    const passed = new Set((row.conditions || []).filter(condition => condition.passed).map(condition => condition.id));
-    const conditions = (definition?.groups || []).flatMap(group => group.conditions || []).filter(condition => passed.has(condition.id));
+    const facts = new Map((row.conditions || []).filter(condition => condition.passed).map(condition => [condition.id, condition.facts]));
+    const conditions = (definition?.groups || []).flatMap(group => group.conditions || []).filter(condition => facts.has(condition.id));
     const box = el('div', 'ca-rule-chips sc-why');
-    conditions.slice(0, 2).forEach(condition => box.append(text.chip(condition, text.describe(condition, state.definitions))));
+    conditions.slice(0, 2).forEach(condition => {
+      const rule = text.describe(condition, state.definitions);
+      const readout = measured(condition, facts.get(condition.id));
+      const chip = text.chip(condition, readout || rule);
+      if (readout) chip.querySelector('.ca-chip-text').title = `${rule}\n${readout}`;
+      box.append(chip);
+    });
     if (conditions.length > 2) {
       const more = el('span', 'ca-more', i18n.t('ca.moreConditions', conditions.length - 2));
       more.title = conditions.slice(2).map(condition => text.describe(condition, state.definitions)).join('\n');
       box.append(more);
     }
-    if (row.totalConditions > 1) box.append(el('span', 'sc-met', i18n.t('ca.preview.conditionsMet', row.conditionsMet, row.totalConditions)));
+    if (row.totalConditions > 1 && row.conditionsMet < row.totalConditions) {
+      box.append(el('span', 'sc-met', i18n.t('ca.preview.conditionsMet', row.conditionsMet, row.totalConditions)));
+    }
     return box;
+  }
+
+  /** The day of a candle (epoch seconds) as "Dec 4", and as the run's ISO day to compare with. */
+  const candleDay = seconds => i18n.date(new Date(seconds * 1000), { day: 'numeric', month: 'short', timeZone: 'UTC' });
+  const isoDay = seconds => new Date(seconds * 1000).toISOString().slice(0, 10);
+  const finiteNumber = value => value != null && Number.isFinite(Number(value));
+
+  /**
+   * What a passed condition measured on this stock, or null to show the rule: a value against what it was compared
+   * with, how far from a top or bottom, a change, a pattern and its day, or a divergence's two indicator readings. A
+   * negated condition keeps the rule ("NOT RSI 27.40" would read wrong).
+   */
+  function measured(condition, facts) {
+    if (!facts || condition.negate || facts.unavailable) return null;
+    const definitions = state.definitions;
+    let readout = null;
+    if (condition.kind === 'VALUE' && finiteNumber(facts.value)) {
+      const subject = text.operandLabel(condition.subject, definitions);
+      const op = condition.operator;
+      if ((op === 'DOWN_FROM_HIGH' || op === 'UP_FROM_LOW') && finiteNumber(facts.change) && finiteNumber(facts.extreme)) {
+        readout = `${subject} ${i18n.t(op === 'DOWN_FROM_HIGH' ? 'ca.evidence.belowHigh' : 'ca.evidence.aboveLow',
+          text.number(Math.abs(Number(facts.change))), text.number(facts.extreme))}`;
+      } else if ((op === 'CHANGE_ABOVE' || op === 'CHANGE_BELOW') && finiteNumber(facts.change)) {
+        readout = `${subject} ${text.signed(facts.change)}`;
+      } else if (condition.subject?.kind === 'PRICE' && condition.compare && condition.compare.kind !== 'VALUE'
+          && finiteNumber(facts.compare) && Number(facts.compare) !== 0) {
+        // The price is in the Close column already: say how far it is from the line ("10.4% above SMA (200): 608.6").
+        const distance = (Number(facts.value) - Number(facts.compare)) / Math.abs(Number(facts.compare)) * 100;
+        readout = i18n.t(distance >= 0 ? 'screener.why.aboveLine' : 'screener.why.belowLine', i18n.number(Math.abs(distance), 1),
+          text.operandLabel(condition.compare, definitions), text.number(facts.compare));
+      } else {
+        readout = `${subject} ${text.number(facts.value)}`;
+        // A constant needs no repeating ("RSI (14) 27.40", not "… · 30"); a line it was compared with does.
+        if (finiteNumber(facts.compare) && condition.compare && condition.compare.kind !== 'VALUE') {
+          readout += ` · ${text.operandLabel(condition.compare, definitions)} ${text.number(facts.compare)}`;
+        }
+      }
+      if (facts.at && state.run?.dataDay && isoDay(facts.at) !== state.run.dataDay) readout += ` · ${i18n.t('ca.evidence.on', candleDay(facts.at))}`;
+    } else if (condition.kind === 'PATTERN' && facts.pattern && facts.type) {
+      const at = facts.confirmedAt || facts.detectedAt;
+      readout = [text.patternName(condition.family, facts.type), at ? candleDay(at) : null].filter(Boolean).join(' · ');
+    } else if (condition.kind === 'DIVERGENCE' && finiteNumber(facts.first?.rsi) && finiteNumber(facts.second?.rsi)) {
+      const indicator = condition.indicator || { kind: 'INDICATOR', type: 'RSI', parameters: {}, output: 'value' };
+      const reading = value => text.number(Math.round(Number(value) * 10) / 10);
+      readout = `${text.operandLabel(indicator, definitions)} ${reading(facts.first.rsi)} → ${reading(facts.second.rsi)}`;
+    }
+    return readout;
   }
 
   async function resort(sort) {
