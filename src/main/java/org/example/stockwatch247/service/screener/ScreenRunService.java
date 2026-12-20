@@ -79,7 +79,7 @@ public class ScreenRunService {
     public ScreenRunService(JdbcTemplate jdbc, ScreenUniverses universes, ChartIndicatorCatalog catalog, ScreenPresets presets,
                             SavedScreenService saved, TrackedInstrumentGuard tracked, ScreenRunExecutor executor, ObjectMapper json,
                             ObjectProvider<BuildProperties> build,
-                            @Value("${screener.enabled:false}") boolean enabled,
+                            @Value("${screener.enabled:true}") boolean enabled,
                             @Value("${screener.computed-runs-per-day:30}") int computedPerDay,
                             @Value("${screener.runs-per-day:200}") int runsPerDay,
                             @Value("${screener.max-computed-runs-per-day:2000}") int maxComputedPerDay,

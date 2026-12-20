@@ -1,7 +1,8 @@
 # Market screener: plan
 
-Status: Final plan, after two full review rounds and a targeted third; not built. Base: `main` at e708dcc (2026-12-15).
-Next migration: V112.
+Status: built and merged (#113, #115–#128, #130, #132; 2026-12-19) and on for every signed-in account since 2026-12-20.
+Index screens wait for the paid Twelve Data plan (§2.8). Planned after two full review rounds and a targeted third;
+base `main` at e708dcc (2026-12-15).
 
 A signed-in user picks a **universe** (one of their watchlists, later a US index) and a **filter** (a preset, a quick
 filter, or a screenable custom alert rule). They see the stocks that match on the close of one named trading day. At
@@ -1274,7 +1275,7 @@ Only US indexes; screened-list refresh fetches US members only. Watchlist member
 
 Twelve Data: individual plans are "One person, for their own use"; outputs that still show prices count as its data;
 derived signals shown outside the company need Venture or Enterprise; the free tier is not for commercial use. Decision
-5 accepts this for all signed-in accounts until the business plan. `screener.enabled` stays the release switch. The
+5 accepts this for all signed-in accounts until the business plan. `screener.enabled` stays the release switch (on by default since 2026-12-20). The
 "what changed today" email would send results out of the app: it needs a licence decision before it is built.
 
 ---

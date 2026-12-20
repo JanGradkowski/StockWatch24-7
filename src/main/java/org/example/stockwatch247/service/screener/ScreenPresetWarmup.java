@@ -34,7 +34,7 @@ public class ScreenPresetWarmup {
 
     public ScreenPresetWarmup(ScreenUniverses universes, ScreenPresets presets, ScreenRunService runs, ScreenRunExecutor executor,
                               ChartIndicatorCatalog catalog,
-                              @Value("${screener.enabled:false}") boolean screenerEnabled,
+                              @Value("${screener.enabled:true}") boolean screenerEnabled,
                               @Value("${screener.warmup.enabled:true}") boolean warmupEnabled) {
         this.universes = universes;
         this.presets = presets;
