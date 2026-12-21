@@ -2,6 +2,9 @@
    Loaded on every app page (the stock page picker, Home and the custom-alert pages reuse the shared
    pieces: .wl-dialog, .wl-field, .wl-check, .wl-actions, .wl-muted and .wl-status). Colours, type and
    spacing come from tokens.css. */
+/* No rule here ends in an :is(...) list: Chrome can't file such a rule under a class or tag, so it tries it on every
+   element at each style recalculation (src/test/js/css-selector-cost.test.cjs checks this). Where a list mixed
+   specificities, an `html` or extra `:root` in front, or `:where(tag)`, keeps the specificity it gave each selector. */
 
 /* ------------------------------------------------------------------ shared pieces */
 
@@ -20,7 +23,8 @@
 .wl-check input { accent-color: var(--accent-color); width: 18px; height: 18px; flex: none; }
 /* In the watchlist dialogs, typed text is regular weight and checkboxes use the action colour. */
 :is(.wl-modal, .wl-picker) .wl-field { gap: 6px; }
-:is(.wl-modal, .wl-picker) .wl-field :is(input, textarea, select) { box-sizing: border-box; font-weight: 400; }
+:is(.wl-modal, .wl-picker) .wl-field input, :is(.wl-modal, .wl-picker) .wl-field textarea,
+:is(.wl-modal, .wl-picker) .wl-field select { box-sizing: border-box; font-weight: 400; }
 :is(.wl-modal, .wl-picker) .wl-check input { margin: 0; accent-color: var(--primary-color); }
 .wl-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-top: 16px; }
 .wl-actions button, .wl-actions a { padding: 9px 14px; font-size: var(--fs-md); }
@@ -189,7 +193,7 @@
 .wl-stat-email .wl-stat-value { font-family: var(--font-sans); }
 .wl-stat-email.is-on .wl-stat-value { color: var(--primary-strong); }
 .wl-stat-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
-:root[data-theme] .ui-refresh .wl-stat-actions :is(.btn-secondary) { min-height: 32px; padding: 0 12px; font-size: var(--fs-sm); }
+:root[data-theme] .ui-refresh .wl-stat-actions .btn-secondary { min-height: 32px; padding: 0 12px; font-size: var(--fs-sm); }
 
 :root[data-theme] .ui-refresh .wl-panel { padding: 20px; border: 1px solid var(--glass-border); border-radius: 12px; background: var(--surface); }
 .wl-panel-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px 16px; margin-bottom: 14px; }
@@ -212,7 +216,7 @@
 }
 .wl-bulk-count { color: var(--text-color); font-size: var(--fs-md); font-weight: 650; }
 .wl-bulk-buttons { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
-:root[data-theme] .ui-refresh .wl-bulk-buttons :is(.btn-secondary) { min-height: 32px; padding: 0 12px; font-size: var(--fs-sm); background: var(--surface); }
+:root[data-theme] .ui-refresh .wl-bulk-buttons .btn-secondary { min-height: 32px; padding: 0 12px; font-size: var(--fs-sm); background: var(--surface); }
 .wl-bulk-buttons [aria-disabled="true"] { opacity: .45; pointer-events: none; }
 .wl-table-status { padding: 8px 0; }
 
@@ -343,7 +347,7 @@ a.wl-unread-badge.has-unread:hover { filter: brightness(1.08); }
     }
     .wl-company, .wl-instrument-meta { display: block; }
     .wl-instrument-meta::before { content: none; }
-    .wl-table :is(.wl-outlook-cell, .wl-following-cell)::before {
+    .wl-table .wl-outlook-cell::before, .wl-table .wl-following-cell::before {
         content: attr(data-label); display: block; margin-bottom: 4px; color: var(--muted-text); font-size: var(--fs-xs); font-weight: 500;
     }
     .wl-price-layout { justify-content: flex-start; gap: 16px; }
@@ -604,7 +608,8 @@ a.wl-unread-badge.has-unread:hover { filter: brightness(1.08); }
 .wl-signal-name .wl-dir { font-size: var(--fs-xs); }
 .wl-disallowed-note { display: none; color: var(--muted-text); font-size: var(--fs-xs); font-weight: 500; }
 .wl-settings-table tr.is-disallowed .wl-disallowed-note { display: block; }
-.wl-settings-table tr.is-disallowed :is(.wl-signal-name, td, .wl-row-toggle) { opacity: .5; }
+.wl-settings-table tr.is-disallowed .wl-signal-name, :root .wl-settings-table tr.is-disallowed :where(td),
+.wl-settings-table tr.is-disallowed .wl-row-toggle { opacity: .5; }
 :root[data-theme] .wl-row-toggle {
     flex: none; min-height: 26px; padding: 0 6px; border: 0; border-radius: 6px; background: transparent; color: var(--muted-text);
     font: inherit; font-size: var(--fs-xs); font-weight: 500; white-space: nowrap; cursor: pointer;

@@ -4,6 +4,9 @@
  * what signals have of their own: filters that are links, the types and source menus, signal and status cells, day
  * groups, and a compact card for each row on phones.
  */
+/* No rule here ends in an :is(...) list: Chrome can't file such a rule under a class or tag, so it tries it on every
+   element at each style recalculation (src/test/js/css-selector-cost.test.cjs checks this). Where a list mixed
+   specificities, an `html` or extra `:root` in front, or `:where(tag)`, keeps the specificity it gave each selector. */
 
 /* Header: the lead and its guide link on one line. */
 .sa-page .ca-alert-meta { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 12px; max-width: 90ch; }
@@ -41,7 +44,8 @@
     list-style: none; cursor: pointer; }
 .sa-page .sa-types > summary::-webkit-details-marker { display: none; }
 .sa-page .sa-types > summary .ca-icon { width: 14px; height: 14px; }
-.sa-page :is(.sa-types > summary:hover, .sa-types[open] > summary) { background: var(--surface-raised); color: var(--text-color); }
+.sa-page .sa-types > summary:hover,
+.sa-page .sa-types[open] > summary { background: var(--surface-raised); color: var(--text-color); }
 .sa-page .sa-types > summary.is-filtered { border-color: var(--primary-color); color: var(--text-color); }
 .sa-page .sa-types > summary:focus-visible { outline: 2px solid var(--primary-color); outline-offset: 2px; }
 .sa-types-panel { min-width: 18rem; padding: var(--space-3) var(--space-4); }
@@ -167,7 +171,8 @@
     .sa-table .ca-trigger-row td.ca-col-fired { grid-area: fired; justify-self: end; font-size: var(--fs-sm); }
     .sa-table .ca-trigger-row td.sa-col-status { grid-area: status; width: auto; }
     .sa-table .ca-trigger-row td.sa-col-outcome { grid-area: outcome; justify-self: end; width: auto; max-width: 58vw; padding: 0; text-align: right; }
-    .sa-table .ca-trigger-row :is(td.sa-col-score, td.ca-col-company, td.ca-col-open, td.sa-col-amount) { display: none; }
+    .sa-table .ca-trigger-row td.sa-col-score, .sa-table .ca-trigger-row td.ca-col-company,
+.sa-table .ca-trigger-row td.ca-col-open, .sa-table .ca-trigger-row td.sa-col-amount { display: none; }
     .sa-table .sa-name { white-space: normal; }
     .sa-table .sa-kind { white-space: normal; }
     .sa-table .sa-also { white-space: normal; }
@@ -308,7 +313,8 @@
 .sa-kind-line .sa-kind { flex: 0 1 auto; min-width: 0; margin-top: 0; }
 .sa-kind-line .sa-filing-link { flex: none; margin-top: 0; }
 .sa-by-company .sa-company { display: none; }
-.sa-activity-table td.ca-col-fired :is(.sa-traded, .ca-cell-note span) { white-space: nowrap; }
+html .sa-activity-table td.ca-col-fired .sa-traded,
+.sa-activity-table td.ca-col-fired .ca-cell-note span { white-space: nowrap; }
 
 /* The (i) beside a column title, and its note. */
 .sa-th-help { display: inline-flex; align-items: center; gap: 2px; }
@@ -335,7 +341,8 @@
     .sa-table:not(.sa-activity-table) .sa-col-status { width: 150px; }
     .sa-table:not(.sa-activity-table) .sa-col-outcome { width: 160px; }
     .sa-table:not(.sa-activity-table) .sa-status-time { display: block; margin-top: 2px; color: var(--text-soft); font-size: var(--fs-sm); font-weight: 400; }
-    .sa-table:not(.sa-activity-table) :is(.sa-name:not(.sa-name-link), .sa-name-link > span) { display: -webkit-box; overflow: hidden; white-space: normal;
+    .sa-table:not(.sa-activity-table) .sa-name:not(.sa-name-link),
+:root .sa-table:not(.sa-activity-table) .sa-name-link > :where(span) { display: -webkit-box; overflow: hidden; white-space: normal;
         -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
     .sa-table:not(.sa-activity-table) .sa-kind { white-space: normal; }
 }
@@ -378,10 +385,15 @@
 }
 @media (max-width: 900px) {
     .sa-return-hint { display: flex; align-items: center; gap: 2px; margin: 0 0 var(--space-3); color: var(--text-soft); font-size: var(--fs-sm); }
-    /* With nothing to mark as read and no other button, Ask sits beside the title instead of on a line of its own. */
+    /* With nothing to mark as read and no other button, Ask sits beside the title instead of on a line of its own.
+       A header has at most one read-all button: either none or a hidden one, and no link. No :not() inside the :has()
+       arguments (Chrome would then recheck :has() on every insertion); the repeated attribute and :where() keep the
+       specificity of the earlier :not(:has([data-notifications-read-all]:not([hidden]), ...)). */
     .sa-page .ca-alert-header { position: relative; }
-    .sa-page .ca-alert-header:not(:has([data-notifications-read-all]:not([hidden]), .ca-alert-actions > a)) .ca-alert-actions { position: absolute; top: 0; right: 0; width: auto; }
-    .sa-page .ca-alert-header:not(:has([data-notifications-read-all]:not([hidden]), .ca-alert-actions > a)) h1 { padding-right: 48px; }
+    .sa-page .ca-alert-header:not(:has([data-notifications-read-all][data-notifications-read-all], .ca-alert-actions > a)) .ca-alert-actions,
+    .sa-page .ca-alert-header:has([data-notifications-read-all][hidden]):where(:not(:has(.ca-alert-actions > a))) .ca-alert-actions { position: absolute; top: 0; right: 0; width: auto; }
+    .sa-page .ca-alert-header:not(:has([data-notifications-read-all][data-notifications-read-all], .ca-alert-actions > a)) h1,
+    .sa-page .ca-alert-header:has([data-notifications-read-all][hidden]):where(:not(:has(.ca-alert-actions > a))) h1 { padding-right: 48px; }
 }
 
 /* ------------------------------------------------------------------ design critique */
@@ -415,7 +427,8 @@
     .sa-activity-table .ca-trigger-row td.ca-col-fired .ca-cell-note { color: var(--text-soft); }
 
     /* Text links standing on their own get a finger-sized hit area without moving anything. */
-    .sa-page :is(.sa-guide-toggle, .sa-results-foot .ca-link-button, .sa-kind-line .sa-filing-link) { display: inline-block; padding-block: 10px; margin-block: -10px; }
+    :root .sa-page .sa-guide-toggle, .sa-page .sa-results-foot .ca-link-button,
+.sa-page .sa-kind-line .sa-filing-link { display: inline-block; padding-block: 10px; margin-block: -10px; }
     .sa-return-hint .sa-help-button { width: 36px; height: 36px; margin: -6px -6px -6px 0; }
 }
 
@@ -470,14 +483,15 @@
 @media (min-width: 1101px) and (max-width: 1280px) {
     .sa-table:not(.sa-activity-table) .sa-col-outcome { width: 280px; }
     /* The signal column is narrower here, so a long name takes two lines instead of being cut short. */
-    .sa-table:not(.sa-activity-table) :is(.sa-name:not(.sa-name-link), .sa-name-link > span) { display: -webkit-box; overflow: hidden; white-space: normal;
+    .sa-table:not(.sa-activity-table) .sa-name:not(.sa-name-link),
+:root .sa-table:not(.sa-activity-table) .sa-name-link > :where(span) { display: -webkit-box; overflow: hidden; white-space: normal;
         text-wrap: pretty; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
     .sa-table:not(.sa-activity-table) .sa-kind { white-space: normal; text-wrap: pretty; }
 }
 @media (min-width: 901px) and (max-width: 1100px) {
     .sa-table:not(.sa-activity-table) .sa-col-outcome { width: 260px; }
     /* A two-line signal name doesn't leave one word on its second line. */
-    .sa-table:not(.sa-activity-table) :is(.sa-name, .sa-kind) { text-wrap: pretty; }
+    .sa-table:not(.sa-activity-table) .sa-name, .sa-table:not(.sa-activity-table) .sa-kind { text-wrap: pretty; }
 }
 @media (max-width: 900px) {
     /* Phones: a result with a note ("Projection · Wave V awaiting entry") gets its own line under the status, read

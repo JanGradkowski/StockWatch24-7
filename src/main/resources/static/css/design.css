@@ -1,61 +1,95 @@
 /* Shared visual system. Loaded after legacy component styles; tokens come from tokens.css. */
+/* No rule here ends in an :is(...) list: Chrome can't file such a rule under a class or tag, so it tries it on every
+   element at each style recalculation (src/test/js/css-selector-cost.test.cjs checks this). Where a list mixed
+   specificities, an `html` or extra `:root` in front, or `:where(tag)`, keeps the specificity it gave each selector. */
 /* One flat background for every page, signed in or not: no grid texture, vignette or colour glows. */
 :root[data-theme] body { background: var(--bg-color); color: var(--text-color); }
 :root[data-theme] body::before,
 :root[data-theme] body::after { display: none; }
 :root[data-theme] body:has(.app-sidebar) { overflow-x: clip; }
-:root[data-theme] :is(main, section, article, form, fieldset, nav) { min-width: 0; }
-:root[data-theme] :is(input, select, textarea, button) { font-family: var(--font-sans); }
-:root[data-theme] :is(button, a, input, select, summary):focus-visible { outline: 2px solid var(--primary-color); outline-offset: 3px; }
-:root[data-theme] :is(button, input, select, textarea) { font-size: var(--fs-md); }
-:root[data-theme] :is(p, small, label, th, td) { overflow-wrap: break-word; }
-:root[data-theme] :is(.panel-meta, .subtitle, .welcome-subtitle, .settings-muted, .form-hint,
-    .technical-outlook-freshness, .signal-report-subtitle, .signal-report-heading > p,
-    .signal-report-copy > p, .chart-panel-meta, .chart-legend-note, .chart-reference-legend) {
+:root[data-theme] main, :root[data-theme] section, :root[data-theme] article, :root[data-theme] form,
+:root[data-theme] fieldset, :root[data-theme] nav { min-width: 0; }
+:root[data-theme] input, :root[data-theme] select, :root[data-theme] textarea,
+:root[data-theme] button { font-family: var(--font-sans); }
+:root[data-theme] button:focus-visible, :root[data-theme] a:focus-visible, :root[data-theme] input:focus-visible,
+:root[data-theme] select:focus-visible,
+:root[data-theme] summary:focus-visible { outline: 2px solid var(--primary-color); outline-offset: 3px; }
+:root[data-theme] button, :root[data-theme] input, :root[data-theme] select,
+:root[data-theme] textarea { font-size: var(--fs-md); }
+:root[data-theme] p, :root[data-theme] small, :root[data-theme] label, :root[data-theme] th,
+:root[data-theme] td { overflow-wrap: break-word; }
+html:root[data-theme] .panel-meta, html:root[data-theme] .subtitle, html:root[data-theme] .welcome-subtitle,
+html:root[data-theme] .settings-muted, html:root[data-theme] .form-hint,
+html:root[data-theme] .technical-outlook-freshness, html:root[data-theme] .signal-report-subtitle,
+:root[data-theme] .signal-report-heading > p, :root[data-theme] .signal-report-copy > p,
+html:root[data-theme] .chart-panel-meta, html:root[data-theme] .chart-legend-note,
+html:root[data-theme] .chart-reference-legend {
     color: var(--muted-text); font-size: var(--fs-sm); line-height: 1.6;
 }
-:root[data-theme] :is(.eyebrow, .panel-kicker, .signal-report-eyebrow, .signal-section-kicker,
-    .toolbar-label, .technical-outlook-control-label, .settings-sidebar-label, .app-sidebar-caption) {
+:root[data-theme] .eyebrow, :root[data-theme] .panel-kicker, :root[data-theme] .signal-report-eyebrow,
+:root[data-theme] .signal-section-kicker, :root[data-theme] .toolbar-label,
+:root[data-theme] .technical-outlook-control-label, :root[data-theme] .settings-sidebar-label,
+:root[data-theme] .app-sidebar-caption {
     color: var(--muted-text); font-size: var(--fs-xs); font-weight: 600; letter-spacing: .04em;
 }
-:root[data-theme] :is(.panel-title, .chart-panel-title, .settings-card h2, .signal-section-heading h2,
-    .signal-chart-card h2, .technical-outlook-panel h2) { font-size: var(--fs-lg); font-weight: 650; letter-spacing: -.02em; }
-:root[data-theme] :is(.welcome-text, .settings-header h1, .signal-archive-header h1, .signal-report-header h1) {
+html:root[data-theme] .panel-title, html:root[data-theme] .chart-panel-title, :root[data-theme] .settings-card h2,
+:root[data-theme] .signal-section-heading h2, :root[data-theme] .signal-chart-card h2,
+:root[data-theme] .technical-outlook-panel h2 { font-size: var(--fs-lg); font-weight: 650; letter-spacing: -.02em; }
+html:root[data-theme] .welcome-text, :root[data-theme] .settings-header h1, :root[data-theme] .signal-archive-header h1,
+:root[data-theme] .signal-report-header h1 {
     font-size: clamp(1.6rem, 2.5vw, 2rem); font-weight: 650; line-height: 1.2; letter-spacing: -.035em;
 }
-:root[data-theme] :is(.dashboard-container, .stock-page, .signal-detail-page, .signal-archive-page,
-    .technical-outlook-page, .virtual-trade-page) { padding-bottom: 3rem; }
-:root[data-theme] :is(.glass-panel, .metric-card, .history-board-shell, .signal-archive-shell,
-    .signal-score-card, .signal-snapshot-card, .signal-lifecycle-section, .signal-evidence-section,
-    .signal-method-note, .settings-card, .signal-chart-card, .technical-outlook-controlbar,
-    .technical-outlook-summary, .technical-outlook-indicator-card, .technical-outlook-category,
-    .technical-outlook-verdict, .price-header, .chart-toolbar, .chart-wrapper, .demo-portfolio,
-    .outlook-indicator-chart-card, .virtual-trade-summary, .virtual-trade-comparison,
-    .about-definition-grid article, .about-function-grid article) {
+:root[data-theme] .dashboard-container, :root[data-theme] .stock-page, :root[data-theme] .signal-detail-page,
+:root[data-theme] .signal-archive-page, :root[data-theme] .technical-outlook-page,
+:root[data-theme] .virtual-trade-page { padding-bottom: 3rem; }
+html:root[data-theme] .glass-panel, html:root[data-theme] .metric-card, html:root[data-theme] .history-board-shell,
+html:root[data-theme] .signal-archive-shell, html:root[data-theme] .signal-score-card,
+html:root[data-theme] .signal-snapshot-card, html:root[data-theme] .signal-lifecycle-section,
+html:root[data-theme] .signal-evidence-section, html:root[data-theme] .signal-method-note,
+html:root[data-theme] .settings-card, html:root[data-theme] .signal-chart-card,
+html:root[data-theme] .technical-outlook-controlbar, html:root[data-theme] .technical-outlook-summary,
+html:root[data-theme] .technical-outlook-indicator-card, html:root[data-theme] .technical-outlook-category,
+html:root[data-theme] .technical-outlook-verdict, html:root[data-theme] .price-header,
+html:root[data-theme] .chart-toolbar, html:root[data-theme] .chart-wrapper, html:root[data-theme] .demo-portfolio,
+html:root[data-theme] .outlook-indicator-chart-card, html:root[data-theme] .virtual-trade-summary,
+html:root[data-theme] .virtual-trade-comparison, :root[data-theme] .about-definition-grid article,
+:root[data-theme] .about-function-grid article {
     background: var(--surface); border-color: var(--glass-border); border-radius: 14px;
     box-shadow: var(--shadow-sm); backdrop-filter: none;
 }
-:root[data-theme] :is(.glass-panel, .metric-card, .signal-archive-shell, .settings-card)::before { display: none; }
-:root[data-theme] :is(.metric-card, .latest-signal-row, .signal-archive-row):hover { transform: none; }
-:root[data-theme] :is(.btn-primary, .btn-secondary, .btn-accent, .danger-button, .danger-outline-button) {
+:root[data-theme] .glass-panel::before, :root[data-theme] .metric-card::before,
+:root[data-theme] .signal-archive-shell::before, :root[data-theme] .settings-card::before { display: none; }
+:root[data-theme] .metric-card:hover, :root[data-theme] .latest-signal-row:hover,
+:root[data-theme] .signal-archive-row:hover { transform: none; }
+:root[data-theme] .btn-primary, :root[data-theme] .btn-secondary, :root[data-theme] .btn-accent,
+:root[data-theme] .danger-button, :root[data-theme] .danger-outline-button {
     min-height: 40px; padding: .625rem 1rem; border-radius: 8px; font-size: var(--fs-md);
     font-weight: 600; letter-spacing: 0; box-shadow: none; transform: none;
 }
-:root[data-theme] :is(.btn-primary, .btn-secondary) { background: var(--surface); border: 1px solid var(--glass-border); color: var(--text-color); }
-:root[data-theme] :is(.btn-primary, .btn-secondary):hover { background: var(--surface-raised); border-color: var(--muted-text); }
+:root[data-theme] .btn-primary,
+:root[data-theme] .btn-secondary { background: var(--surface); border: 1px solid var(--glass-border); color: var(--text-color); }
+:root[data-theme] .btn-primary:hover,
+:root[data-theme] .btn-secondary:hover { background: var(--surface-raised); border-color: var(--muted-text); }
 :root[data-theme] .btn-accent { background: var(--primary-color); border-color: var(--primary-color); color: #101506; }
 :root[data-theme="light"] .btn-accent { color: #fff; }
 :root[data-theme] .btn-accent:hover { filter: brightness(1.08); }
 :root[data-theme] .danger-button { background: var(--danger); border-color: var(--danger); color: #fff; }
 :root[data-theme="dark"] .danger-button { color: #260911; }
 :root[data-theme] .danger-outline-button { color: var(--danger); background: transparent; border-color: var(--glass-border); }
-:root[data-theme] :is(.btn-primary, .btn-secondary, .btn-accent)::before { display: none; }
-:root[data-theme] :is(input:not([type="checkbox"]):not([type="radio"]):not([type="color"]):not([type="range"]), select, textarea) {
+:root[data-theme] .btn-primary::before, :root[data-theme] .btn-secondary::before,
+:root[data-theme] .btn-accent::before { display: none; }
+/* select and textarea never carry a type: the same :not() chain keeps the specificity the :is() list gave them. */
+:root[data-theme] input:not([type="checkbox"]):not([type="radio"]):not([type="color"]):not([type="range"]),
+:root[data-theme] select:not([type="checkbox"]):not([type="radio"]):not([type="color"]):not([type="range"]),
+:root[data-theme] textarea:not([type="checkbox"]):not([type="radio"]):not([type="color"]):not([type="range"]) {
     min-height: 42px; border-radius: 8px; border-color: var(--glass-border); background: var(--surface-soft); color: var(--text-color);
 }
-:root[data-theme] :is(input, textarea)::placeholder { color: var(--muted-text); opacity: .8; }
-:root[data-theme] :is(.positive, .portfolio-positive, .buy) { --state-color: var(--accent-color); }
-:root[data-theme] :is(.negative, .portfolio-negative, .sell) { --state-color: var(--danger); }
+:root[data-theme] input::placeholder,
+:root[data-theme] textarea::placeholder { color: var(--muted-text); opacity: .8; }
+:root[data-theme] .positive, :root[data-theme] .portfolio-positive,
+:root[data-theme] .buy { --state-color: var(--accent-color); }
+:root[data-theme] .negative, :root[data-theme] .portfolio-negative,
+:root[data-theme] .sell { --state-color: var(--danger); }
 
 /* Navigation and page hierarchy. */
 :root[data-theme] .app-sidebar { background: var(--surface-soft); box-shadow: none; }
@@ -98,42 +132,60 @@
 :root[data-theme] .dashboard-sidebar-metrics .metric-card { min-height: 108px; padding: 1rem; }
 :root[data-theme] .metric-label { font-size: var(--fs-xs); color: var(--muted-text); }
 :root[data-theme] .metric-card p { font-size: var(--fs-xs); }
-:root[data-theme] :is(.metric-note, .dashboard-chip, .company-rule-label, .signal-read-pill,
-    .signal-selection-count, .signal-select-all-control, .instrument-type-badge,
-    .chart-control-menu-section-label, .fibonacci-drawing-status, .settings-number,
-    .about-section-number, .signal-archive-group-heading span, .signal-archive-total span,
-    .chart-resize-handle small, .signup-appearance-fieldset small) { font-size: var(--fs-xs); }
-:root[data-theme] :is(.alert-list-head, .scoring-confluence-values label, .scoring-confluence-heading span,
-    .scoring-weight-row, .signal-breadcrumb, .about-pipeline li > span) { font-size: var(--fs-xs); }
+html:root[data-theme] .metric-note, html:root[data-theme] .dashboard-chip, html:root[data-theme] .company-rule-label,
+html:root[data-theme] .signal-read-pill, html:root[data-theme] .signal-selection-count,
+html:root[data-theme] .signal-select-all-control, html:root[data-theme] .instrument-type-badge,
+html:root[data-theme] .chart-control-menu-section-label, html:root[data-theme] .fibonacci-drawing-status,
+html:root[data-theme] .settings-number, html:root[data-theme] .about-section-number,
+:root[data-theme] .signal-archive-group-heading span, :root[data-theme] .signal-archive-total span,
+:root[data-theme] .chart-resize-handle small,
+:root[data-theme] .signup-appearance-fieldset small { font-size: var(--fs-xs); }
+html:root[data-theme] body .alert-list-head, html:root[data-theme] .scoring-confluence-values label,
+html:root[data-theme] .scoring-confluence-heading span, html:root[data-theme] body .scoring-weight-row,
+html:root[data-theme] body .signal-breadcrumb, :root[data-theme] .about-pipeline li > span { font-size: var(--fs-xs); }
 :root[data-theme] .dashboard-chip.method { color: var(--violet); background: color-mix(in srgb, var(--violet) 8%, var(--surface)); }
 
 /* Readable data rows, with one dominant identity and quieter metadata. */
-:root[data-theme] :is(.latest-signal-head, .signal-archive-head, .activity-signal-archive-head, .virtual-trade-archive-head) {
+:root[data-theme] .latest-signal-head, :root[data-theme] .signal-archive-head,
+:root[data-theme] .activity-signal-archive-head, :root[data-theme] .virtual-trade-archive-head {
     color: var(--muted-text); font-size: var(--fs-xs); letter-spacing: 0; text-transform: none; font-weight: 600;
 }
-:root[data-theme] :is(.latest-signal-row, .signal-archive-row, .activity-signal-archive-row, .virtual-trade-archive-row) {
+:root[data-theme] .latest-signal-row, :root[data-theme] .signal-archive-row,
+:root[data-theme] .activity-signal-archive-row, :root[data-theme] .virtual-trade-archive-row {
     background: var(--surface); border-color: var(--glass-border); border-radius: 10px; padding: 1rem .875rem; box-shadow: none;
 }
-:root[data-theme] :is(.latest-signal-row, .signal-archive-row, .activity-signal-archive-row, .virtual-trade-archive-row):hover {
+:root[data-theme] .latest-signal-row:hover, :root[data-theme] .signal-archive-row:hover,
+:root[data-theme] .activity-signal-archive-row:hover, :root[data-theme] .virtual-trade-archive-row:hover {
     background: var(--surface-soft); border-color: color-mix(in srgb, var(--muted-text) 55%, var(--glass-border));
 }
-:root[data-theme] :is(.latest-signal-type > strong, .latest-company > strong, .signal-archive-company > strong,
-    .signal-archive-pattern > strong, .activity-archive-company > strong) { font-size: var(--fs-md); font-weight: 650; }
-:root[data-theme] :is(.latest-company span, .latest-signal-date span, .signal-archive-company span,
-    .signal-archive-date span, .signal-archive-result span, .activity-archive-secondary, .activity-archive-transaction span,
-    .latest-horizon span, .signal-archive-sort-form label > span) { font-size: var(--fs-xs); line-height: 1.5; color: var(--muted-text); letter-spacing: 0; text-transform: none; }
-:root[data-theme] :is(.latest-family-tag, .latest-direction-tag, .latest-interval, .signal-lifecycle-pill,
-    .signal-archive-interval, .signal-archive-direction) { font-size: var(--fs-xs); font-weight: 600; letter-spacing: 0; }
-:root[data-theme] :is(.latest-family-tag, .latest-interval) { border: 0; background: var(--surface-raised); color: var(--text-soft); }
-:root[data-theme] :is(.latest-confidence, .signal-archive-confidence) { box-shadow: none; }
+:root[data-theme] .latest-signal-type > strong, :root[data-theme] .latest-company > strong,
+:root[data-theme] .signal-archive-company > strong, :root[data-theme] .signal-archive-pattern > strong,
+:root[data-theme] .activity-archive-company > strong { font-size: var(--fs-md); font-weight: 650; }
+html:root[data-theme] .latest-company span, html:root[data-theme] .latest-signal-date span,
+html:root[data-theme] .signal-archive-company span, html:root[data-theme] .signal-archive-date span,
+html:root[data-theme] .signal-archive-result span, html:root[data-theme] body .activity-archive-secondary,
+html:root[data-theme] .activity-archive-transaction span, html:root[data-theme] .latest-horizon span,
+:root[data-theme] .signal-archive-sort-form label > span { font-size: var(--fs-xs); line-height: 1.5; color: var(--muted-text); letter-spacing: 0; text-transform: none; }
+:root[data-theme] .latest-family-tag, :root[data-theme] .latest-direction-tag, :root[data-theme] .latest-interval,
+:root[data-theme] .signal-lifecycle-pill, :root[data-theme] .signal-archive-interval,
+:root[data-theme] .signal-archive-direction { font-size: var(--fs-xs); font-weight: 600; letter-spacing: 0; }
+:root[data-theme] .latest-family-tag,
+:root[data-theme] .latest-interval { border: 0; background: var(--surface-raised); color: var(--text-soft); }
+:root[data-theme] .latest-confidence, :root[data-theme] .signal-archive-confidence { box-shadow: none; }
 :root[data-theme="light"] .latest-confidence strong { color: #06664e; }
 :root[data-theme] :is(.activity-signal-archive-row, .signal-archive-row).is-read { opacity: 1; }
-:root[data-theme] :is(.ticker-notification-actor, .activity-archive-transaction) > :is(strong, span) { font-size: var(--fs-xs); }
-:root[data-theme] :is(.congressional-delivery-status, .activity-archive-open, .latest-signal-date time) { font-size: var(--fs-xs); }
+:root[data-theme] :is(.ticker-notification-actor, .activity-archive-transaction) > strong,
+:root[data-theme] :is(.ticker-notification-actor, .activity-archive-transaction) > span { font-size: var(--fs-xs); }
+html:root[data-theme] .congressional-delivery-status, html:root[data-theme] .activity-archive-open,
+:root[data-theme] .latest-signal-date time { font-size: var(--fs-xs); }
 :root[data-theme] .instrument-type-badge { color: var(--violet); border-color: color-mix(in srgb, var(--violet) 30%, var(--glass-border)); background: color-mix(in srgb, var(--violet) 6%, var(--surface)); }
-:root[data-theme] :is(.latest-confidence strong, .signal-archive-confidence strong) { font-size: var(--fs-lg); }
-:root[data-theme] :is(.latest-confidence span, .signal-archive-confidence span) { font-size: var(--fs-xs); }
-:root[data-theme] :is(.latest-confidence, .signal-archive-confidence, .signal-archive-result, .portfolio-value, .portfolio-period, .portfolio-ranking, .live-price) { font-variant-numeric: tabular-nums; }
+:root[data-theme] .latest-confidence strong,
+:root[data-theme] .signal-archive-confidence strong { font-size: var(--fs-lg); }
+:root[data-theme] .latest-confidence span,
+:root[data-theme] .signal-archive-confidence span { font-size: var(--fs-xs); }
+:root[data-theme] .latest-confidence, :root[data-theme] .signal-archive-confidence,
+:root[data-theme] .signal-archive-result, :root[data-theme] .portfolio-value, :root[data-theme] .portfolio-period,
+:root[data-theme] .portfolio-ranking, :root[data-theme] .live-price { font-variant-numeric: tabular-nums; }
 :root[data-theme] .archive-column-sort { min-height: 36px; align-items: center; gap: .375rem; }
 :root[data-theme] .archive-column-sort:is(.is-asc, .is-desc) { color: var(--text-color); font-weight: 700; }
 :root[data-theme] .archive-state-filter label { border-radius: 8px; font-size: var(--fs-sm); }
@@ -141,11 +193,13 @@
 :root[data-theme] :is(.signal-archive-row, .latest-signal-row) > * { min-width: 0; }
 :root[data-theme] .archive-desktop-sort { display: none; }
 :root[data-theme] .signal-archive-sort-form.archive-sort-only { display: none; }
-:root[data-theme] :is(.activity-signal-archive-head, .activity-signal-archive-row) { grid-template-columns: minmax(0,1.05fr) minmax(0,.8fr) minmax(0,1fr) minmax(0,.85fr) minmax(0,1.1fr) minmax(0,.9fr) 60px minmax(0,.7fr); gap: .625rem; }
+:root[data-theme] .activity-signal-archive-head,
+:root[data-theme] .activity-signal-archive-row { grid-template-columns: minmax(0,1.05fr) minmax(0,.8fr) minmax(0,1fr) minmax(0,.85fr) minmax(0,1.1fr) minmax(0,.9fr) 60px minmax(0,.7fr); gap: .625rem; }
 :root[data-theme] .activity-signal-archive-row > * { min-width: 0; }
 :root[data-theme] .activity-archive-links { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: .375rem .5rem; }
 :root[data-theme] .activity-archive-links .congressional-delivery-status { width: 100%; }
-:root[data-theme] .activity-archive-transaction :is(span, strong) { white-space: normal; overflow-wrap: anywhere; }
+:root[data-theme] .activity-archive-transaction span,
+:root[data-theme] .activity-archive-transaction strong { white-space: normal; overflow-wrap: anywhere; }
 :root[data-theme] .latest-signal-grid { grid-template-columns: minmax(145px,1.25fr) minmax(90px,.8fr) 55px minmax(105px,.85fr) 85px 65px 16px; gap: .65rem; }
 :root[data-theme] .latest-signal-grid > :nth-child(5) { display: none; }
 :root[data-theme] .latest-signal-grid > :nth-child(2) { order: -1; }
@@ -154,7 +208,9 @@
 /* Charts and reports. */
 
 :root[data-theme] .price-header .price-header-demo-trading { background: none;  box-shadow: none; }
-:root[data-theme] .price-header .price-header-demo-trading :is(h2, p, .stock-workspace-action-kicker) { display: none; }
+:root:root[data-theme] .price-header .price-header-demo-trading :where(h2),
+:root:root[data-theme] .price-header .price-header-demo-trading :where(p),
+:root[data-theme] .price-header .price-header-demo-trading .stock-workspace-action-kicker { display: none; }
 :root[data-theme] .quote-label { font-size: var(--fs-xs); color: var(--muted-text); }
 :root[data-theme] .ticker-name { font-weight: 650;  letter-spacing: -.03em; }
 
@@ -172,13 +228,16 @@
 :root[data-theme] .chart-wrapper { border-radius: 12px; }
 :root[data-theme] .chart-panel-head { padding: 1rem 1.25rem; }
 :root[data-theme] .chart-control-menu-panel { background: var(--surface); border-color: var(--glass-border); box-shadow: var(--shadow-lg); max-height: 65vh; overflow-y: auto; }
-:root[data-theme] :is(.chart-legend-option, .chart-legend-actions button) { font-size: var(--fs-xs); min-height: 36px; }
+html:root[data-theme] .chart-legend-option,
+:root[data-theme] .chart-legend-actions button { font-size: var(--fs-xs); min-height: 36px; }
 :root[data-theme] .chart-legend-option { background: var(--surface-soft); }
 /* Each option holds one checkbox (chart-legend.js). Not ":has(input:not(:checked))": a :not() inside :has() makes Chrome
    recheck :has() state for every element added anywhere on the page. Same specificity. */
 :root[data-theme] .chart-legend-option:not(:has(input:checked)) { background: transparent; opacity: 1; color: var(--muted-text); }
-:root[data-theme] :is(.signal-chart-cache-badge, .signal-chart-legend > span, .signal-trade-plan-grid span, .signal-trade-plan-grid small) { font-size: var(--fs-xs); }
-:root[data-theme] :is(.signal-view-tab strong, .technical-outlook-tab strong) { font-size: var(--fs-md); }
+html:root[data-theme] .signal-chart-cache-badge, :root[data-theme] .signal-chart-legend > span,
+:root[data-theme] .signal-trade-plan-grid span,
+:root[data-theme] .signal-trade-plan-grid small { font-size: var(--fs-xs); }
+:root[data-theme] .signal-view-tab strong, :root[data-theme] .technical-outlook-tab strong { font-size: var(--fs-md); }
 :root[data-theme] .signal-view-tab small { font-size: var(--fs-xs); color: var(--muted-text); }
 :root[data-theme] .signal-view-tabs { grid-template-columns: repeat(3,minmax(0,1fr)); background: var(--surface); border-color: var(--glass-border); box-shadow: none; gap: .375rem; }
 :root[data-theme] .signal-view-tabs.signal-four-view-tabs { grid-template-columns: repeat(4,minmax(0,1fr)); }
@@ -188,14 +247,19 @@
 :root[data-theme] .signal-view-tabs:has(> .signal-view-tab:nth-child(2):last-child) { grid-template-columns: repeat(2,minmax(0,1fr)); }
 :root[data-theme] .signal-view-tab { min-width: 0; max-width: 100%; background: transparent; border-color: transparent; box-shadow: none; }
 :root[data-theme] .signal-view-tab.active { background: color-mix(in srgb, var(--primary-color) 7%, var(--surface)); border-color: var(--glass-border-bright); box-shadow: none; }
-:root[data-theme] :is(.signal-evidence-section, .signal-lifecycle-section, .signal-method-note) { padding: 1.25rem; }
-:root[data-theme] :is(.signal-method-note p, .settings-card p, .about-section p) { font-size: var(--fs-md); line-height: 1.65; }
-:root[data-theme] :is(.signal-report-id, .signal-report-tag, .signal-confidence-pill,
-    .signal-score-thresholds span, .signal-snapshot-item > span, .signal-lifecycle-grid > div > span,
-    .signal-detail-interval-button small, .signal-chart-trend-band span, .signal-pattern-callout-label,
-    .signal-trade-plan-heading p, .signal-trade-plan-summary, .signal-lifecycle-note,
-    .signal-lifecycle-delivery, .signal-chart-unavailable p, .signal-archive-group-label span) { font-size: var(--fs-xs); line-height: 1.5; }
-:root[data-theme] :is(.signal-method-note p, .about-section-heading p) { max-width: 75ch; }
+:root[data-theme] .signal-evidence-section, :root[data-theme] .signal-lifecycle-section,
+:root[data-theme] .signal-method-note { padding: 1.25rem; }
+:root[data-theme] .signal-method-note p, :root[data-theme] .settings-card p,
+:root[data-theme] .about-section p { font-size: var(--fs-md); line-height: 1.65; }
+html:root[data-theme] body .signal-report-id, html:root[data-theme] body .signal-report-tag,
+html:root[data-theme] body .signal-confidence-pill, html:root[data-theme] .signal-score-thresholds span,
+html:root[data-theme] .signal-snapshot-item > span, :root[data-theme] .signal-lifecycle-grid > div > span,
+html:root[data-theme] .signal-detail-interval-button small, html:root[data-theme] .signal-chart-trend-band span,
+html:root[data-theme] body .signal-pattern-callout-label, html:root[data-theme] .signal-trade-plan-heading p,
+html:root[data-theme] body .signal-trade-plan-summary, html:root[data-theme] body .signal-lifecycle-note,
+html:root[data-theme] body .signal-lifecycle-delivery, html:root[data-theme] .signal-chart-unavailable p,
+html:root[data-theme] .signal-archive-group-label span { font-size: var(--fs-xs); line-height: 1.5; }
+:root[data-theme] .signal-method-note p, :root[data-theme] .about-section-heading p { max-width: 75ch; }
 :root[data-theme] .signal-report-header { margin-block: 1.25rem; }
 :root[data-theme] .signal-section-heading { margin-bottom: 1rem; }
 /* Full-screen loading uses the existing workspace readiness and timeout lifecycle. */
@@ -228,7 +292,8 @@
 }
 :root[data-theme="light"] .stock-loader-market { box-shadow: 0 24px 64px rgb(24 34 48 / 7%); }
 :root[data-theme] .stock-loader-chart-grid line { stroke: var(--glass-border); stroke-dasharray: 3 7; }
-:root[data-theme] .stock-loader-candles :is(rect, line) { animation: none; opacity: .7; }
+:root[data-theme] .stock-loader-candles rect,
+:root[data-theme] .stock-loader-candles line { animation: none; opacity: .7; }
 :root[data-theme] .stock-loader-candles rect { fill: color-mix(in srgb, var(--accent-color) 12%, transparent); }
 :root[data-theme] .stock-loader-candles rect:is(:nth-of-type(2), :nth-of-type(5), :nth-of-type(8)) { fill: color-mix(in srgb, var(--danger) 12%, transparent); }
 :root[data-theme] .stock-loader-path { stroke-width: 2.5; filter: none; animation-duration: 3.6s; }
@@ -262,21 +327,28 @@
 :root[data-theme] .portfolio-period small { font-size: var(--fs-xs); }
 :root[data-theme] .portfolio-ranking { background: var(--surface-soft); border-color: var(--glass-border); border-radius: 10px; }
 :root[data-theme] .portfolio-ranking li { padding-block: .875rem; }
-:root[data-theme] .portfolio-ranking li :is(span, small) { font-size: var(--fs-xs); }
+:root[data-theme] .portfolio-ranking li span,
+:root[data-theme] .portfolio-ranking li small { font-size: var(--fs-xs); }
 :root[data-theme] .portfolio-value { font-size: clamp(2rem, 4vw, 3rem); letter-spacing: -.045em; }
 :root[data-theme] .settings-sidebar { background: transparent; border: 0; padding: 0; box-shadow: none; backdrop-filter: none; }
 :root[data-theme] .settings-sidebar-note { display: none; }
 :root[data-theme] .settings-sidebar nav { gap: .5rem; }
 :root[data-theme] .settings-sidebar-link { font-size: var(--fs-sm); border: 1px solid var(--glass-border); border-radius: 8px; background: var(--surface); padding: .65rem .8rem; }
 :root[data-theme] .settings-sidebar-link.active { color: var(--primary-color); border-color: var(--primary-color); background: var(--surface); }
-:root[data-theme] :is(.analysis-setting label, .analysis-setting small, .candlestick-threshold-copy span,
-    .elliott-rule-field label, .scoring-weight-label, .settings-form label, .settings-card small) { font-size: var(--fs-sm); }
+:root[data-theme] .analysis-setting label, :root[data-theme] .analysis-setting small,
+:root[data-theme] .candlestick-threshold-copy span, :root[data-theme] .elliott-rule-field label,
+html:root[data-theme] .scoring-weight-label, :root[data-theme] .settings-form label,
+:root[data-theme] .settings-card small { font-size: var(--fs-sm); }
 :root[data-theme] .settings-card { padding: 1.25rem; }
-:root[data-theme] :is(.analysis-score-switches label, .security-status, .analysis-profile-state,
-    .candlestick-value-control, .candlestick-value-control > span, .scoring-points-control > span,
-    .scoring-confluence-points label, .scoring-confluence-points label > span) { font-size: var(--fs-xs); line-height: 1.5; }
-:root[data-theme] :is(.appearance-fieldset, .elliott-color-choice, .theme-choice, .analysis-safety-strip,
-    .scoring-safety-strip, .scoring-confluence-block, .analysis-setting-groups fieldset) { background: var(--surface-soft); border-color: var(--glass-border); box-shadow: none; }
+html:root[data-theme] .analysis-score-switches label, html:root[data-theme] body .security-status,
+html:root[data-theme] body .analysis-profile-state, html:root[data-theme] body .candlestick-value-control,
+html:root[data-theme] .candlestick-value-control > span, html:root[data-theme] .scoring-points-control > span,
+html:root[data-theme] .scoring-confluence-points label,
+:root[data-theme] .scoring-confluence-points label > span { font-size: var(--fs-xs); line-height: 1.5; }
+html:root[data-theme] .appearance-fieldset, html:root[data-theme] .elliott-color-choice,
+html:root[data-theme] .theme-choice, html:root[data-theme] .analysis-safety-strip,
+html:root[data-theme] .scoring-safety-strip, html:root[data-theme] .scoring-confluence-block,
+:root[data-theme] .analysis-setting-groups fieldset { background: var(--surface-soft); border-color: var(--glass-border); box-shadow: none; }
 :root[data-theme] .appearance-fieldset { padding: 1rem; border-radius: 10px; }
 :root[data-theme] .theme-choice:has(input:checked) { border-color: var(--primary-color); background: color-mix(in srgb, var(--primary-color) 5%, var(--surface)); }
 :root[data-theme] .settings-number { color: var(--muted-text); background: var(--surface-raised); border: 0; }
@@ -299,7 +371,8 @@
 :root[data-theme] .auth-card { background: var(--surface); border-color: var(--glass-border); box-shadow: var(--shadow-lg); }
 :root[data-theme] .auth-shell { border-color: var(--glass-border); border-radius: 18px; }
 :root[data-theme] .auth-card h2 { font-size: var(--fs-3xl); letter-spacing: -.035em; }
-:root[data-theme] :is(.auth-description, .auth-switch, .form-hint, .auth-card label) { font-size: var(--fs-md); line-height: 1.6; }
+html:root[data-theme] .auth-description, html:root[data-theme] .auth-switch, html:root[data-theme] .form-hint,
+:root[data-theme] .auth-card label { font-size: var(--fs-md); line-height: 1.6; }
 :root[data-theme] .auth-card input { min-height: 46px; }
 :root[data-theme] .auth-card .auth-kicker { display: none; }
 :root[data-theme] .auth-pitch h1 { font-size: clamp(2rem,4vw,3.25rem); }
@@ -313,7 +386,8 @@
 /* A flat dimming layer: a blurred backdrop repaints the whole page behind every dialog on weak graphics cards. */
 :root[data-theme] dialog::backdrop { background: rgb(3 8 16 / 72%); }
 :root[data-theme="light"] dialog::backdrop { background: rgb(14 20 32 / 45%); }
-:root[data-theme] :is(.congressional-dialog-close, .dialog-close-form button) { width: 40px; height: 40px; min-width: 40px; font-size: var(--fs-xl); }
+html:root[data-theme] .congressional-dialog-close,
+:root[data-theme] .dialog-close-form button { width: 40px; height: 40px; min-width: 40px; font-size: var(--fs-xl); }
 :root[data-theme] .historical-scan-options { display: grid; grid-template-columns: 1fr 1fr; gap: 1rem; margin: 1rem 0; }
 :root[data-theme] .historical-scan-options label { display: grid; gap: .5rem; font-size: var(--fs-md); }
 
@@ -336,12 +410,16 @@
     :root[data-theme] .company-alert-grid.alert-row { grid-template-columns: repeat(2,minmax(0,1fr)); min-width: 0; width: 100%; gap: 1rem; }
     :root[data-theme] .company-alert-grid.alert-row > * { min-width: 0; grid-column: auto; grid-row: auto; }
 
-    :root[data-theme] .company-alert-grid :is(.dashboard-company-link, .company-coverage) { flex-wrap: wrap; }
+    :root[data-theme] .company-alert-grid .dashboard-company-link,
+:root[data-theme] .company-alert-grid .company-coverage { flex-wrap: wrap; }
     :root[data-theme] .settings-action-row { flex-direction: column; align-items: stretch; }
     :root[data-theme] .inline-security-form { flex-wrap: wrap; min-width: 0; }
     :root[data-theme] .inline-security-form .form-group { min-width: 0; flex: 1 1 180px; }
-    :root[data-theme] :is(.latest-signal-head, .signal-archive-head, .activity-signal-archive-head, .virtual-trade-archive-head) { display: none; }
-    :root[data-theme] :is(.latest-signal-grid.latest-signal-row, .signal-archive-row, .activity-signal-archive-row, .virtual-trade-archive-row) { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: .875rem 1rem; }
+    :root[data-theme] .latest-signal-head, :root[data-theme] .signal-archive-head,
+:root[data-theme] .activity-signal-archive-head, :root[data-theme] .virtual-trade-archive-head { display: none; }
+    :root[data-theme] .latest-signal-grid.latest-signal-row, :root:root[data-theme] .signal-archive-row,
+:root:root[data-theme] .activity-signal-archive-row,
+:root:root[data-theme] .virtual-trade-archive-row { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: .875rem 1rem; }
     :root[data-theme] :is(.latest-signal-row, .signal-archive-row, .activity-signal-archive-row, .virtual-trade-archive-row) > * { grid-column: auto; grid-row: auto; }
     :root[data-theme] [data-mobile-label]::before { content: attr(data-mobile-label); display: block; color: var(--muted-text); font-size: var(--fs-xs); font-weight: 500; margin-bottom: .25rem; }
     :root[data-theme] :is(.latest-signal-row, .signal-archive-row, .activity-signal-archive-row, .virtual-trade-archive-row) > [data-mobile-label] { display: block; width: auto; white-space: normal; text-align: left; }
@@ -349,13 +427,15 @@
     :root[data-theme] .archive-desktop-sort { display: grid; }
     :root[data-theme] .signal-archive-sort-form:has(.archive-desktop-sort) { display: flex; }
     :root[data-theme] .latest-signal-arrow { display: none; }
-    :root[data-theme] :is(.latest-company span, .signal-archive-company span) { white-space: normal; }
+    :root[data-theme] .latest-company span, :root[data-theme] .signal-archive-company span { white-space: normal; }
     :root[data-theme] .signal-archive-sort-form { flex-wrap: wrap; }
     :root[data-theme] .signal-archive-sort-form > label { min-width: 120px; flex: 1 1 140px; }
 
     :root[data-theme] .virtual-trade-archive-record > form { justify-content: flex-end; }
     :root[data-theme] .virtual-trade-archive-record .signal-archive-delete-button { width: auto; min-height: 36px; padding-inline: 1rem; }
-    :root[data-theme] .virtual-trade-archive-row :is(strong, span, small, time) { white-space: normal; overflow-wrap: anywhere; }
+    :root[data-theme] .virtual-trade-archive-row strong, :root[data-theme] .virtual-trade-archive-row span,
+:root[data-theme] .virtual-trade-archive-row small,
+:root[data-theme] .virtual-trade-archive-row time { white-space: normal; overflow-wrap: anywhere; }
     :root[data-theme] .chart-control-menu-panel { left: 0; right: auto; max-width: calc(100vw - 64px); min-width: min(270px, calc(100vw - 64px)); }
 }
 @media (max-width: 768px) {
@@ -365,7 +445,9 @@
     :root[data-theme] .technical-vote { min-width: 0; padding: .75rem .25rem; }
     :root[data-theme] .signal-view-tabs.signal-four-view-tabs { grid-template-columns: repeat(2,minmax(0,1fr)); }
     :root[data-theme] .signal-view-tab .signal-tab-icon { display: none; }
-    :root[data-theme] :is(.dashboard-panel, .signal-archive-shell, .settings-card, .signal-chart-card, .signal-evidence-section, .signal-lifecycle-section, .demo-portfolio) { padding: 1rem; border-radius: 12px; }
+    :root[data-theme] .dashboard-panel, :root[data-theme] .signal-archive-shell, :root[data-theme] .settings-card,
+:root[data-theme] .signal-chart-card, :root[data-theme] .signal-evidence-section,
+:root[data-theme] .signal-lifecycle-section, :root[data-theme] .demo-portfolio { padding: 1rem; border-radius: 12px; }
     :root[data-theme] .panel-heading, :root[data-theme] .panel-heading-actions { flex-wrap: wrap; align-items: start; gap: .5rem; }
 
     :root[data-theme] .stock-workspace-tabs { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); width: 100%; }
@@ -463,7 +545,8 @@
     cursor: help;
 }
 :root[data-learning-mode="on"] .learn-term:is([data-term], [data-learn]):is(:hover, :focus-visible, [aria-expanded="true"]) { background: color-mix(in srgb, var(--primary-color) 22%, transparent); }
-:root[data-learning-mode="on"] :is(.learn-help, .learn-term):focus-visible { outline: 2px solid var(--primary-color); outline-offset: 2px; }
+:root[data-learning-mode="on"] .learn-help:focus-visible,
+:root[data-learning-mode="on"] .learn-term:focus-visible { outline: 2px solid var(--primary-color); outline-offset: 2px; }
 .learn-popover {
     position: fixed; inset: auto; top: 0; left: 0; z-index: 1000; overflow: visible;
     width: max-content; max-width: min(320px, calc(100vw - 16px)); margin: 0; padding: var(--space-2) var(--space-3);
@@ -493,7 +576,9 @@
 .app-sidebar-learning-hint { margin: 4px 13px 0; color: var(--muted-text); font-size: var(--fs-xs); line-height: var(--lh-normal); }
 :root:not([data-learning-mode="on"]) .app-sidebar-learning-hint { display: none; }
 @media (min-width: 1025px) {
-    :root[data-sidebar-collapsed="true"] .app-sidebar :is(.app-sidebar-learning-label, .app-sidebar-learning-switch, .app-sidebar-learning-hint) { display: none; }
+    :root[data-sidebar-collapsed="true"] .app-sidebar .app-sidebar-learning-label,
+:root[data-sidebar-collapsed="true"] .app-sidebar .app-sidebar-learning-switch,
+:root[data-sidebar-collapsed="true"] .app-sidebar .app-sidebar-learning-hint { display: none; }
 }
 @media (prefers-reduced-motion: reduce) {
     .app-sidebar-learning, .app-sidebar-learning-switch, .app-sidebar-learning-switch::after { transition: none; }
@@ -509,21 +594,30 @@
 .row-menu.opens-up .row-menu-panel { top: auto; bottom: calc(100% + 4px); }
 .row-menu-panel form { display: block; }
 /* Every item in a row menu is styled here, whichever page or script builds the menu. */
-:root[data-theme] .row-menu-panel :is(button, a) { display: block; width: 100%; min-height: 36px; padding: var(--space-2) var(--space-3); border: 0; border-radius: 6px; background: transparent; color: var(--text-color); font: inherit; font-size: var(--fs-md); font-weight: 600; text-align: left; text-decoration: none; white-space: nowrap; cursor: pointer; }
-:root[data-theme] .row-menu-panel :is(button, a):hover { background: var(--surface-raised); }
-:root[data-theme] .row-menu-panel :is(.signal-archive-delete-button, .danger-text) { color: var(--danger); }
-:root[data-theme] .row-menu-panel :is(.signal-archive-delete-button, .danger-text):hover { background: color-mix(in srgb, var(--danger) 10%, transparent); }
+:root[data-theme] .row-menu-panel button,
+:root[data-theme] .row-menu-panel a { display: block; width: 100%; min-height: 36px; padding: var(--space-2) var(--space-3); border: 0; border-radius: 6px; background: transparent; color: var(--text-color); font: inherit; font-size: var(--fs-md); font-weight: 600; text-align: left; text-decoration: none; white-space: nowrap; cursor: pointer; }
+:root[data-theme] .row-menu-panel button:hover,
+:root[data-theme] .row-menu-panel a:hover { background: var(--surface-raised); }
+:root[data-theme] .row-menu-panel .signal-archive-delete-button,
+:root[data-theme] .row-menu-panel .danger-text { color: var(--danger); }
+:root[data-theme] .row-menu-panel .signal-archive-delete-button:hover,
+:root[data-theme] .row-menu-panel .danger-text:hover { background: color-mix(in srgb, var(--danger) 10%, transparent); }
 
 /* Signal lists: a dot marks unread items, names wrap instead of being cut off. */
 .unread-dot { display: inline-block; width: 8px; height: 8px; margin-right: var(--space-2); border-radius: 50%; background: var(--primary-color); vertical-align: 1px; }
-:root[data-theme] :is(.signal-archive-pattern > strong, .signal-archive-company strong, .signal-archive-company span, .signal-archive-date time, .latest-company span, .latest-signal-type > strong) { overflow: visible; white-space: normal; text-overflow: clip; overflow-wrap: anywhere; }
+:root[data-theme] .signal-archive-pattern > strong, :root[data-theme] .signal-archive-company strong,
+:root[data-theme] .signal-archive-company span, :root[data-theme] .signal-archive-date time,
+:root[data-theme] .latest-company span,
+:root[data-theme] .latest-signal-type > strong { overflow: visible; white-space: normal; text-overflow: clip; overflow-wrap: anywhere; }
 :root[data-theme] .latest-direction-tag { text-transform: none; }
 :root[data-theme] .signal-archive-record { grid-template-columns: 34px minmax(0, 1fr) 40px; }
 :root[data-theme] .virtual-trade-archive-record { grid-template-columns: minmax(0, 1fr) 40px; }
 @media (min-width: 1025px) {
-    :root[data-theme] :is(.signal-archive-head, .signal-archive-row) { grid-template-columns: minmax(0, 1.4fr) minmax(0, .9fr) 64px minmax(0, .8fr) 108px 76px minmax(0, 1fr) 16px; gap: var(--space-3); }
-    :root[data-theme] :is(.signal-archive-head, .activity-signal-archive-head) { margin: 0 48px 0 42px; }
-    :root[data-theme] :is(.activity-signal-archive-head, .activity-signal-archive-row) { grid-template-columns: minmax(0, 1.05fr) minmax(0, .8fr) minmax(0, 1fr) minmax(0, .85fr) minmax(0, 1.1fr) minmax(0, .9fr) minmax(0, .8fr); }
+    :root[data-theme] .signal-archive-head,
+:root[data-theme] .signal-archive-row { grid-template-columns: minmax(0, 1.4fr) minmax(0, .9fr) 64px minmax(0, .8fr) 108px 76px minmax(0, 1fr) 16px; gap: var(--space-3); }
+    :root[data-theme] .signal-archive-head, :root[data-theme] .activity-signal-archive-head { margin: 0 48px 0 42px; }
+    :root[data-theme] .activity-signal-archive-head,
+:root[data-theme] .activity-signal-archive-row { grid-template-columns: minmax(0, 1.05fr) minmax(0, .8fr) minmax(0, 1fr) minmax(0, .85fr) minmax(0, 1.1fr) minmax(0, .9fr) minmax(0, .8fr); }
 }
 
 /* Dashboard. */
@@ -563,7 +657,7 @@
     :root[data-theme] .price-header .price-header-demo-trading { justify-self: stretch; }
     :root[data-theme] .price-header .virtual-trade-launch-actions { width: 100%; }
     :root[data-theme] .price-header .virtual-trade-launch-actions button { flex: 1; }
-    :root[data-theme] :is(.ticker-name, .live-price) { font-size: var(--fs-2xl); }
+    :root[data-theme] .ticker-name, :root[data-theme] .live-price { font-size: var(--fs-2xl); }
 }
 
 /* Chart status lines are one-line chips; click to read the full message. Amber dot only for real warnings. */
@@ -600,7 +694,8 @@
 :root[data-theme] :is(.signal-lifecycle-pill, .latest-interval, .signal-read-pill)[data-mobile-label]::before { display: none; }
 
 /* Disabled buttons look inactive, not like a dimmed primary action. */
-:root[data-theme] :is(.btn-accent, .btn-primary, .btn-secondary):disabled { border-color: var(--glass-border); background: var(--surface-raised); color: var(--muted-text); opacity: 1; filter: none; cursor: not-allowed; }
+:root[data-theme] .btn-accent:disabled, :root[data-theme] .btn-primary:disabled,
+:root[data-theme] .btn-secondary:disabled { border-color: var(--glass-border); background: var(--surface-raised); color: var(--muted-text); opacity: 1; filter: none; cursor: not-allowed; }
 
 /* Phones: get the chart on screen sooner. The toolbar buttons name themselves, so their captions go. */
 @media (max-width: 768px) {

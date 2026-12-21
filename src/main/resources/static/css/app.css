@@ -2,6 +2,9 @@
    with the same `:root[data-theme] .ui-refresh` prefix so it wins over the older layers at equal specificity.
    Colours and type come from tokens.css; this file arranges the shell and the pages. Ids, data attributes and
    class names that scripts use are never renamed: only their layout and look change here. */
+/* No rule here ends in an :is(...) list: Chrome can't file such a rule under a class or tag, so it tries it on every
+   element at each style recalculation (src/test/js/css-selector-cost.test.cjs checks this). Where a list mixed
+   specificities, an `html` or extra `:root` in front, or `:where(tag)`, keeps the specificity it gave each selector. */
 
 :root {
     --app-gutter: clamp(12px, 2.4vw, 28px);
@@ -104,8 +107,12 @@
         overflow-y: hidden;
         scrollbar-width: none;
     }
-    :root[data-theme] .ui-refresh .app-navigation .app-sidebar :is(.app-sidebar-brand, .app-sidebar-caption, .app-sidebar-group-label,
-        .wl-sidebar-shortcuts, .app-sidebar-learning-hint, .app-sidebar-collapse) { display: none; }
+    :root[data-theme] .ui-refresh .app-navigation .app-sidebar .app-sidebar-brand,
+:root[data-theme] .ui-refresh .app-navigation .app-sidebar .app-sidebar-caption,
+:root[data-theme] .ui-refresh .app-navigation .app-sidebar .app-sidebar-group-label,
+:root[data-theme] .ui-refresh .app-navigation .app-sidebar .wl-sidebar-shortcuts,
+:root[data-theme] .ui-refresh .app-navigation .app-sidebar .app-sidebar-learning-hint,
+:root[data-theme] .ui-refresh .app-navigation .app-sidebar .app-sidebar-collapse { display: none; }
     :root[data-theme] .ui-refresh .app-navigation .app-sidebar-links { display: flex; flex-direction: row; align-items: stretch; gap: 2px; margin: 0; }
     :root[data-theme] .ui-refresh .app-navigation .app-sidebar > .app-sidebar-links { flex: 1 0 auto; }
     :root[data-theme] .ui-refresh .app-navigation .app-sidebar-group { display: contents; }
@@ -135,11 +142,13 @@
         color: var(--muted-text); font-size: var(--fs-md); font-weight: 500; white-space: nowrap;
     }
     :root[data-theme] .ui-refresh .app-navigation .app-sidebar-learning svg { display: none; }
-    :root[data-theme] .ui-refresh .app-navigation .app-sidebar-learning :is(.app-sidebar-learning-label, .app-sidebar-learning-switch) { display: inline-block; }
+    :root[data-theme] .ui-refresh .app-navigation .app-sidebar-learning .app-sidebar-learning-label,
+:root[data-theme] .ui-refresh .app-navigation .app-sidebar-learning .app-sidebar-learning-switch { display: inline-block; }
 
     /* When the row doesn't fit (longer translations), settings, help and learning mode keep only their icons (the
        words stay for screen readers and in the tooltips), then the tabs move closer. Set by app-navigation.js. */
-    :root[data-theme] .ui-refresh .app-navigation .app-sidebar.nav-fit-icons .app-sidebar-footer :is(.app-sidebar-links a span, .app-sidebar-learning-label) {
+    :root[data-theme] .ui-refresh .app-navigation .app-sidebar.nav-fit-icons .app-sidebar-footer .app-sidebar-links a span,
+html:root[data-theme] body.ui-refresh .app-navigation .app-sidebar.nav-fit-icons .app-sidebar-footer .app-sidebar-learning-label {
         position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap;
     }
     :root[data-theme] .ui-refresh .app-navigation .app-sidebar.nav-fit-icons .app-sidebar-footer :is(.app-sidebar-links a, .app-sidebar-learning) svg {
@@ -251,13 +260,17 @@
     :root[data-theme] .ui-refresh #latestTechnicalSignals .latest-signal-type strong { display: block; margin-bottom: 4px; }
     :root[data-theme] .ui-refresh #latestTechnicalSignals .latest-signal-tags { display: flex; flex-wrap: wrap; gap: 4px; min-width: 0; }
     :root[data-theme] .ui-refresh #latestTechnicalSignals .latest-signal-tags > * { max-width: 100%; white-space: normal; }
-    :root[data-theme] .ui-refresh #latestTechnicalSignals :is(.latest-company, .latest-signal-date, .latest-horizon) {
+    :root[data-theme] .ui-refresh #latestTechnicalSignals .latest-company,
+:root[data-theme] .ui-refresh #latestTechnicalSignals .latest-signal-date,
+:root[data-theme] .ui-refresh #latestTechnicalSignals .latest-horizon {
         overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
     }
     :root[data-theme] .ui-refresh #latestTechnicalSignals :is(.latest-company, .latest-signal-date, .latest-horizon) > * { display: inline; white-space: nowrap; }
     :root[data-theme] .ui-refresh #latestTechnicalSignals :is(.latest-company, .latest-signal-date, .latest-horizon) > * + * { margin-left: 6px; }
     :root[data-theme] .ui-refresh #latestTechnicalSignals .latest-company strong { font-family: var(--font-mono); }
-    :root[data-theme] .ui-refresh #latestTechnicalSignals :is(.latest-company span, .latest-signal-date span, .latest-horizon span) { color: var(--muted-text); font-size: var(--fs-sm); }
+    :root[data-theme] .ui-refresh #latestTechnicalSignals .latest-company span,
+:root[data-theme] .ui-refresh #latestTechnicalSignals .latest-signal-date span,
+:root[data-theme] .ui-refresh #latestTechnicalSignals .latest-horizon span { color: var(--muted-text); font-size: var(--fs-sm); }
     :root[data-theme] .ui-refresh #latestTechnicalSignals .latest-horizon strong { font-size: var(--fs-sm); font-weight: 600; }
     :root[data-theme] .ui-refresh #latestTechnicalSignals .wl-notification-origin {
         display: flex; align-items: center; gap: 6px; overflow: hidden; color: var(--muted-text); font-size: var(--fs-sm);
@@ -321,7 +334,8 @@
     :root[data-theme].stock-workspace-side-by-side .ui-refresh .stock-page > .price-header { grid-area: header; }
     :root[data-theme].stock-workspace-side-by-side .ui-refresh .stock-page > .stock-workspace-navigation { grid-area: tabs; margin: 0 0 14px; }
     :root[data-theme].stock-workspace-side-by-side .ui-refresh .stock-page > [data-stock-workspace-panel="general"] { grid-area: chart; min-width: 0; }
-    :root[data-theme].stock-workspace-side-by-side .ui-refresh .stock-page > :is([data-stock-workspace-panel="technical-analysis"], [data-stock-workspace-panel="ticker-alerts"]) {
+    :root[data-theme].stock-workspace-side-by-side .ui-refresh .stock-page > [data-stock-workspace-panel="technical-analysis"],
+:root[data-theme].stock-workspace-side-by-side .ui-refresh .stock-page > [data-stock-workspace-panel="ticker-alerts"] {
         grid-area: side; min-width: 0;
     }
     :root[data-theme].stock-workspace-side-by-side .ui-refresh .stock-workspace-tab[data-stock-workspace-tab="general"] { display: none; }
@@ -334,7 +348,8 @@
     :root[data-theme].stock-workspace-side-by-side .ui-refresh .stock-page .alert-header { display: block; }
     :root[data-theme].stock-workspace-side-by-side .ui-refresh .stock-page .alert-status { margin-top: 0.6rem; text-align: left; }
     :root[data-theme].stock-workspace-side-by-side .ui-refresh .stock-page .alert-header-actions { min-width: 0; align-items: flex-start; }
-    :root[data-theme].stock-workspace-side-by-side .ui-refresh .stock-page :is(.alert-overall-follow-row, .alert-apply-row) { flex-wrap: wrap; justify-content: flex-start; }
+    :root[data-theme].stock-workspace-side-by-side .ui-refresh .stock-page .alert-overall-follow-row,
+:root[data-theme].stock-workspace-side-by-side .ui-refresh .stock-page .alert-apply-row { flex-wrap: wrap; justify-content: flex-start; }
     :root[data-theme].stock-workspace-side-by-side .ui-refresh .stock-page .alert-grid { grid-template-columns: 62px repeat(2, minmax(110px, 1fr)); overflow-x: auto; }
     :root[data-theme].stock-workspace-side-by-side .ui-refresh .stock-page .alert-grid.outlook-alert-grid { grid-template-columns: 62px minmax(110px, 1fr); }
 
@@ -351,7 +366,8 @@
 /* Beside the chart the side panel takes the chart's height and scrolls on its own, so a long alert form does not
    leave an empty column under the chart. Size containment keeps the panel out of the row height. */
 @media (min-width: 1360px) {
-    :root[data-theme].stock-workspace-side-by-side .ui-refresh .stock-page > :is([data-stock-workspace-panel="technical-analysis"], [data-stock-workspace-panel="ticker-alerts"]) {
+    :root[data-theme].stock-workspace-side-by-side .ui-refresh .stock-page > [data-stock-workspace-panel="technical-analysis"],
+:root[data-theme].stock-workspace-side-by-side .ui-refresh .stock-page > [data-stock-workspace-panel="ticker-alerts"] {
         align-self: stretch; min-height: 520px; contain: size; overflow-y: auto; overscroll-behavior: contain;
         padding-right: 4px; scrollbar-width: thin; scrollbar-gutter: stable;
         container: stock-side / inline-size;
@@ -391,7 +407,8 @@
    the border tint they used before measured 1.2–1.4:1. */
 :root[data-theme] .ui-refresh { --resize-grip: color-mix(in srgb, var(--muted-text) 80%, transparent); }
 /* On hover and during a drag a line marks the whole edge; keyboard focus shows the ring and the grip instead. */
-:root[data-theme] .ui-refresh :is(.stock-side-resizer:hover, .stock-side-resizer.is-resizing)::before { opacity: 0.45; }
+:root[data-theme] .ui-refresh .stock-side-resizer:hover::before,
+:root[data-theme] .ui-refresh .stock-side-resizer.is-resizing::before { opacity: 0.45; }
 :root[data-theme] .ui-refresh :is(.stock-side-resizer:hover, .stock-side-resizer:focus-visible, .stock-side-resizer.is-resizing) > span {
     height: 72px; background: var(--primary-color);
 }
@@ -407,7 +424,9 @@ body.chart-panel-resizing-width, body.chart-panel-resizing-width * { cursor: col
 /* The height handle's grip in theme colours (it was a white tint, invisible on the light theme); on phones the
    grip is all that marks the handle while "Reset size" shows. */
 :root[data-theme] .ui-refresh .chart-resize-handle > span { background: var(--resize-grip); box-shadow: none; }
-:root[data-theme] .ui-refresh :is(.chart-resize-handle:hover, .chart-resize-handle:focus-visible, .chart-resize-handle.is-resizing) {
+:root[data-theme] .ui-refresh .chart-resize-handle:hover,
+:root[data-theme] .ui-refresh .chart-resize-handle:focus-visible,
+:root[data-theme] .ui-refresh .chart-resize-handle.is-resizing {
     background: var(--rf-raised);
 }
 :root[data-theme] .ui-refresh :is(.chart-resize-handle:hover, .chart-resize-handle:focus-visible, .chart-resize-handle.is-resizing) > span {
@@ -615,10 +634,12 @@ body.chart-panel-resizing-width, body.chart-panel-resizing-width * { cursor: col
     :root[data-theme] .ui-refresh .price-header .quote-value { justify-content: flex-end; }
     :root[data-theme] .ui-refresh .price-header-buttons { grid-area: buttons; display: flex; gap: 6px; overflow-x: auto; scrollbar-width: none; }
     :root[data-theme] .ui-refresh .price-header-buttons::-webkit-scrollbar { display: none; }
-    :root[data-theme] .ui-refresh .price-header-buttons :is(.price-header-actions, .price-header-demo-trading, .virtual-trade-launch-actions) {
+    :root[data-theme] .ui-refresh .price-header-buttons .price-header-actions,
+:root[data-theme] .ui-refresh .price-header-buttons .price-header-demo-trading,
+:root[data-theme] .ui-refresh .price-header-buttons .virtual-trade-launch-actions {
         display: flex; flex: none; flex-wrap: nowrap; gap: 6px; margin: 0;
     }
-    :root[data-theme] .ui-refresh .price-header-buttons :is(.btn-secondary) { flex: none; min-height: 34px; padding: 0 12px; font-size: var(--fs-sm); }
+    :root[data-theme] .ui-refresh .price-header-buttons .btn-secondary { flex: none; min-height: 34px; padding: 0 12px; font-size: var(--fs-sm); }
     :root[data-theme] .ui-refresh .chart-toolbar .toolbar-controls-row .view-toggle:not(.chart-control-menu-item) { padding-inline: 7px; }
 }
 
@@ -667,9 +688,10 @@ main:focus { outline: none; }
    become two rows of two; report tabs and the chart's interval switcher wrap inside their card. */
 @media (max-width: 480px) {
     :root[data-theme] .ui-refresh .price-header-buttons { flex-wrap: wrap; overflow-x: visible; }
-    :root[data-theme] .ui-refresh .price-header-buttons :is(.price-header-actions, .price-header-demo-trading) { flex: 1 1 100%; }
+    :root[data-theme] .ui-refresh .price-header-buttons .price-header-actions,
+:root[data-theme] .ui-refresh .price-header-buttons .price-header-demo-trading { flex: 1 1 100%; }
     :root[data-theme] .ui-refresh .price-header-buttons .virtual-trade-launch-actions { flex: 1 1 100%; }
-    :root[data-theme] .ui-refresh .price-header-buttons :is(.btn-secondary) { flex: 1 1 0; justify-content: center; }
+    :root[data-theme] .ui-refresh .price-header-buttons .btn-secondary { flex: 1 1 0; justify-content: center; }
 }
 @media (max-width: 600px) {
     :root[data-theme] .ui-refresh .signal-view-tabs { flex-wrap: wrap; overflow-x: visible; }
@@ -683,14 +705,17 @@ main:focus { outline: none; }
 /* The insider history table (eight columns) fits its dialog on a desktop instead of scrolling sideways inside it. */
 :root[data-theme] .ui-refresh dialog.insider-history-dialog { width: min(1260px, calc(100vw - 32px)); max-width: min(1260px, calc(100vw - 32px)); }
 /* A history row's two links (the signal and the official filing) stack instead of running together. */
-:root[data-theme] .ui-refresh :is(.history-signal-detail-link, .history-signal-detail-link + a) { display: block; width: fit-content; }
+html:root[data-theme] .ui-refresh .history-signal-detail-link,
+:root[data-theme] .ui-refresh .history-signal-detail-link + a { display: block; width: fit-content; }
 /* A low setup score is grey, not red: red and green mean price direction or buy/sell only. */
-:root[data-theme] .ui-refresh :is(.signal-score-card.low, .signal-score-card.unrated) { --score-accent: var(--muted-text); --score-glow: transparent; }
+:root[data-theme] .ui-refresh .signal-score-card.low,
+:root[data-theme] .ui-refresh .signal-score-card.unrated { --score-accent: var(--muted-text); --score-glow: transparent; }
 :root[data-theme] .ui-refresh :is(.signal-score-card.low, .signal-score-card.unrated) .signal-score-segment.active { background: var(--muted-text); }
 :root[data-theme] .ui-refresh .threshold-dot.low { background: var(--muted-text); }
 /* The header's four buttons share one height and one centre line (the demo pair sat 7px higher and 2px shorter). */
 @media (min-width: 769px) {
-    :root[data-theme] .ui-refresh .price-header :is(.price-header-demo-trading, .virtual-trade-launch-actions) { display: flex; align-items: center; gap: 8px; margin: 0; padding: 0; }
+    :root[data-theme] .ui-refresh .price-header .price-header-demo-trading,
+:root[data-theme] .ui-refresh .price-header .virtual-trade-launch-actions { display: flex; align-items: center; gap: 8px; margin: 0; padding: 0; }
     :root[data-theme] .ui-refresh .price-header :is(.price-header-actions, .virtual-trade-launch-actions) > .btn-secondary { height: 36px; min-height: 36px; margin: 0; }
 }
 /* The light theme's sale badge uses the theme's red, not the dark theme's pale pink (2.1:1 on white). */
@@ -731,7 +756,8 @@ main:focus { outline: none; }
 @media (max-width: 600px) {
     :root[data-theme] .ui-refresh .signal-view-tabs { border-bottom: 0; gap: 0; }
     :root[data-theme] .ui-refresh .signal-view-tab { margin: 0; border-bottom: 1px solid var(--rf-line); }
-    :root[data-theme] .ui-refresh :is(.signal-view-tab.active, .signal-view-tab[aria-selected="true"]) { border-bottom: 2px solid var(--primary-color); }
+    :root[data-theme] .ui-refresh .signal-view-tab.active,
+:root[data-theme] .ui-refresh .signal-view-tab[aria-selected="true"] { border-bottom: 2px solid var(--primary-color); }
 }
 /* Light theme: an expired lifecycle chip keeps readable text (it was a pale grey at 2.1:1). */
 :root[data-theme="light"] .ui-refresh .signal-lifecycle-pill:is(.expired, .inconclusive) { color: var(--text-soft); }
@@ -748,7 +774,8 @@ main:focus { outline: none; }
 /* The Elliott status line wraps instead of being cut with an ellipsis (its full text was only in a hover title). */
 :root[data-theme] .ui-refresh [data-expandable-status] { overflow: visible; text-overflow: clip; white-space: normal; }
 /* One heading size for the analysis column's sections (some were 13px labels, others 16px display titles). */
-:root[data-theme] .ui-refresh :is(.stock-overview-head h2, .alert-title) { color: var(--text-color); font-size: var(--fs-md); font-weight: 700; letter-spacing: 0; }
+:root[data-theme] .ui-refresh .stock-overview-head h2,
+html:root[data-theme] .ui-refresh .alert-title { color: var(--text-color); font-size: var(--fs-md); font-weight: 700; letter-spacing: 0; }
 /* Risk and reward tags sit at the far end of their zones, clear of the candles right after entry. */
 :root[data-theme] .ui-refresh .signal-trade-chart-zone > span { right: 7px; left: auto; }
 @media (max-width: 600px) {
@@ -766,14 +793,19 @@ main:focus { outline: none; }
 @media (max-width: 1100px) {
     :root[data-theme] .ui-refresh .stock-page .alert-header { display: block; }
     :root[data-theme] .ui-refresh .stock-page .alert-header-actions { min-width: 0; margin-top: 12px; align-items: flex-start; }
-    :root[data-theme] .ui-refresh .stock-page :is(.alert-overall-follow-row, .alert-apply-row) { flex-wrap: wrap; justify-content: flex-start; }
-    :root[data-theme] .ui-refresh .stock-page .alert-header-actions :is(button, .btn-secondary, .btn-accent) { white-space: normal; }
+    :root[data-theme] .ui-refresh .stock-page .alert-overall-follow-row,
+:root[data-theme] .ui-refresh .stock-page .alert-apply-row { flex-wrap: wrap; justify-content: flex-start; }
+    :root:root[data-theme] .ui-refresh .stock-page .alert-header-actions :where(button),
+:root[data-theme] .ui-refresh .stock-page .alert-header-actions .btn-secondary,
+:root[data-theme] .ui-refresh .stock-page .alert-header-actions .btn-accent { white-space: normal; }
     :root[data-theme] .ui-refresh .stock-page .alert-header-actions .alert-apply-row { order: -1; }
 }
 :root[data-theme].stock-workspace-side-by-side .ui-refresh .stock-page .alert-header-actions .alert-apply-row { order: -1; }
 /* Insider history: the filing links and dates get room; the directional return column no longer takes a third of the table. */
-:root[data-theme] .ui-refresh .insider-history-table :is(th, td):nth-child(7) { width: 190px; }
-:root[data-theme] .ui-refresh .insider-history-table :is(th, td):nth-child(8) { min-width: 150px; }
+:root[data-theme] .ui-refresh .insider-history-table th:nth-child(7),
+:root[data-theme] .ui-refresh .insider-history-table td:nth-child(7) { width: 190px; }
+:root[data-theme] .ui-refresh .insider-history-table th:nth-child(8),
+:root[data-theme] .ui-refresh .insider-history-table td:nth-child(8) { min-width: 150px; }
 :root[data-theme] .ui-refresh .insider-history-table td:is(:nth-child(5), :nth-child(6)) > strong { white-space: nowrap; }
 /* Phones: every dialog stacks its primary button above Cancel, as the demo trade dialog does. */
 @media (max-width: 600px) {
@@ -815,7 +847,8 @@ main:focus { outline: none; }
 :root[data-theme] .ui-refresh .elliott-projection-card details details { margin-left: 4px; padding-left: 12px; border-left: 1px solid var(--glass-border); }
 :root[data-theme] .ui-refresh .elliott-projection-card details p { color: var(--text-soft); font-size: var(--fs-sm); }
 :root[data-theme] .ui-refresh .elliott-projection-card details table { width: 100%; margin: 6px 0 10px; border-collapse: collapse; font-size: var(--fs-sm); }
-:root[data-theme] .ui-refresh .elliott-projection-card details :is(th, td) { padding: 4px 8px; border-bottom: 1px solid var(--glass-border); text-align: left; }
+:root[data-theme] .ui-refresh .elliott-projection-card details th,
+:root[data-theme] .ui-refresh .elliott-projection-card details td { padding: 4px 8px; border-bottom: 1px solid var(--glass-border); text-align: left; }
 @media (max-width: 600px) {
     /* The chart line pickers (10 overlays, 22 panels on the outlook change page) flow as compact chips, several per row,
        instead of one chip per row; the picker sits flush with its card instead of being inset twice. */
@@ -825,7 +858,8 @@ main:focus { outline: none; }
 }
 /* The demo trade dialog has a close button in its corner, like the other dialogs. */
 :root[data-theme] .ui-refresh .virtual-trade-create-dialog .unsaved-alert-dialog-content { position: relative; }
-:root[data-theme] .ui-refresh .virtual-trade-create-dialog :is(.unsaved-alert-kicker, h2) { padding-right: 44px; }
+:root[data-theme] .ui-refresh .virtual-trade-create-dialog .unsaved-alert-kicker,
+:root:root[data-theme] .ui-refresh .virtual-trade-create-dialog :where(h2) { padding-right: 44px; }
 :root[data-theme] .ui-refresh .stock-demo-close { position: absolute; top: 14px; right: 14px; }
 
 /* A history status that reports stale or unavailable data reads as a small alert in both themes (the light theme
@@ -843,7 +877,8 @@ main:focus { outline: none; }
 :root[data-theme] .ui-refresh .elliott-projection-card { margin-bottom: 16px; }
 /* Outlook report and change chart cards: the card's own padding is the only inset (the heading, note and line picker
    added 1.3rem more, so their content sat 21px further in than every other card's). */
-:root[data-theme] .ui-refresh .technical-outlook-chart-card :is(.technical-outlook-chart-heading, .technical-chart-note) { padding-inline: 0; }
+:root[data-theme] .ui-refresh .technical-outlook-chart-card .technical-outlook-chart-heading,
+:root[data-theme] .ui-refresh .technical-outlook-chart-card .technical-chart-note { padding-inline: 0; }
 :root[data-theme] .ui-refresh .technical-outlook-chart-card .chart-visibility-legend { margin-inline: 0; }
 :root[data-theme] .ui-refresh .signal-chart-trend-band.label-low > span { top: auto; bottom: 36px; }
 
@@ -860,12 +895,14 @@ main:focus { outline: none; }
 :root[data-theme] .ui-refresh main[data-mark-read-endpoint] .signal-lifecycle-grid > div > strong { font-size: var(--fs-md); }
 
 /* Scenario cards in sentence case (PREFERRED, 54/100 CONFIDENCE, ACTIVE were capitals beside lowercase names). */
-:root[data-theme] .ui-refresh .elliott-projection-scenario :is(header span, .elliott-projection-state span) { letter-spacing: 0; text-transform: none; }
+:root:root[data-theme] .ui-refresh .elliott-projection-scenario :where(header) span,
+:root[data-theme] .ui-refresh .elliott-projection-scenario .elliott-projection-state span { letter-spacing: 0; text-transform: none; }
 :root[data-theme] .ui-refresh .elliott-projection-scenario h3::first-letter { text-transform: uppercase; }
 :root[data-theme] .ui-refresh .signal-lifecycle-pill { letter-spacing: 0; text-transform: none; }
 /* Lookback dialog: one label style and one field inset for the select and number fields. */
 :root[data-theme] .ui-refresh .historical-candlestick-lookback-field > span { font-size: inherit; font-weight: inherit; }
-:root[data-theme] .ui-refresh .lookback-picker-dialog :is(select, input[type="number"]) { padding: 8px 12px; }
+:root:root[data-theme] .ui-refresh .lookback-picker-dialog select,
+:root[data-theme] .ui-refresh .lookback-picker-dialog input[type="number"] { padding: 8px 12px; }
 /* Light theme: direction tags at full text contrast (the sell tag was 4.1:1). */
 :root[data-theme="light"] .ui-refresh .signal-report-tag.direction.sell { color: #a3122b; }
 :root[data-theme="light"] .ui-refresh .signal-report-tag.direction.buy { color: #05664f; }
@@ -901,7 +938,8 @@ main:focus { outline: none; }
 }
 :root[data-theme] .ui-refresh .channel-main { grid-area: main; display: grid; gap: 2px; min-width: 0; }
 :root[data-theme] .ui-refresh .channel-main strong { font-size: var(--fs-sm); overflow-wrap: anywhere; }
-:root[data-theme] .ui-refresh :is(.channel-meta, .channel-activity) { color: var(--muted-text); font-size: var(--fs-xs); line-height: 1.5; overflow-wrap: anywhere; }
+:root[data-theme] .ui-refresh .channel-meta,
+:root[data-theme] .ui-refresh .channel-activity { color: var(--muted-text); font-size: var(--fs-xs); line-height: 1.5; overflow-wrap: anywhere; }
 :root[data-theme] .ui-refresh .channel-problem { color: var(--warning); font-size: var(--fs-xs); line-height: 1.5; }
 :root[data-theme] .ui-refresh .channel-status {
     grid-area: status; padding: 0.3rem 0.6rem; border: 1px solid var(--glass-border); border-radius: 999px;
@@ -978,13 +1016,16 @@ main:focus { outline: none; }
     }
     :root[data-theme] .ui-refresh .channel-row-email { grid-template-areas: "icon main status" "actions actions actions"; }
     :root[data-theme] .ui-refresh .channel-actions { justify-content: flex-start; }
-    :root[data-theme] .ui-refresh :is(.channel-actions, .channel-bulk, .channel-form-actions) :is(button, a) { min-height: 44px; }
+    :root[data-theme] .ui-refresh :is(.channel-actions, .channel-bulk, .channel-form-actions) button,
+:root[data-theme] .ui-refresh :is(.channel-actions, .channel-bulk, .channel-form-actions) a { min-height: 44px; }
     :root[data-theme] .ui-refresh .channel-details summary { min-height: 44px; }
     :root[data-theme] .ui-refresh .channel-recent li { grid-template-columns: 1fr auto; }
     :root[data-theme] .ui-refresh .channel-recent li time { grid-column: 1 / -1; }
 }
 @media (max-width: 480px) {
-    :root[data-theme] .ui-refresh :is(.channel-actions, .channel-bulk, .channel-form-actions) > :is(form, a, button) { flex: 1 1 100%; }
+    :root[data-theme] .ui-refresh :is(.channel-actions, .channel-bulk, .channel-form-actions) > form,
+:root[data-theme] .ui-refresh :is(.channel-actions, .channel-bulk, .channel-form-actions) > a,
+:root[data-theme] .ui-refresh :is(.channel-actions, .channel-bulk, .channel-form-actions) > button { flex: 1 1 100%; }
     :root[data-theme] .ui-refresh :is(.channel-actions, .channel-bulk, .channel-form-actions) form button { width: 100%; }
 }
 :root[data-theme] .ui-refresh .telegram-link { display: grid; gap: var(--space-3); justify-items: start; }
