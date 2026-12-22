@@ -65,12 +65,12 @@ class ElliottCorrectionSuffixTest {
     }
 
     @Test void confidenceBucketsPreserveRoundedRankingAndEncounterOrderTies() throws Exception {
-        var rankingType = Class.forName(ElliottWaveDetectionService.class.getName() + "$CorrectionRanking");
+        var rankingType = Class.forName(ElliottDevelopingSearch.class.getName() + "$CorrectionRanking");
         var constructor = rankingType.getDeclaredConstructor();
         constructor.setAccessible(true);
         var ranking = constructor.newInstance();
-        var pivotType = Class.forName(ElliottWaveDetectionService.class.getName() + "$PivotType");
-        var pivotConstructor = Class.forName(ElliottWaveDetectionService.class.getName() + "$Pivot")
+        var pivotType = Class.forName(ElliottWaveRules.class.getName() + "$PivotType");
+        var pivotConstructor = Class.forName(ElliottWaveRules.class.getName() + "$Pivot")
                 .getDeclaredConstructor(int.class, pivotType, double.class);
         pivotConstructor.setAccessible(true);
         var first = new ArrayList<Object>();
