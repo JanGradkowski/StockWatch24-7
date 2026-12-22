@@ -46,6 +46,8 @@ public class UserViewModelAdvice {
                 ? new org.example.stockwatch247.config.ChartFeatures(false, false) : chartFeatures);
         if (user != null) {
             model.addAttribute("firstName", user.getFirstName());
+            // Names the account in the keys of what this browser keeps for it (unsent drawings, a draft).
+            model.addAttribute("accountId", user.getId());
             // Push devices follow the account's security version (V107); pwa.js re-sends this browser when it changes.
             model.addAttribute("pushRevision", user.getSecurityVersion());
             // Sidebar badges: what is waiting on each page, without opening it.

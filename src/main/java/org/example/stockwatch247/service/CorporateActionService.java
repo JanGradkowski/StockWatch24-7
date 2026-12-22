@@ -3,10 +3,14 @@ package org.example.stockwatch247.service;
 import org.example.stockwatch247.model.Candle;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.time.Instant;
+import java.time.LocalDate;
+import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
@@ -30,9 +34,15 @@ public class CorporateActionService {
     private static final int MAXIMUM_SPLIT_TERM = 50;
 
     private final JdbcTemplate jdbc;
+    private ChartSplitRescaler charts;
 
     public CorporateActionService(JdbcTemplate jdbc) {
         this.jdbc = jdbc;
+    }
+
+    @Autowired(required = false)
+    void configureCharts(ChartSplitRescaler charts) {
+        this.charts = charts;
     }
 
     public record SplitAdjustment(long cutoffTimestamp, double factor, int numerator, int denominator) {
@@ -154,8 +164,14 @@ public class CorporateActionService {
             events = rescaleSignals(symbol, ruleInterval, cutoff, f);
             events += rescaleCustomAlerts(symbol, ruleInterval, cutoff, f);
         }
+        Instant effective = effective(symbol, interval, split);
+        if (ruleInterval != null && charts != null) {
+            charts.rescaleAlerts(symbol, interval.toLowerCase(Locale.ROOT), ruleInterval, cutoff, effective, f);
+        }
         if ("1d".equalsIgnoreCase(interval)) {
-            rescaleDemoTrades(symbol, cutoff, f);
+            // One drawing serves every interval, so it moves once, with the daily candles, as demo trades do.
+            if (charts != null) charts.rescaleDrawings(symbol, effective, f);
+            rescaleDemoTrades(symbol, effective, f);
             jdbc.update("delete from live_quote_cache where symbol = ?", symbol);
         }
         if ("1d".equalsIgnoreCase(interval) || "1wk".equalsIgnoreCase(interval)) endIndexScreenReuse(symbol);
@@ -295,15 +311,37 @@ public class CorporateActionService {
         return jdbc.update("update custom_alert_events e set close_price = e.close_price / ? " + scope, f, symbol, ruleInterval, cutoff);
     }
 
-    private void rescaleDemoTrades(String symbol, long cutoff, double f) {
+    /**
+     * When prices set by hand start to be on the new basis: the weekday after the last old daily bar, so the weekend
+     * before a Monday split still counts as before it. A weekly or monthly bar does not say on which day of the next
+     * one the split fell; the daily series does once it has the split too, else the next bar's first day is used.
+     */
+    private Instant effective(String symbol, String interval, SplitAdjustment split) {
+        LocalDate last = LocalDate.ofInstant(Instant.ofEpochSecond(split.cutoffTimestamp()), ZoneOffset.UTC);
+        LocalDate first = last.plusDays(1);
+        if (!"1d".equalsIgnoreCase(interval)) {
+            boolean monthly = "1mo".equalsIgnoreCase(interval);
+            first = monthly ? last.plusMonths(1) : last.plusWeeks(1);
+            Long daily = jdbc.queryForObject("""
+                    select max(cutoff_timestamp) from corporate_actions where symbol = ? and time_interval = '1d'
+                      and numerator = ? and denominator = ? and cutoff_timestamp >= ? and cutoff_timestamp < ?
+                    """, Long.class, symbol, split.numerator(), split.denominator(), split.cutoffTimestamp(),
+                    (monthly ? first.plusMonths(1) : first.plusWeeks(1)).atStartOfDay(ZoneOffset.UTC).toEpochSecond());
+            if (daily != null) first = LocalDate.ofInstant(Instant.ofEpochSecond(daily), ZoneOffset.UTC).plusDays(1);
+        }
+        while (first.getDayOfWeek().getValue() > 5) first = first.plusDays(1);
+        return first.atStartOfDay(ZoneOffset.UTC).toInstant();
+    }
+
+    private void rescaleDemoTrades(String symbol, Instant effective, double f) {
         // A demo position bought before the split owns f times as many shares at 1/f the price.
-        java.sql.Timestamp splitTakesEffect = java.sql.Timestamp.from(
-                java.time.Instant.ofEpochSecond(cutoff).plus(java.time.Duration.ofDays(1)));
+        java.sql.Timestamp splitTakesEffect = java.sql.Timestamp.from(effective);
         jdbc.update("""
                 update virtual_trades set entry_price = entry_price / ?,
+                    stop_price = stop_price / ?, target_price = target_price / ?,
                     quantity = case when quantity is null then null else quantity * ? end
                 where stock_asset_id = (select id from stock_assets where ticker_symbol = ?) and entry_at < ?
-                """, f, f, symbol, splitTakesEffect);
+                """, f, f, f, f, symbol, splitTakesEffect);
         jdbc.update("""
                 update virtual_trades set exit_price = exit_price / ?
                 where stock_asset_id = (select id from stock_assets where ticker_symbol = ?)

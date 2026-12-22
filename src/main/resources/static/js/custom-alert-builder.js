@@ -380,7 +380,8 @@
 
   // ------------------------------------------------------------------ an unsaved new alert survives a closed tab
 
-  const DRAFT_KEY = 'stockwatch.customAlertDraft';
+  // The draft is the account's: someone else signing in on this browser is not offered it.
+  const DRAFT_KEY = `stockwatch.customAlertDraft.${document.getElementById('accountThemeSync')?.dataset.account || 'none'}`;
   let draftTimer = null;
   let draftReady = false;
   function scheduleDraft() {

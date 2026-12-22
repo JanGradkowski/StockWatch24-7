@@ -52,6 +52,8 @@ import java.util.regex.Pattern;
 public class ChartAlertService {
     private static final Logger log = LoggerFactory.getLogger(ChartAlertService.class);
     static final int MAX_ACTIVE_PER_USER = 200;
+    /** Switched-off and triggered alerts included: as many as the Custom alerts page lists. */
+    static final int MAX_PER_USER = 500;
     static final int MAX_DEFINITION_LENGTH = 16_000;
     static final int MAX_LABEL_LENGTH = 160;
     /** Candles evaluated per alert in one check; older ones after a long outage are skipped. */
@@ -155,8 +157,8 @@ public class ChartAlertService {
         return db.query("""
                 select id, symbol, interval, source_kind, source_id, label, condition, frequency, definition, active,
                        trigger_count, last_triggered_at, created_at
-                from chart_alerts where user_id = ? order by active desc, created_at desc, id desc limit 500
-                """, (row, index) -> new AlertView(row.getLong("id"), row.getString("symbol"),
+                from chart_alerts where user_id = ? order by active desc, created_at desc, id desc limit 
+                """ + MAX_PER_USER, (row, index) -> new AlertView(row.getLong("id"), row.getString("symbol"),
                 chartInterval(TimeInterval.valueOf(row.getString("interval"))), row.getString("source_kind"),
                 row.getString("source_id"), row.getString("label"), row.getString("condition"), row.getString("frequency"),
                 read(row.getString("definition")), row.getBoolean("active"), row.getInt("trigger_count"),
@@ -187,6 +189,10 @@ public class ChartAlertService {
         Integer active = db.queryForObject("select count(*) from chart_alerts where user_id = ? and active", Integer.class, userId);
         if (active != null && active >= MAX_ACTIVE_PER_USER) {
             throw new ConflictException("You already have " + MAX_ACTIVE_PER_USER + " active chart alerts. Delete or switch off one first.");
+        }
+        Integer all = db.queryForObject("select count(*) from chart_alerts where user_id = ?", Integer.class, userId);
+        if (all != null && all >= MAX_PER_USER) {
+            throw new ConflictException("You already have " + MAX_PER_USER + " chart alerts, including switched-off ones. Delete one first.");
         }
         requireTrackable(userId, symbol);
         Long id = db.queryForObject("""
@@ -327,7 +333,9 @@ public class ChartAlertService {
             try {
                 triggered += evaluate(alert, symbol, interval, series);
             } catch (RuntimeException failure) {
+                // Its candles stay unchecked, so the next check looks at them again (MAX_CATCH_UP bounds how many).
                 log.warn("Chart alert {} for {} {} could not be evaluated", alert.id(), symbol, interval, failure);
+                continue;
             }
             db.update("update chart_alerts set last_checked_timestamp = greatest(coalesce(last_checked_timestamp, 0), ?) where id = ?",
                     latest, alert.id());
@@ -610,8 +618,8 @@ public class ChartAlertService {
         return new LineRule(a, b, extendLeft, extendRight, false);
     }
 
-    private IndicatorRule indicatorRule(JsonNode definition) {
-        JsonNode list = definition.path("indicators");
+    /** The indicator an alert watches and those it reads, as the chart configured them. */
+    static List<IndicatorConfiguration> configurations(JsonNode list) {
         if (!list.isArray() || list.isEmpty() || list.size() > 8) throw new UserInputException("The alert definition is incomplete.");
         List<IndicatorConfiguration> configurations = new ArrayList<>();
         for (JsonNode node : list) {
@@ -623,6 +631,11 @@ public class ChartAlertService {
             });
             configurations.add(new IndicatorConfiguration(node.path("id").asString(""), node.path("type").asString(""), parameters));
         }
+        return configurations;
+    }
+
+    private IndicatorRule indicatorRule(JsonNode definition) {
+        List<IndicatorConfiguration> configurations = configurations(definition.path("indicators"));
         String target = definition.path("target").asString(configurations.getLast().id());
         if (configurations.stream().noneMatch(config -> config.id().equals(target))) throw new UserInputException("The alert definition is incomplete.");
         String output = definition.path("output").asString("");

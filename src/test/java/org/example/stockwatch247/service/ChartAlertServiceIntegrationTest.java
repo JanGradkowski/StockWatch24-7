@@ -114,6 +114,51 @@ class ChartAlertServiceIntegrationTest {
     }
 
     @Test
+    void switchedOffAlertsCountTowardsTheAccountsLimit() {
+        long owner = user();
+        String symbol = symbol();
+        candles(symbol, 0, 100, 101, 102);
+        var command = new ChartAlertService.CreateCommand(symbol, "1d", "DRAWING", "line-1", "Resistance", "CROSSES_UP", "ONCE",
+                node("{\"geometry\":\"HORIZONTAL\",\"price\":105}"));
+        long first = alerts.create(owner, command).id();
+        jdbc.update("""
+                insert into chart_alerts (user_id, symbol, interval, source_kind, source_id, label, condition, definition, frequency, active)
+                select user_id, symbol, interval, source_kind, source_id, label, condition, definition, frequency, false
+                from chart_alerts, generate_series(2, ?) where id = ?
+                """, ChartAlertService.MAX_PER_USER, first);
+
+        assertThat(alerts.listAll(owner)).hasSize(ChartAlertService.MAX_PER_USER);
+        assertThatThrownBy(() -> alerts.create(owner, command)).isInstanceOf(ConflictException.class)
+                .hasMessageContaining("500 chart alerts");
+        alerts.delete(owner, first);
+        assertThat(alerts.create(owner, command).active()).isTrue();
+    }
+
+    @Test
+    void aCandleWhoseEvaluationFailedIsCheckedAgain() {
+        long owner = user();
+        String symbol = symbol();
+        candles(symbol, 0, 100, 101, 102);
+        String line = "{\"geometry\":\"HORIZONTAL\",\"price\":105}";
+        long failing = alerts.create(owner, new ChartAlertService.CreateCommand(symbol, "1d", "DRAWING", "line-1", "Failing",
+                "CROSSES_UP", "ONCE", node(line))).id();
+        long healthy = alerts.create(owner, new ChartAlertService.CreateCommand(symbol, "1d", "DRAWING", "line-2", "Healthy",
+                "CROSSES_UP", "EVERY_BAR", node(line))).id();
+        jdbc.update("update chart_alerts set definition = '{}' where id = ?", failing);
+        candles(symbol, 3, 106);
+
+        assertThat(alerts.evaluate(symbol, TimeInterval.DAILY).triggered()).as("the other alert is still checked").isEqualTo(1);
+
+        jdbc.update("update chart_alerts set definition = ? where id = ?", line, failing);
+        candles(symbol, 4, 107);
+        assertThat(alerts.evaluate(symbol, TimeInterval.DAILY).triggered()).isEqualTo(1);
+        assertThat(alerts.latestUnread(owner, 8)).extracting(ChartAlertService.LatestChartAlertView::label)
+                .containsExactlyInAnyOrder("Failing", "Healthy");
+        assertThat(alerts.latestUnread(owner, 8)).allSatisfy(event -> assertThat(event.closePrice()).isEqualTo(106.0));
+        assertThat(alerts.get(owner, healthy).triggerCount()).isEqualTo(1);
+    }
+
+    @Test
     void everyBarAlertsFollowASlopedLineAndRectangle() {
         long owner = user();
         String symbol = symbol();

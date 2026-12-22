@@ -131,6 +131,8 @@ public class RateLimitFilter extends OncePerRequestFilter {
         response.getWriter().write("{\"error\":\"Too many requests. Please try again later.\"}");
     }
 
+    private static final java.util.Set<String> READS = java.util.Set.of("GET", "HEAD", "OPTIONS", "TRACE");
+
     private Limit limitFor(HttpServletRequest request) {
         String method = request.getMethod();
         String path = request.getRequestURI();
@@ -204,7 +206,18 @@ public class RateLimitFilter extends OncePerRequestFilter {
         if (path.startsWith("/api/custom-alerts/") && path.endsWith("/exit-comparison")) {
             return new Limit("exit-comparison", 20, Duration.ofMinutes(1), true);
         }
-        return null;
+        return READS.contains(method) ? null : writeLimit(path);
+    }
+
+    /** Every other write. Generous for a person at a page; a script in a loop stops here instead of at the database. */
+    private static Limit writeLimit(String path) {
+        // One request per changed drawing: hiding or restyling a full chart sends hundreds, and what is refused is sent again.
+        if (path.startsWith("/api/chart-state/")) return new Limit("chart-state-write", 600, Duration.ofMinutes(1), true);
+        // Opening and closing a demo trade each ask for a live price and a technical outlook.
+        if (path.startsWith("/api/virtual-trades/")) return new Limit("demo-trade-write", 30, Duration.ofMinutes(1), true);
+        // Adding or importing tickers can look up listings nobody opened yet.
+        if (path.startsWith("/api/watchlists")) return new Limit("watchlist-write", 60, Duration.ofMinutes(1), true);
+        return new Limit("write", 120, Duration.ofMinutes(1), true);
     }
 
     private boolean isInsiderProviderRequest(HttpServletRequest request) {

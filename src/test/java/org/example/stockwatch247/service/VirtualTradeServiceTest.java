@@ -204,6 +204,7 @@ class VirtualTradeServiceTest {
         ArgumentCaptor<VirtualTrade> captor = ArgumentCaptor.forClass(VirtualTrade.class);
         org.mockito.Mockito.verify(tradeRepository).saveAndFlush(captor.capture());
         VirtualTrade stored = captor.getValue();
+        when(tradeRepository.findOwnedById(stored.getId(), user)).thenReturn(Optional.of(stored));
         when(tradeRepository.findOwnedByIdForUpdate(stored.getId(), user)).thenReturn(Optional.of(stored));
         clock.at(1_771_000_060L);
 

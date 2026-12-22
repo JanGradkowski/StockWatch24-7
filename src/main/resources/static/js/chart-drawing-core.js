@@ -452,6 +452,7 @@
     }
 
     function readLocal(key, fallback) {
+        if (!key) return fallback;
         try {
             const raw = window.localStorage.getItem(key);
             return raw ? JSON.parse(raw) : fallback;
@@ -461,6 +462,7 @@
     }
 
     function writeLocal(key, value) {
+        if (!key) return false;
         try {
             if (value === undefined || value === null) window.localStorage.removeItem(key);
             else window.localStorage.setItem(key, JSON.stringify(value));
@@ -470,7 +472,38 @@
         }
     }
 
+    /**
+     * The key for this browser's copy of something that belongs to an account. It names the account, so the next person
+     * to sign in here gets their own; null (nothing is kept) on a page without one.
+     */
+    function accountKey(prefix, name) {
+        const account = document.getElementById('accountThemeSync')?.dataset.account;
+        return account ? `${prefix}:account-${account}:${name}` : null;
+    }
+
     /** Converts a drawing saved by the original Fibonacci/position tool (v1) to the current format. */
+    /** What one import request may carry: ChartStateService takes 200 drawings, the server 64 KB of JSON. */
+    const IMPORT_DRAWINGS = 200;
+    const IMPORT_BYTES = 48000;
+    const MAX_IMPORT_REQUESTS = 40;
+
+    function importBatches(drawings) {
+        const batches = [];
+        let size = 0;
+        drawings.forEach(drawing => {
+            const bytes = new Blob([JSON.stringify(drawing)]).size + 1;
+            const last = batches.at(-1);
+            if (last && last.length < IMPORT_DRAWINGS && size + bytes <= IMPORT_BYTES) {
+                last.push(drawing);
+                size += bytes;
+            } else {
+                batches.push([drawing]);
+                size = bytes;
+            }
+        });
+        return batches;
+    }
+
     function migrateLegacyDrawing(old) {
         if (!old || typeof old.id !== 'string' || !old.start || !old.end) return null;
         const startTime = toSeconds(old.start.time);
@@ -527,6 +560,9 @@
             this.legacyKeys = legacyKeys;
             this.versions = new Map();
             this.sent = new Map();
+            // Copies from before the keys named an account: whose they are is unknown, so nobody gets them.
+            writeLocal(`stockwatch:drawings:v2:server-cache:${symbol}`, null);
+            writeLocal(`stockwatch:drawings:v2:pending:${symbol}`, null);
             this.pending = readLocal(this.pendingKey(), {}) || {};
             this.retryTimer = null;
             this.loading = null;
@@ -550,9 +586,9 @@
             return store;
         }
 
-        cacheKey() { return `stockwatch:drawings:v2:server-cache:${this.symbol}`; }
+        cacheKey() { return accountKey('stockwatch:drawings:v2:server-cache', this.symbol); }
 
-        pendingKey() { return `stockwatch:drawings:v2:pending:${this.symbol}`; }
+        pendingKey() { return accountKey('stockwatch:drawings:v2:pending', this.symbol); }
 
         /** Calls {@code listener(drawings, origin)} after another chart saved; returns the unsubscribe function. */
         subscribe(listener) {
@@ -597,33 +633,56 @@
         /**
          * Brings drawings kept only in this browser into the account: per interval by the stock page before
          * account storage existed, and per page by the other chart pages (current format, or the original
-         * Fibonacci tool's).
+         * Fibonacci tool's). A drawing leaves the browser only once the account has it; the others are tried again
+         * the next time the chart opens.
          */
         async importLegacy(drawings) {
-            const imported = [];
-            for (const {key, interval} of this.legacyKeys) {
-                const current = readLocal(`stockwatch:drawings:v2:${key}`, null);
-                const original = readLocal(`stockwatch:fibonacci:v1:${key}`, null);
-                const found = [...(Array.isArray(current) ? current.filter(valid) : []),
-                    ...(Array.isArray(original) ? original.map(migrateLegacyDrawing).filter(Boolean) : [])];
-                found.forEach(drawing => {
-                    if (drawings.some(existing => existing.id === drawing.id) || imported.some(item => item.id === drawing.id)) return;
-                    drawing.intervals = interval ? [interval] : null;
-                    imported.push(drawing);
-                });
+            const sources = this.legacyKeys.flatMap(({key, interval}) => [
+                {key: `stockwatch:drawings:v2:${key}`, interval, read: drawing => valid(drawing) ? drawing : null},
+                {key: `stockwatch:fibonacci:v1:${key}`, interval, read: migrateLegacyDrawing}
+            ]).map(source => {
+                const kept = readLocal(source.key, null);
+                const items = (Array.isArray(kept) ? kept : []).map(raw => ({raw, drawing: source.read(raw)}));
+                return {...source, items: items.filter(item => item.drawing)};
+            }).filter(source => source.items.length);
+            const stored = new Set(drawings.map(drawing => drawing.id));
+            const waiting = new Map();
+            sources.forEach(({interval, items}) => items.forEach(({drawing}) => {
+                if (stored.has(drawing.id) || waiting.has(drawing.id)) return;
+                waiting.set(drawing.id, {...drawing, intervals: interval ? [interval] : null});
+            }));
+            const batches = importBatches([...waiting.values()]);
+            for (let requests = 0; batches.length && requests < MAX_IMPORT_REQUESTS; requests++) {
+                const batch = batches.shift();
+                const status = await this.sendImport(batch);
+                if (status === 200) {
+                    batch.forEach(drawing => { drawings.push(drawing); stored.add(drawing.id); this.versions.set(drawing.id, 1); });
+                } else if (status !== 400 && status !== 413) {
+                    break; // Offline, busy or full: the rest would fare no better now.
+                } else if (batch.length > 1) {
+                    // One refused drawing refuses its whole batch: halve it to find the ones that can be stored.
+                    const middle = Math.ceil(batch.length / 2);
+                    batches.unshift(batch.slice(0, middle), batch.slice(middle));
+                }
             }
-            if (!imported.length) return;
-            const response = await fetch(`/api/chart-state/drawings/import?symbol=${encodeURIComponent(this.symbol)}`, {
-                method: 'POST', credentials: 'same-origin',
-                headers: {'Content-Type': 'application/json', ...csrfHeaders()},
-                body: JSON.stringify({drawings: imported.slice(0, 200)})
+            sources.forEach(({key, items}) => {
+                const left = items.filter(({drawing}) => !stored.has(drawing.id)).map(({raw}) => raw);
+                writeLocal(key, left.length ? left : null);
             });
-            if (!response.ok) return;
-            imported.forEach(drawing => { drawings.push(drawing); this.versions.set(drawing.id, 1); });
-            this.legacyKeys.forEach(({key}) => {
-                writeLocal(`stockwatch:drawings:v2:${key}`, null);
-                writeLocal(`stockwatch:fibonacci:v1:${key}`, null);
-            });
+        }
+
+        /** The answer's status; 0 when there was none. */
+        async sendImport(batch) {
+            try {
+                const response = await fetch(`/api/chart-state/drawings/import?symbol=${encodeURIComponent(this.symbol)}`, {
+                    method: 'POST', credentials: 'same-origin',
+                    headers: {'Content-Type': 'application/json', ...csrfHeaders()},
+                    body: JSON.stringify({drawings: batch})
+                });
+                return response.ok ? 200 : response.status;
+            } catch (error) {
+                return 0;
+            }
         }
 
         /** {@code origin}: the manager saving, so the other charts of the symbol take its drawings. */
@@ -639,52 +698,62 @@
             return this.flush();
         }
 
-        async flush() {
-            const entries = Object.entries(this.pending);
-            if (!entries.length) return {status: 'saved'};
-            let failed = false;
-            for (const [id, value] of entries) {
-                try {
-                    const base = `/api/chart-state/drawings/${encodeURIComponent(id)}?symbol=${encodeURIComponent(this.symbol)}`;
-                    let response;
-                    if (value === null) {
-                        response = await fetch(base, {method: 'DELETE', credentials: 'same-origin', headers: csrfHeaders()});
-                    } else {
-                        const version = this.versions.get(id);
-                        response = await fetch(version ? `${base}&version=${version}` : base, {
-                            method: 'PUT', credentials: 'same-origin',
-                            headers: {'Content-Type': 'application/json', ...csrfHeaders()},
-                            body: JSON.stringify(value)
-                        });
-                        if (response.status === 409) {
-                            // Changed on another device: the server copy wins for this drawing.
-                            delete this.pending[id];
-                            this.conflict = true;
-                            continue;
-                        }
-                        if (response.ok) {
-                            const saved = await response.json();
-                            this.versions.set(id, saved.version);
-                        }
-                    }
-                    if (response.ok || response.status === 404) delete this.pending[id];
-                    else if (response.status === 400) delete this.pending[id];
-                    else failed = true;
-                } catch (error) {
-                    failed = true;
-                }
+        /**
+         * Sends what is waiting, one drawing at a time and never twice at once: a second save of a drawing needs the
+         * version the first one came back with. A change made while this runs is sent before it resolves.
+         */
+        flush() {
+            if (!this.flushing) this.flushing = this.sendPending();
+            return this.flushing;
+        }
+
+        async sendPending() {
+            // The versions are being read: sending meanwhile could pair a new version with an old answer.
+            await this.loading?.catch(() => {});
+            const failed = new Set();
+            let conflict = false;
+            for (;;) {
+                const next = Object.entries(this.pending).find(([id]) => !failed.has(id));
+                if (!next) break;
+                const [id, value] = next;
+                const outcome = await this.send(id, value);
+                if (outcome === 'failed') { failed.add(id); continue; }
+                if (outcome === 'conflict') conflict = true;
+                // Edited again while it was sent: the newer change is still to go.
+                if (this.pending[id] === value) delete this.pending[id];
             }
+            // Nothing is awaited from here on: a change made from now on starts a run of its own.
+            this.flushing = null;
             writeLocal(this.pendingKey(), this.pending);
-            if (failed) {
-                window.clearTimeout(this.retryTimer);
+            window.clearTimeout(this.retryTimer);
+            if (failed.size) {
                 this.retryTimer = window.setTimeout(() => this.flush(), 30000);
                 return {status: 'pending'};
             }
-            if (this.conflict) {
-                this.conflict = false;
-                return {status: 'conflict'};
+            return {status: conflict ? 'conflict' : 'saved'};
+        }
+
+        /** Sends one drawing ({@code null}: its deletion); 'sent', 'conflict', or 'failed' when it is worth another try. */
+        async send(id, value) {
+            try {
+                const base = `/api/chart-state/drawings/${encodeURIComponent(id)}?symbol=${encodeURIComponent(this.symbol)}`;
+                if (value === null) {
+                    const response = await fetch(base, {method: 'DELETE', credentials: 'same-origin', headers: csrfHeaders()});
+                    return response.ok || response.status === 404 || response.status === 400 ? 'sent' : 'failed';
+                }
+                const version = this.versions.get(id);
+                const response = await fetch(version ? `${base}&version=${version}` : base, {
+                    method: 'PUT', credentials: 'same-origin',
+                    headers: {'Content-Type': 'application/json', ...csrfHeaders()},
+                    body: JSON.stringify(value)
+                });
+                // Changed on another device: the server copy wins for this drawing.
+                if (response.status === 409) return 'conflict';
+                if (response.ok) this.versions.set(id, (await response.json()).version);
+                return response.ok || response.status === 404 || response.status === 400 ? 'sent' : 'failed';
+            } catch (error) {
+                return 'failed';
             }
-            return {status: 'saved'};
         }
     }
 

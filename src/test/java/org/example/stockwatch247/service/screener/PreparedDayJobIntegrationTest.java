@@ -571,6 +571,68 @@ class PreparedDayJobIntegrationTest {
     }
 
     @Test
+    void aStockYahooFinanceKeepsRefusingDoesNotHoldUpTheOthers() {
+        allow(0);
+        yahooServes();
+        job.open(false);
+        // The first in the queue: every slice used to start with it, be refused, and end there.
+        String refused = jdbc.queryForObject("""
+                select upper(a.ticker_symbol) from screen_member_facts f join stock_assets a on a.id = f.stock_asset_id
+                where f.status = 'PENDING' and upper(a.ticker_symbol) <> all (?) order by f.stock_asset_id limit 1
+                """, String.class, (Object) PreparedDayJob.PROBE.toArray(String[]::new));
+        when(yahoo.getTimeSeries(eq(refused), anyString(), anyInt())).thenThrow(YahooFinanceService.ProviderUnavailableException.class);
+
+        nextSlice();
+        nextSlice();
+
+        assertThat(pending()).as("everyone but the refused stock").isEqualTo(1);
+        assertThat(facts(refused, day)).containsEntry("status", "PENDING").containsEntry("attempts", 0);
+        assertThat(job.work()).as("it waits; nothing else is left").isZero();
+
+        for (int refusal = 0; refusal < PreparedDayJob.OWN_REFUSALS && pending() > 0; refusal++) {
+            assertThat(dayRow()).containsEntry("status", "PREPARING");
+            heldBackStocksAreDue();
+            // Others are served in between, here by the benchmark's download.
+            ReflectionTestUtils.setField(job, "yahooAnswered", System.nanoTime());
+            nextSlice();
+        }
+
+        assertThat(facts(refused, day)).containsEntry("status", "MISSING");
+        assertThat(dayRow()).as("the day still closes").containsEntry("status", "READY").containsEntry("fresh", 29);
+    }
+
+    @Test
+    void anUnreachableYahooFinanceGivesUpNoStock() {
+        allow(0);
+        yahooServes();
+        job.open(false);
+        when(yahoo.getTimeSeries(anyString(), anyString(), anyInt())).thenThrow(YahooFinanceService.ProviderUnavailableException.class);
+        nextSlice();
+        int queued = pending();
+
+        for (int minute = 0; minute < 40; minute++) {
+            heldBackStocksAreDue();
+            nextSlice();
+        }
+        assertThat(pending()).isEqualTo(queued);
+
+        org.mockito.Mockito.reset(yahoo);
+        yahooServes();
+        heldBackStocksAreDue();
+        nextSlice();
+        assertThat(dayRow()).containsEntry("status", "READY").containsEntry("fresh", 30);
+    }
+
+    private void nextSlice() {
+        ReflectionTestUtils.setField(job, "nextMinute", Instant.EPOCH);
+        job.work();
+    }
+
+    private void heldBackStocksAreDue() {
+        jdbc.update("update screen_member_facts set lease_until = null where status = 'PENDING'");
+    }
+
+    @Test
     void aUsedMinuteEndsTheSliceAtOnceAndTheMemberWaitsInTheQueue() {
         String limited = member(4);
         job.open(false);

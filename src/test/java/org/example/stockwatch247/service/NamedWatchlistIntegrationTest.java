@@ -534,6 +534,14 @@ class NamedWatchlistIntegrationTest {
         assertThat(lists.notificationOrigins(owner).get("TECHNICAL:"+event)).contains("Original name","Other list (deleted)").doesNotContain("Renamed");
         assertThat(lists.notificationOrigins(other)).isEmpty();
     }
+    @Test void anAccountHasALimitedNumberOfLists() {
+        db.update("insert into watchlists(user_id,name,description) select ?,'List '||n,'' from generate_series(1,?) n",owner.getId(),WatchlistService.MAX_LISTS-1);
+        long last=lists.create(owner,"Last one","");
+        assertThatThrownBy(()->lists.create(owner,"One too many","")).isInstanceOf(ConflictException.class).hasMessageContaining("at most 100 watchlists");
+        assertThat(lists.create(other,"Someone else's","")).isPositive();
+        lists.delete(owner,last);
+        assertThat(lists.create(owner,"Fits again","")).isPositive();
+    }
     @Test void importPreviewDeduplicatesAndBackgroundRetryIsIdempotent() {
         long id=lists.create(owner,"Import test","");
         var request=new WatchlistImportService.ImportRequest(List.of(asset.getTickerSymbol(),asset.getTickerSymbol()),List.of(),true,List.of("CANDLESTICK"),List.of("DAILY"));

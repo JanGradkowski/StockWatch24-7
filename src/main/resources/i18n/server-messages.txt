@@ -1163,6 +1163,9 @@ pl: Niektórych wybranych instrumentów nie ma już na tej liście. Odśwież st
 en: Use 1–{0} characters without control characters.
 pl: Użyj od 1 do {0} znaków bez znaków sterujących.
 
+en: You can have at most {0} watchlists. Delete one first.
+pl: Możesz mieć najwyżej {0} list obserwowanych. Najpierw usuń jedną z nich.
+
 en: Use at most {0} characters without control characters.
 pl: Użyj najwyżej {0} znaków bez znaków sterujących.
 
@@ -1713,6 +1716,9 @@ pl: Wybierz, jak często alert może się wyzwalać.
 
 en: You already have {0} active chart alerts. Delete or switch off one first.
 pl: Masz już {0} aktywnych alertów z wykresu. Najpierw usuń lub wyłącz jeden z nich.
+
+en: You already have {0} chart alerts, including switched-off ones. Delete one first.
+pl: Masz już {0} alertów z wykresu, wliczając wyłączone. Najpierw usuń jeden z nich.
 
 en: The chart alert was not found.
 pl: Nie znaleziono alertu z wykresu.
@@ -2509,6 +2515,9 @@ en: You can keep at most {0} saved screens. Delete one first.
 pl: Możesz mieć najwyżej {0} zapisanych skanów. Najpierw usuń jeden z nich.
 
 # PreparedDayJob (PR C1): a wrong screener.refresh.universes setting stops startup; only the log shows it
+en: Yahoo Finance refuses requests for {0}
+internal
+
 en: Unknown screener universe: {0}
 internal
 

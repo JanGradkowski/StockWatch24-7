@@ -91,4 +91,15 @@ class CorporateActionServiceTest {
         assertThat(MarketDataService.expectedPeriodsBetween("1d", friday, followingWednesday)).isEqualTo(3);
         assertThat(MarketDataService.expectedPeriodsBetween("1wk", START, START + 21 * DAY)).isEqualTo(3);
     }
+
+    @Test
+    void intradayGapsAreMeasuredInTheirOwnBars() {
+        long session = 13 * 1_800L; // 6.5 hours
+        assertThat(MarketDataService.expectedPeriodsBetween("1min", START, START + session)).isEqualTo(390);
+        assertThat(MarketDataService.expectedPeriodsBetween("5min", START, START + session)).isEqualTo(78);
+        assertThat(MarketDataService.expectedPeriodsBetween("15min", START, START + session)).isEqualTo(26);
+        assertThat(MarketDataService.expectedPeriodsBetween("30min", START, START + session)).isEqualTo(13);
+        assertThat(MarketDataService.expectedPeriodsBetween("60min", START, START + session)).isEqualTo(6);
+        assertThat(MarketDataService.expectedPeriodsBetween("15min", START, START)).isZero();
+    }
 }
