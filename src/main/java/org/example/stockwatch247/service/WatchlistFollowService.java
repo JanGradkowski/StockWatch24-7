@@ -40,8 +40,8 @@ public class WatchlistFollowService {
         if((ids==null || ids.isEmpty()) && (name==null || name.isBlank())) return after;
         return after.stream().filter(id -> !before.contains(id) || ids!=null && ids.contains(id)).toList();
     }
-    public Map<String,Object> apply(User user,String symbol,List<AlertRuleService.AlertRuleChange> changes,List<Long> ids,String name) {
-        boolean active=changes.stream().anyMatch(AlertRuleService.AlertRuleChange::active);
+    public Map<String,Object> apply(User user,String symbol,List<AlertViews.AlertRuleChange> changes,List<Long> ids,String name) {
+        boolean active=changes.stream().anyMatch(AlertViews.AlertRuleChange::active);
         if(active) lists.prepareListing(user,symbol,ids,true);
         return transactions.execute(status -> {
             var selected=prepare(user,symbol,active,ids,name);
@@ -52,7 +52,7 @@ public class WatchlistFollowService {
     }
 
     public Map<String, Object> applyDraft(User user, String symbol,
-            List<AlertRuleService.AlertRuleChange> changes, List<OutlookChange> outlookChanges,
+            List<AlertViews.AlertRuleChange> changes, List<OutlookChange> outlookChanges,
             List<Long> ids, String name) {
         var outlookDraft = outlookChanges == null ? List.<OutlookChange>of() : outlookChanges;
         if (changes == null || (changes.isEmpty() && outlookDraft.isEmpty()) || outlookDraft.size() > 3) {
@@ -64,7 +64,7 @@ public class WatchlistFollowService {
                 throw new UserInputException("Choose each outlook interval once.");
             }
         }
-        boolean active = changes.stream().anyMatch(AlertRuleService.AlertRuleChange::active)
+        boolean active = changes.stream().anyMatch(AlertViews.AlertRuleChange::active)
                 || outlookDraft.stream().anyMatch(OutlookChange::active);
         if (active) lists.prepareListing(user, symbol, ids, true);
         return transactions.execute(status -> {

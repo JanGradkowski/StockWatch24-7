@@ -4,6 +4,7 @@ import org.example.stockwatch247.model.enums.AlertPatternFamily;
 import org.example.stockwatch247.repository.UserRepository;
 import org.example.stockwatch247.security.SecurityInputValidator;
 import org.example.stockwatch247.service.AlertRuleService;
+import org.example.stockwatch247.service.AlertViews;
 import org.example.stockwatch247.service.ActivityArchiveQuery;
 import org.example.stockwatch247.service.SignalArchiveFilter;
 import org.example.stockwatch247.service.EmailVerificationService;
@@ -261,7 +262,7 @@ public class AuthController {
 
         if (currentUser != null) {
             var trackedCompanies = watchlists == null ? alertRuleService.getActiveCompanyViews(currentUser)
-                    : java.util.List.<AlertRuleService.TrackedCompanyView>of();
+                    : java.util.List.<AlertViews.TrackedCompanyView>of();
             var latestSignals = alertRuleService.getLatestSignalViews(currentUser);
             var latestOutlookChanges = technicalOutlookTrackingService == null
                     ? java.util.List.<TechnicalOutlookTrackingService.LatestOutlookChangeView>of()
@@ -331,7 +332,7 @@ public class AuthController {
             model.addAttribute("tickerNotificationUnreadCount",
                     congressionalUnreadCount + insiderUnreadCount);
             model.addAttribute("trackedInstrumentCount", Stream.of(
-                            trackedCompanies.stream().map(AlertRuleService.TrackedCompanyView::symbol),
+                            trackedCompanies.stream().map(AlertViews.TrackedCompanyView::symbol),
                             congressionalFollowedStocks.stream()
                                     .map(CongressionalActivityService.FollowedStockView::symbol),
                             insiderFollowedStocks.stream()
@@ -341,7 +342,7 @@ public class AuthController {
                     .distinct()
                     .count());
             model.addAttribute("activeRuleCount", trackedCompanies.stream()
-                    .mapToInt(AlertRuleService.TrackedCompanyView::ruleCount)
+                    .mapToInt(AlertViews.TrackedCompanyView::ruleCount)
                     .sum());
             model.addAttribute("technicalInstrumentCount", trackedCompanies.size());
             if (watchlists != null) {
@@ -397,7 +398,7 @@ public class AuthController {
         }
         var filter = new SignalArchiveFilter(state, ticker);
         model.addAttribute("firstName", currentUser.getFirstName());
-        AlertRuleService.CompanySignalArchive companyArchive = alertRuleService.getCompanySignalArchive(
+        AlertViews.CompanySignalArchive companyArchive = alertRuleService.getCompanySignalArchive(
                 currentUser, alertRuleId, sort, direction, page, filter);
         model.addAttribute("companyArchive", companyArchive);
         model.addAttribute("archive", companyArchive.archive());
@@ -417,7 +418,7 @@ public class AuthController {
             return "redirect:/login";
         }
         model.addAttribute("firstName", currentUser.getFirstName());
-        AlertRuleService.SignalDetailView signal = alertRuleService.getSignalDetail(currentUser, alertEventId);
+        AlertViews.SignalDetailView signal = alertRuleService.getSignalDetail(currentUser, alertEventId);
         model.addAttribute("signal", signal);
         model.addAttribute("samePointSignals", alertRuleService.getSamePointSignals(currentUser, alertEventId));
         model.addAttribute("displayScore", displayScore(currentUser, signal));
@@ -426,7 +427,7 @@ public class AuthController {
 
     private SignalScoringPreferencesService.DisplayScore displayScore(
             User user,
-            AlertRuleService.SignalDetailView signal) {
+            AlertViews.SignalDetailView signal) {
         List<SignalScoringPreferencesService.EvidenceSection> evidence = signal.reasons().stream()
                 .map(reason -> new SignalScoringPreferencesService.EvidenceSection(
                         reason.category(), reason.scoreLabel(), reason.statusLabel(), reason.caution(),
@@ -489,7 +490,7 @@ public class AuthController {
     @Autowired(required = false)
     private org.example.stockwatch247.service.customalert.CustomAlertService customAlerts;
 
-    private void archiveNavigation(Model model, AlertRuleService.SignalArchivePage archive,
+    private void archiveNavigation(Model model, AlertViews.SignalArchivePage archive,
                                    SignalArchiveFilter filter, String path) {
         model.addAttribute("archiveFilter", filter);
         var location = org.springframework.web.util.UriComponentsBuilder.fromPath(path);
@@ -812,10 +813,10 @@ public class AuthController {
     public record DashboardLatestSignalView(
             String kind,
             LocalDateTime occurredAt,
-            AlertRuleService.LatestSignalView technicalSignal,
+            AlertViews.LatestSignalView technicalSignal,
             TechnicalOutlookTrackingService.LatestOutlookChangeView outlookChange,
             org.example.stockwatch247.service.ChartAlertService.LatestChartAlertView chartAlert) {
-        private static DashboardLatestSignalView technical(AlertRuleService.LatestSignalView signal) {
+        private static DashboardLatestSignalView technical(AlertViews.LatestSignalView signal) {
             return new DashboardLatestSignalView("TECHNICAL", signal.sentAt(), signal, null, null);
         }
 

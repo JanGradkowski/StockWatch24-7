@@ -233,7 +233,7 @@ public class WatchlistService {
         Object[] params={id,search,"%"+search+"%","%"+search+"%",filter,filter,filter};
         long count=db.queryForObject("select count(*) "+where,Long.class,params);
         List<Object> paged=new ArrayList<>(Arrays.asList(params)); paged.add(offset);
-        var tracked=new HashMap<String,AlertRuleService.TrackedCompanyView>();
+        var tracked=new HashMap<String,AlertViews.TrackedCompanyView>();
         String order="a.ticker_symbol";
         if(("gain".equals(sort) || "loss".equals(sort)) && completion!=null) {
             // The latest two completed daily closes, the same ones the price column shows.
@@ -288,8 +288,8 @@ public class WatchlistService {
     }
     public record ListView(long id,String name,String description,boolean pinned,long instruments,long monitored,long unread,List<String> allowedTypes) {}
     /** A list member; {@code quote} is its latest completed daily close from stored candles, or null without two. */
-    public record MemberView(String symbol,String companyName,String exchange,String currency,String instrumentType,AlertRuleService.TrackedCompanyView monitoring,List<WatchlistSignalSettingsService.Selection> signals,long unreadSignalCount,HomeStocksService.Quote quote) {
-        public MemberView(String symbol,String companyName,String exchange,String currency,String instrumentType,AlertRuleService.TrackedCompanyView monitoring) {
+    public record MemberView(String symbol,String companyName,String exchange,String currency,String instrumentType,AlertViews.TrackedCompanyView monitoring,List<WatchlistSignalSettingsService.Selection> signals,long unreadSignalCount,HomeStocksService.Quote quote) {
+        public MemberView(String symbol,String companyName,String exchange,String currency,String instrumentType,AlertViews.TrackedCompanyView monitoring) {
             this(symbol,companyName,exchange,currency,instrumentType,monitoring,List.of(),0,null);
         }
     }

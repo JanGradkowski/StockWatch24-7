@@ -13,28 +13,28 @@ class SignalToneTest {
 
     @Test
     void aPatternWaitingForConfirmationIsWaitingAndAFinishedOneIsDone() {
-        assertThat(AlertRuleService.signalTone(AlertPatternFamily.CANDLESTICK, lifecycle(SignalLifecycleStatus.DETECTED, null, null)))
+        assertThat(SignalDescriptions.signalTone(AlertPatternFamily.CANDLESTICK, lifecycle(SignalLifecycleStatus.DETECTED, null, null)))
                 .isEqualTo("waiting");
-        assertThat(AlertRuleService.signalTone(AlertPatternFamily.CANDLESTICK, lifecycle(SignalLifecycleStatus.POTENTIAL, null, null)))
+        assertThat(SignalDescriptions.signalTone(AlertPatternFamily.CANDLESTICK, lifecycle(SignalLifecycleStatus.POTENTIAL, null, null)))
                 .isEqualTo("waiting");
-        assertThat(AlertRuleService.signalTone(AlertPatternFamily.CANDLESTICK, lifecycle(SignalLifecycleStatus.CONFIRMED, null, null)))
+        assertThat(SignalDescriptions.signalTone(AlertPatternFamily.CANDLESTICK, lifecycle(SignalLifecycleStatus.CONFIRMED, null, null)))
                 .isEqualTo("done");
     }
 
     @Test
     void anOpenTradePlanOrProjectionIsStillMeasured() {
-        assertThat(AlertRuleService.signalTone(AlertPatternFamily.ELLIOTT_WAVE, lifecycle(SignalLifecycleStatus.INVALIDATED, "PROJECTION_ONLY", null)))
+        assertThat(SignalDescriptions.signalTone(AlertPatternFamily.ELLIOTT_WAVE, lifecycle(SignalLifecycleStatus.INVALIDATED, "PROJECTION_ONLY", null)))
                 .as("a cancelled Elliott pattern whose projection is still followed").isEqualTo("open");
-        assertThat(AlertRuleService.signalTone(AlertPatternFamily.ELLIOTT_WAVE, lifecycle(SignalLifecycleStatus.DETECTED, "ACTIVE", null)))
+        assertThat(SignalDescriptions.signalTone(AlertPatternFamily.ELLIOTT_WAVE, lifecycle(SignalLifecycleStatus.DETECTED, "ACTIVE", null)))
                 .as("a detected pattern still waits for confirmation").isEqualTo("waiting");
-        assertThat(AlertRuleService.signalTone(AlertPatternFamily.HARMONIC_FORMATION, lifecycle(SignalLifecycleStatus.DETECTED, null, "ACTIVE")))
+        assertThat(SignalDescriptions.signalTone(AlertPatternFamily.HARMONIC_FORMATION, lifecycle(SignalLifecycleStatus.DETECTED, null, "ACTIVE")))
                 .as("a harmonic trade already open with its stop is running, not waiting").isEqualTo("open");
-        assertThat(AlertRuleService.signalTone(AlertPatternFamily.HARMONIC_FORMATION, lifecycle(SignalLifecycleStatus.DETECTED, null, "STOPPED")))
+        assertThat(SignalDescriptions.signalTone(AlertPatternFamily.HARMONIC_FORMATION, lifecycle(SignalLifecycleStatus.DETECTED, null, "STOPPED")))
                 .isEqualTo("done");
     }
 
-    private static AlertRuleService.SignalLifecycleView lifecycle(SignalLifecycleStatus status, String elliottPlan, String harmonicStop) {
-        AlertRuleService.SignalLifecycleView view = mock(AlertRuleService.SignalLifecycleView.class);
+    private static AlertViews.SignalLifecycleView lifecycle(SignalLifecycleStatus status, String elliottPlan, String harmonicStop) {
+        AlertViews.SignalLifecycleView view = mock(AlertViews.SignalLifecycleView.class);
         when(view.status()).thenReturn(status);
         when(view.elliottTradePlanStatus()).thenReturn(elliottPlan);
         when(view.harmonicStopStatus()).thenReturn(harmonicStop);

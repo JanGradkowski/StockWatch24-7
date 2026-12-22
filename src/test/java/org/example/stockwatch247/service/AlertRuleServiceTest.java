@@ -100,18 +100,18 @@ class AlertRuleServiceTest {
         when(candles.findBySymbolAndTimeIntervalOrderByTimestampAsc("MSFT", "1d"))
                 .thenReturn(history);
 
-        AlertRuleService.SignalDetailView detail = service.getSignalDetail(user, 707L);
+        AlertViews.SignalDetailView detail = service.getSignalDetail(user, 707L);
 
         assertThat(detail.patternLabel()).isEqualTo("Gartley");
         assertThat(detail.patternFamily()).isEqualTo(AlertPatternFamily.HARMONIC_FORMATION);
-        assertThat(detail.reasons()).extracting(AlertRuleService.SignalReasonView::category)
+        assertThat(detail.reasons()).extracting(AlertViews.SignalReasonView::category)
                 .contains("Primary B ratio", "Completion ratio", "Secondary ratios");
-        assertThat(detail.reasons()).extracting(AlertRuleService.SignalReasonView::scoreLabel)
+        assertThat(detail.reasons()).extracting(AlertViews.SignalReasonView::scoreLabel)
                 .contains("33/35", "43/45", "18/20");
         assertThat(detail.researchHorizonLabel()).isNull();
         assertThat(detail.setupExplanation()).contains("hard structural rule", "non-hard Fibonacci");
         assertThat(detail.chart().harmonic()).isNotNull();
-        assertThat(detail.chart().harmonic().points()).extracting(AlertRuleService.HarmonicChartPointView::label)
+        assertThat(detail.chart().harmonic().points()).extracting(AlertViews.HarmonicChartPointView::label)
                 .containsExactly("X", "A", "B", "C", "D");
         assertThat(detail.chart().harmonic().measurements()).containsEntry("B_XA", .618);
         assertThat(detail.results().available()).isTrue();
@@ -239,9 +239,9 @@ class AlertRuleServiceTest {
         Map<String, Object> state = service.getAlertState(user, "NFLX");
 
         assertThat(state.get("activeRules")).isEqualTo(List.of(
-                new AlertRuleService.ActiveRuleSummary(
+                new AlertViews.ActiveRuleSummary(
                         4L, "ELLIOTT_WAVE", "Elliott Wave", "DAILY", "Daily", "SELL"),
-                new AlertRuleService.ActiveRuleSummary(
+                new AlertViews.ActiveRuleSummary(
                         3L, "CANDLESTICK", "Candlestick", "WEEKLY", "Weekly", "BUY")
         ));
     }
@@ -280,7 +280,7 @@ class AlertRuleServiceTest {
         when(candleRepository.findBySymbolAndTimeIntervalOrderByTimestampAsc("MARA", "1wk"))
                 .thenReturn(candles);
 
-        AlertRuleService.ElliottWaveSignalCard card = service
+        AlertViews.ElliottWaveSignalCard card = service
                 .getElliottWaveSignalCards(user, "MARA", TimeInterval.WEEKLY)
                 .getFirst();
 
@@ -453,11 +453,11 @@ class AlertRuleServiceTest {
         when(alertEventRepository.countByAlertRuleAndReadAtIsNull(maraDailyBuy)).thenReturn(1L);
         when(alertEventRepository.countByAlertRuleAndReadAtIsNull(maraWeeklySell)).thenReturn(2L);
 
-        List<AlertRuleService.TrackedCompanyView> companies = service.getActiveCompanyViews(user);
+        List<AlertViews.TrackedCompanyView> companies = service.getActiveCompanyViews(user);
 
-        assertThat(companies).extracting(AlertRuleService.TrackedCompanyView::symbol)
+        assertThat(companies).extracting(AlertViews.TrackedCompanyView::symbol)
                 .containsExactly("AAPL", "MARA");
-        AlertRuleService.TrackedCompanyView maraView = companies.get(1);
+        AlertViews.TrackedCompanyView maraView = companies.get(1);
         assertThat(maraView.representativeAlertId()).isEqualTo(11L);
         assertThat(maraView.ruleCount()).isEqualTo(2);
         assertThat(maraView.unreadSignalCount()).isEqualTo(3L);
@@ -490,13 +490,13 @@ class AlertRuleServiceTest {
                 .findByUserAndIsActiveTrueOrderByStockAsset_TickerSymbolAscIntervalAscPatternFamilyAscTradeSignalAsc(user))
                 .thenReturn(List.of(indexRule, etfRule));
 
-        List<AlertRuleService.TrackedCompanyView> companies = service.getActiveCompanyViews(user);
+        List<AlertViews.TrackedCompanyView> companies = service.getActiveCompanyViews(user);
 
-        assertThat(companies).extracting(AlertRuleService.TrackedCompanyView::instrumentType)
+        assertThat(companies).extracting(AlertViews.TrackedCompanyView::instrumentType)
                 .containsExactly(InstrumentType.INDEX, InstrumentType.ETF);
-        assertThat(companies).extracting(AlertRuleService.TrackedCompanyView::instrumentTypeLabel)
+        assertThat(companies).extracting(AlertViews.TrackedCompanyView::instrumentTypeLabel)
                 .containsExactly("Index", "ETF");
-        assertThat(companies).extracting(AlertRuleService.TrackedCompanyView::instrumentGroup)
+        assertThat(companies).extracting(AlertViews.TrackedCompanyView::instrumentGroup)
                 .containsOnly("funds");
     }
 
@@ -528,10 +528,10 @@ class AlertRuleServiceTest {
                 ))
                 .thenReturn(List.of(latest));
 
-        List<AlertRuleService.LatestSignalView> signals = service.getLatestSignalViews(user);
+        List<AlertViews.LatestSignalView> signals = service.getLatestSignalViews(user);
 
         assertThat(signals).hasSize(1);
-        AlertRuleService.LatestSignalView signal = signals.getFirst();
+        AlertViews.LatestSignalView signal = signals.getFirst();
         assertThat(signal.id()).isEqualTo(302L);
         assertThat(signal.symbol()).isEqualTo("MARA");
         assertThat(signal.companyName()).isEqualTo("MARA Holdings, Inc.");
@@ -595,7 +595,7 @@ class AlertRuleServiceTest {
                 org.mockito.ArgumentMatchers.eq(user),
                 org.mockito.ArgumentMatchers.any(Pageable.class)))
                 .thenReturn(new PageImpl<>(List.of(event), PageRequest.of(0, 50), 1));
-        AlertRuleService.SignalArchivePage archive = service.getSignalArchive(user, "ticker", "asc", 0);
+        AlertViews.SignalArchivePage archive = service.getSignalArchive(user, "ticker", "asc", 0);
 
         assertThat(archive.totalSignals()).isEqualTo(1);
         assertThat(archive.sort()).isEqualTo("ticker");
@@ -639,7 +639,7 @@ class AlertRuleServiceTest {
                 org.mockito.ArgumentMatchers.any(Pageable.class)))
                 .thenReturn(new PageImpl<>(List.of(event), PageRequest.of(0, 50), 1));
 
-        AlertRuleService.CompanySignalArchive companyArchive = service.getCompanySignalArchive(
+        AlertViews.CompanySignalArchive companyArchive = service.getCompanySignalArchive(
                 user, 31L, "date", "desc", 0);
 
         assertThat(companyArchive.symbol()).isEqualTo("NFLX");
@@ -695,7 +695,7 @@ class AlertRuleServiceTest {
                 org.mockito.ArgumentMatchers.eq(user),
                 org.mockito.ArgumentMatchers.any(Pageable.class)))
                 .thenReturn(new PageImpl<>(List.of(event), PageRequest.of(0, 50), 1));
-        AlertRuleService.SignalArchiveEntry entry =
+        AlertViews.SignalArchiveEntry entry =
                 service.getSignalArchive(user, "date", "desc", 0).signals().getFirst();
 
         assertThat(entry.signal().directionLabel()).isEqualTo("Confirmed sell/short");
@@ -736,7 +736,7 @@ class AlertRuleServiceTest {
         when(candleRepository.findTop100BySymbolAndTimeIntervalOrderByTimestampDesc("AAPL", "1d"))
                 .thenReturn(List.of(new Candle("AAPL", "1d", signalTimestamp + 86_400L, 101.0, 104.0, 100.5, 103.0, 1_000L)));
 
-        AlertRuleService.SignalArchiveEntry entry =
+        AlertViews.SignalArchiveEntry entry =
                 service.getSignalArchive(user, "date", "desc", 0).signals().getFirst();
 
         assertThat(entry.outcome().label()).isEqualTo("Open · current return");
@@ -786,9 +786,9 @@ class AlertRuleServiceTest {
 
         when(alertEventRepository.findAllByAlertRule_User(user))
                 .thenReturn(List.of(unavailable, event));
-        AlertRuleService.SignalArchivePage archive = service
+        AlertViews.SignalArchivePage archive = service
                 .getSignalArchive(user, "trade-return", "asc", 0);
-        AlertRuleService.SignalArchiveEntry result = archive.signals().getFirst();
+        AlertViews.SignalArchiveEntry result = archive.signals().getFirst();
 
         assertThat(result.outcome().label()).isEqualTo("Stop loss reached");
         assertThat(result.outcome().returnPercent()).isEqualTo(-2.0);
@@ -832,7 +832,7 @@ class AlertRuleServiceTest {
                 org.mockito.ArgumentMatchers.any(Pageable.class)))
                 .thenReturn(new PageImpl<>(List.of(event), PageRequest.of(0, 50), 1));
 
-        AlertRuleService.SignalArchiveOutcome outcome = service
+        AlertViews.SignalArchiveOutcome outcome = service
                 .getSignalArchive(user, "date", "desc", 0)
                 .signals().getFirst().outcome();
 
@@ -868,7 +868,7 @@ class AlertRuleServiceTest {
                 org.mockito.ArgumentMatchers.eq(user), org.mockito.ArgumentMatchers.any(Pageable.class)))
                 .thenReturn(new PageImpl<>(List.of(event), PageRequest.of(0, 50), 1));
 
-        AlertRuleService.SignalArchiveEntry entry = service
+        AlertViews.SignalArchiveEntry entry = service
                 .getSignalArchive(user, "date", "desc", 0).signals().getFirst();
 
         assertThat(entry.outcome().label()).isEqualTo("Time stop");
@@ -910,7 +910,7 @@ class AlertRuleServiceTest {
                 .thenReturn(List.of(new Candle(
                         "MARA", "1d", 250L, 116.0, 117.0, 113.0, 114.0, 1_000L)));
 
-        AlertRuleService.SignalArchiveEntry entry = service
+        AlertViews.SignalArchiveEntry entry = service
                 .getSignalArchive(user, "date", "desc", 0).signals().getFirst();
 
         assertThat(entry.stageOutcomes()).hasSize(2);
@@ -989,7 +989,7 @@ class AlertRuleServiceTest {
 
         service.getSignalArchive(user, "confidence", "desc", 0);
         service.getSignalArchive(user, "status", "asc", 0);
-        AlertRuleService.SignalArchivePage intervalArchive = service
+        AlertViews.SignalArchivePage intervalArchive = service
                 .getSignalArchive(user, "interval", "asc", 0);
 
         org.mockito.ArgumentCaptor<Pageable> pageableCaptor = org.mockito.ArgumentCaptor.forClass(Pageable.class);
@@ -1053,7 +1053,7 @@ class AlertRuleServiceTest {
         when(alertEventRepository.findByAlertRuleOrderBySignalCandleTimestampDesc(monthlyElliottSell))
                 .thenReturn(List.of());
 
-        AlertRuleService.CompanySignalHistory history = service.getCompanySignalHistory(
+        AlertViews.CompanySignalHistory history = service.getCompanySignalHistory(
                 user, weeklyCandleBuy.getId());
 
         assertThat(history.symbol()).isEqualTo("MARA");
@@ -1134,7 +1134,7 @@ class AlertRuleServiceTest {
         event.setLifecycleUpdatedAt(LocalDateTime.of(2026, 7, 24, 22, 15));
         when(alertEventRepository.findOwnedByIdAndUser(301L, user)).thenReturn(Optional.of(event));
 
-        AlertRuleService.SignalDetailView detail = service.getSignalDetail(user, 301L);
+        AlertViews.SignalDetailView detail = service.getSignalDetail(user, 301L);
 
         // Viewing is a GET; the page marks the signal read with a separate POST.
         assertThat(event.isRead()).isFalse();
@@ -1157,7 +1157,7 @@ class AlertRuleServiceTest {
         assertThat(detail.scoreVersion()).isEqualTo(CandlePatternDetectionService.SETUP_SCORE_VERSION);
         assertThat(detail.setupExplanation()).contains("experimental", "not demonstrated stable");
         assertThat(detail.reasonsAvailable()).isTrue();
-        assertThat(detail.reasons()).extracting(AlertRuleService.SignalReasonView::category)
+        assertThat(detail.reasons()).extracting(AlertViews.SignalReasonView::category)
                 .containsExactly("Pattern geometry", "Momentum", "Calibration");
         assertThat(detail.reasons().getLast().caution()).isTrue();
         assertThat(detail.reasons()).allSatisfy(reason -> {
@@ -1200,16 +1200,16 @@ class AlertRuleServiceTest {
         event.setClosePrice(19.42);
         when(alertEventRepository.findOwnedByIdAndUser(302L, user)).thenReturn(Optional.of(event));
 
-        AlertRuleService.SignalDetailView detail = service.getSignalDetail(user, 302L);
+        AlertViews.SignalDetailView detail = service.getSignalDetail(user, 302L);
 
-        assertThat(detail.reasons()).extracting(AlertRuleService.SignalReasonView::category)
+        assertThat(detail.reasons()).extracting(AlertViews.SignalReasonView::category)
                 .containsExactly("Trend indicators", "Momentum");
-        assertThat(detail.reasons()).extracting(AlertRuleService.SignalReasonView::scoreLabel)
+        assertThat(detail.reasons()).extracting(AlertViews.SignalReasonView::scoreLabel)
                 .containsExactly("0/20", "15/15");
-        assertThat(detail.reasons()).extracting(AlertRuleService.SignalReasonView::statusLabel)
+        assertThat(detail.reasons()).extracting(AlertViews.SignalReasonView::statusLabel)
                 .containsExactly("No supporting points", "Full score");
         assertThat(detail.reasons().getFirst().details())
-                .extracting(AlertRuleService.SignalReasonDetailView::label)
+                .extracting(AlertViews.SignalReasonDetailView::label)
                 .containsExactly(
                         "Indicator profile",
                         "EMA(8) vs EMA(21)",
@@ -1291,7 +1291,7 @@ class AlertRuleServiceTest {
         when(candleRepository.findBySymbolAndTimeIntervalOrderByTimestampAsc(symbol, "1wk"))
                 .thenReturn(completeCachedHistory);
 
-        AlertRuleService.SignalDetailView detail = service.getSignalDetail(user, 303L);
+        AlertViews.SignalDetailView detail = service.getSignalDetail(user, 303L);
 
         assertThat(detail.chart().available()).isTrue();
         assertThat(detail.chart().candles()).hasSize(11);
@@ -1367,7 +1367,7 @@ class AlertRuleServiceTest {
         when(candleRepository.findBySymbolAndTimeIntervalOrderByTimestampAsc(symbol, "1d"))
                 .thenReturn(cachedHistory);
 
-        AlertRuleService.SignalDetailView detail = service.getSignalDetail(user, 305L);
+        AlertViews.SignalDetailView detail = service.getSignalDetail(user, 305L);
 
         assertThat(detail.results().available()).isTrue();
         assertThat(detail.results().availableForwardCandles()).isEqualTo(12);
@@ -1426,14 +1426,14 @@ class AlertRuleServiceTest {
         when(candleRepository.findBySymbolAndTimeIntervalOrderByTimestampAsc(symbol, "1mo"))
                 .thenReturn(cachedHistory);
 
-        AlertRuleService.SignalDetailView detail = service.getSignalDetail(user, 304L);
+        AlertViews.SignalDetailView detail = service.getSignalDetail(user, 304L);
 
         assertThat(detail.chart().elliottWave()).isNotNull();
         assertThat(detail.chart().elliottWave().direction()).isEqualTo("BULLISH");
         assertThat(detail.chart().elliottWave().correctionComplete()).isFalse();
         assertThat(detail.chart().elliottWave().confirmationTimestamp()).isLessThan(signalTimestamp);
         assertThat(detail.chart().elliottWave().points())
-                .extracting(AlertRuleService.ElliottWaveChartPointView::label)
+                .extracting(AlertViews.ElliottWaveChartPointView::label)
                 .containsExactly("", "I", "II", "III", "IV", "V");
         assertThat(detail.chart().summary()).contains("pivot to pivot", "stock chart");
     }
@@ -1490,7 +1490,7 @@ class AlertRuleServiceTest {
         when(projectionService.latestVisible(306L, user)).thenReturn(Optional.empty());
         when(projectionService.history(306L, user)).thenReturn(List.of());
 
-        AlertRuleService.SignalDetailView detail = service.getSignalDetail(user, 306L);
+        AlertViews.SignalDetailView detail = service.getSignalDetail(user, 306L);
 
         assertThat(detail.chart().elliottWave()).isNotNull();
         assertThat(detail.chart().elliottWave().direction()).isEqualTo("BULLISH");
@@ -1498,10 +1498,10 @@ class AlertRuleServiceTest {
                 .isEqualTo(confirmationTimestamp);
         assertThat(detail.chart().elliottWave().waveTwoRetracement()).isCloseTo(.6, within(.0001));
         assertThat(detail.chart().elliottWave().points())
-                .extracting(AlertRuleService.ElliottWaveChartPointView::label)
+                .extracting(AlertViews.ElliottWaveChartPointView::label)
                 .containsExactly("0", "I", "II");
         assertThat(detail.chart().elliottWave().points())
-                .extracting(AlertRuleService.ElliottWaveChartPointView::timestamp)
+                .extracting(AlertViews.ElliottWaveChartPointView::timestamp)
                 .containsExactly(waveZeroTimestamp, waveOneTimestamp, waveTwoTimestamp);
         // Opening the page stores nothing; the scheduled backfill adds the missing projection.
         verify(projectionService, org.mockito.Mockito.never()).backfillIfMissing(

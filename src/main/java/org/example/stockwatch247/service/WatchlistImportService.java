@@ -177,9 +177,9 @@ public class WatchlistImportService {
         lists.attach(user,item.symbol(),List.of(work.listId()),null);
         if(settings.applySettings() && signalSettings.configured(work.listId())) monitoring.applyDefaults(user,work.listId(),assets.findByTickerSymbolIgnoreCase(item.symbol()).orElseThrow().getId());
         if(settings.selections()==null && settings.monitor() && !alreadyMonitored) {
-            List<AlertRuleService.AlertRuleChange> changes=new ArrayList<>();
+            List<AlertViews.AlertRuleChange> changes=new ArrayList<>();
             for(String interval:settings.intervals()) for(String family:settings.families()) for(TradeSignal direction:List.of(TradeSignal.BUY,TradeSignal.SELL))
-                changes.add(new AlertRuleService.AlertRuleChange(TimeInterval.valueOf(interval),direction,AlertPatternFamily.valueOf(family),true));
+                changes.add(new AlertViews.AlertRuleChange(TimeInterval.valueOf(interval),direction,AlertPatternFamily.valueOf(family),true));
             alerts.applyAlertChanges(user,item.symbol(),changes);
             changes.forEach(change->signalSettings.record(user,item.symbol(),List.of(work.listId()),change.patternFamily().name(),change.interval().name(),change.signal().name(),true));
         }

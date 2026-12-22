@@ -1,7 +1,7 @@
 package org.example.stockwatch247.template;
 
 import org.example.stockwatch247.controller.AuthController.ActivitySignalArchivePage;
-import org.example.stockwatch247.service.AlertRuleService.SignalArchivePage;
+import org.example.stockwatch247.service.AlertViews.SignalArchivePage;
 import org.junit.jupiter.api.Test;
 import org.springframework.mock.web.MockHttpServletRequest;
 import org.springframework.mock.web.MockHttpServletResponse;

@@ -38,9 +38,9 @@ class AlertQuotaServiceTest {
         when(fixture.rules.save(any(AlertRule.class))).thenAnswer(invocation -> invocation.getArgument(0));
 
         fixture.service.applyAlertChanges(fixture.user, "AAPL", List.of(
-                new AlertRuleService.AlertRuleChange(
+                new AlertViews.AlertRuleChange(
                         TimeInterval.DAILY, TradeSignal.BUY, AlertPatternFamily.CANDLESTICK, true),
-                new AlertRuleService.AlertRuleChange(
+                new AlertViews.AlertRuleChange(
                         TimeInterval.WEEKLY, TradeSignal.SELL, AlertPatternFamily.CANDLESTICK, true)
         ));
 
@@ -53,9 +53,9 @@ class AlertQuotaServiceTest {
         Fixture fixture = fixture();
 
         assertThatThrownBy(() -> fixture.service.applyAlertChanges(fixture.user, "AAPL", List.of(
-                new AlertRuleService.AlertRuleChange(
+                new AlertViews.AlertRuleChange(
                         TimeInterval.DAILY, TradeSignal.BUY, AlertPatternFamily.CANDLESTICK, true),
-                new AlertRuleService.AlertRuleChange(
+                new AlertViews.AlertRuleChange(
                         TimeInterval.DAILY, TradeSignal.BUY, AlertPatternFamily.CANDLESTICK, false)
         )))
                 .isInstanceOf(IllegalArgumentException.class)

@@ -6,6 +6,7 @@ import org.example.stockwatch247.model.enums.TimeInterval;
 import org.example.stockwatch247.model.enums.TradeSignal;
 import org.example.stockwatch247.repository.UserRepository;
 import org.example.stockwatch247.service.AlertRuleService;
+import org.example.stockwatch247.service.AlertViews;
 import org.junit.jupiter.api.Test;
 
 import java.security.Principal;
@@ -106,13 +107,13 @@ class AlertControllerTest {
         assertThat(response.getBody()).isEqualTo(state);
         verify(service).applyAlertChanges(eq(user), eq("AAPL"), argThat(changes ->
                 changes.equals(List.of(
-                        new AlertRuleService.AlertRuleChange(
+                        new AlertViews.AlertRuleChange(
                                 TimeInterval.DAILY, TradeSignal.BUY,
                                 AlertPatternFamily.CANDLESTICK, true),
-                        new AlertRuleService.AlertRuleChange(
+                        new AlertViews.AlertRuleChange(
                                 TimeInterval.MONTHLY, TradeSignal.SELL,
                                 AlertPatternFamily.ELLIOTT_WAVE, false),
-                        new AlertRuleService.AlertRuleChange(
+                        new AlertViews.AlertRuleChange(
                                 TimeInterval.WEEKLY, TradeSignal.BUY,
                                 AlertPatternFamily.HARMONIC_FORMATION, true)
                 ))));

@@ -8,6 +8,7 @@ import org.example.stockwatch247.model.enums.TradeSignal;
 import org.example.stockwatch247.repository.UserRepository;
 import org.example.stockwatch247.security.SecurityInputValidator;
 import org.example.stockwatch247.service.AlertRuleService;
+import org.example.stockwatch247.service.AlertViews;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
 
@@ -53,7 +54,7 @@ public class AlertController {
     }
 
     @GetMapping("/{symbol}/elliott-cards")
-    public List<AlertRuleService.ElliottWaveSignalCard> getElliottSignalCards(
+    public List<AlertViews.ElliottWaveSignalCard> getElliottSignalCards(
             @PathVariable String symbol,
             @RequestParam TimeInterval interval,
             Principal principal) {
@@ -71,7 +72,7 @@ public class AlertController {
                                       Principal principal) {
         try {
             User user = currentUser(principal);
-            AlertRuleService.AlertRuleChange change = parseAlertChange(request);
+            AlertViews.AlertRuleChange change = parseAlertChange(request);
             if (watchlistFollows != null) return ResponseEntity.ok(watchlistFollows.apply(
                     user, SecurityInputValidator.requireMarketSymbol(symbol), List.of(change), null, null));
             AlertRule rule = alertRuleService.setAlert(
@@ -109,7 +110,7 @@ public class AlertController {
             }
             User user = currentUser(principal);
             String validatedSymbol = SecurityInputValidator.requireMarketSymbol(symbol);
-            List<AlertRuleService.AlertRuleChange> changes = request.changes().stream()
+            List<AlertViews.AlertRuleChange> changes = request.changes().stream()
                     .map(this::parseAlertChange)
                     .toList();
             if (watchlistFollows != null) return ResponseEntity.ok(watchlistFollows.applyDraft(
@@ -188,11 +189,11 @@ public class AlertController {
         return AlertPatternFamily.valueOf(value);
     }
 
-    private AlertRuleService.AlertRuleChange parseAlertChange(AlertToggleRequest request) {
+    private AlertViews.AlertRuleChange parseAlertChange(AlertToggleRequest request) {
         if (request == null || request.interval() == null || request.signal() == null) {
             throw new IllegalArgumentException("Alert interval and signal are required.");
         }
-        return new AlertRuleService.AlertRuleChange(
+        return new AlertViews.AlertRuleChange(
                 TimeInterval.valueOf(request.interval()),
                 TradeSignal.valueOf(request.signal()),
                 parsePatternFamily(request.patternFamily()),

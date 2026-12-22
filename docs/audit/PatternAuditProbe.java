@@ -25,15 +25,15 @@ public class PatternAuditProbe {
   static EnrichedCandle ec(int i,double p) { return new EnrichedCandle(ts(i),p,p,p,p,1000,1000,50,p,p,p-10,p+10,1); }
   static void harmonic(String label,double... p) { System.out.println(label+" -> "+h.classify(hp(p)).map(x->x.pattern().name()).orElse("MISSED")); }
   static Object pivot(int i,double p,boolean high) throws Exception {
-    Class<?> type=Class.forName("org.example.stockwatch247.service.ElliottWaveDetectionService$PivotType");
-    Class<?> pc=Class.forName("org.example.stockwatch247.service.ElliottWaveDetectionService$Pivot");
+    Class<?> type=Class.forName("org.example.stockwatch247.service.ElliottWaveRules$PivotType");
+    Class<?> pc=Class.forName("org.example.stockwatch247.service.ElliottWaveRules$Pivot");
     var ctor=pc.getDeclaredConstructors()[0];ctor.setAccessible(true);
     Object pt=Arrays.stream(type.getEnumConstants()).filter(x->x.toString().equals(high?"HIGH":"LOW")).findFirst().orElseThrow();
     return ctor.newInstance(i,pt,p);
   }
   static boolean privateSequence(String name,double... prices)throws Exception {
     var ps=new ArrayList<Object>();for(int i=0;i<prices.length;i++)ps.add(pivot(i*8,prices[i],i%2==1));
-    var m=ElliottWaveDetectionService.class.getDeclaredMethod(name,List.class);m.setAccessible(true);
+    var m=Class.forName("org.example.stockwatch247.service.ElliottWaveRules").getDeclaredMethod(name,List.class);m.setAccessible(true);
     return (boolean)m.invoke(e,ps);
   }
   public static void main(String[] args)throws Exception {
