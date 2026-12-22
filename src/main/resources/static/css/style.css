@@ -1,4 +1,7 @@
 /* Colour, type, spacing and radius tokens live in tokens.css, loaded before this file. */
+/* No rule here ends in an :is(...) list: Chrome can't file such a rule under a class or tag, so it tries it on every
+   element at each style recalculation (src/test/js/css-selector-cost.test.cjs checks this). Where a list mixed
+   specificities, an `html` or extra `:root` in front, or `:where(tag)`, keeps the specificity it gave each selector. */
 
 /* Full Technical Outlook */
 .technical-outlook-page {
@@ -381,9 +384,11 @@ body::after {
     pointer-events: none;
 }
 
+/* The light theme swaps the two variables (further down) rather than adding a `:root[data-theme="light"] ::selection`
+   rule: Chrome would walk every element's ancestors for that rule on each style recalculation. */
 ::selection {
-    background: rgba(123, 140, 255, 0.28);
-    color: #fff;
+    background: var(--selection-background, rgba(123, 140, 255, 0.28));
+    color: var(--selection-color, #fff);
 }
 
 a,
@@ -1272,7 +1277,7 @@ a:hover .button-arrow {
     z-index: 1;
 }
 
-.ticker-alerts-introduction :is(h1, h2) {
+.ticker-alerts-introduction h1, .ticker-alerts-introduction h2 {
     color: var(--text-color);
     font-size: var(--fs-xl);
     font-weight: 820;
@@ -10888,9 +10893,11 @@ a.notification-filing-button:focus-visible {
     padding-right: 4.5rem;
 }
 
-:root[data-theme="light"] ::selection {
-    background: rgba(75, 91, 230, 0.23);
-    color: #172019;
+/* <html>'s children, so every element below it: what `:root[data-theme="light"] ::selection` used to match. */
+:root[data-theme="light"] > head,
+:root[data-theme="light"] > body {
+    --selection-background: rgba(75, 91, 230, 0.23);
+    --selection-color: #172019;
 }
 
 :root[data-theme="light"] .navbar,
@@ -12417,12 +12424,14 @@ body:has(.app-sidebar) {
 .app-sidebar-collapse { width: 100%; margin-top: 16px; border-top-color: var(--glass-border); border-radius: 0 0 11px 11px; cursor: pointer; font: inherit; font-size: var(--fs-xs); color: var(--muted-text); }
 .app-nav-icon-button { display: inline-grid; place-items: center; width: 40px; height: 40px; padding: 8px; border: 1px solid var(--glass-border); border-radius: 10px; background: transparent; color: var(--text-color); cursor: pointer; }
 .app-menu-toggle, .app-sidebar-close { display: none; }
-.app-sidebar :is(a, button):focus-visible, .app-menu-toggle:focus-visible { outline: 2px solid var(--primary-color); outline-offset: 3px; }
+.app-sidebar a:focus-visible, .app-sidebar button:focus-visible,
+.app-menu-toggle:focus-visible { outline: 2px solid var(--primary-color); outline-offset: 3px; }
 body:has(.app-sidebar) .settings-shell { grid-template-columns: minmax(0, 1fr); max-width: 1100px; gap: 1.5rem; }
 body:has(.app-sidebar) .settings-sidebar { position: static; }
 body:has(.app-sidebar) .settings-sidebar nav { display: flex; flex-wrap: wrap; }
 body:has(.app-sidebar) .settings-sidebar-note { display: none; }
-body:has(.app-sidebar) :is(.dashboard-container, .page-container, .stock-page, .settings-shell) { min-width: 0; }
+body:has(.app-sidebar) .dashboard-container, body:has(.app-sidebar) .page-container, body:has(.app-sidebar) .stock-page,
+body:has(.app-sidebar) .settings-shell { min-width: 0; }
 /* The page's main follows the navigation block (fragments/navbar), which carries .app-navigation exactly when the app
    sidebar is shown. Not "body:has(.app-sidebar) ... > *": a :has() rule ending in a bare "*" makes Chrome restyle the
    whole document on every insertion anywhere on the page. Same specificity as that rule. */
@@ -12430,13 +12439,16 @@ body:has(.app-sidebar) :is(.dashboard-container, .page-container, .stock-page, .
 @media (min-width: 1025px) {
     :root[data-sidebar-collapsed="true"] body:has(.app-sidebar) { --app-sidebar-width: 76px; }
     :root[data-sidebar-collapsed="true"] .app-sidebar-brand { padding-inline: 7px; }
-    :root[data-sidebar-collapsed="true"] .app-sidebar :is(.logo-word, .app-sidebar-caption, .app-sidebar-links a span, .app-sidebar-collapse span) { display: none; }
+    html:root[data-sidebar-collapsed="true"] body .app-sidebar .logo-word,
+html:root[data-sidebar-collapsed="true"] body .app-sidebar .app-sidebar-caption,
+:root[data-sidebar-collapsed="true"] .app-sidebar .app-sidebar-links a span,
+html:root[data-sidebar-collapsed="true"] .app-sidebar .app-sidebar-collapse span { display: none; }
     :root[data-sidebar-collapsed="true"] .app-sidebar-links { margin-top: 6px; }
     :root[data-sidebar-collapsed="true"] .app-sidebar-collapse svg { transform: rotate(180deg); }
 }
 /* Existing page breakpoints use viewport width; give dense dashboard grids room beside the rail. */
 @media (min-width: 1025px) and (max-width: 1280px) {
-    body:has(.app-sidebar) :is(.grid-layout, .workspace-grid) { grid-template-columns: minmax(0, 1fr); }
+    body:has(.app-sidebar) .grid-layout, body:has(.app-sidebar) .workspace-grid { grid-template-columns: minmax(0, 1fr); }
 
 }
 @media (max-width: 1024px) {

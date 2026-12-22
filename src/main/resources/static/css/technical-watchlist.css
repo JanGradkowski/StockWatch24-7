@@ -92,9 +92,11 @@
 /* Watchlist controls use an explicit border to avoid native search-field bevels. */
 .watchlist-search-field { position: relative; display: block; }
 .watchlist-search-field svg { position: absolute; width: 17px; height: 17px; left: 13px; top: 50%; transform: translateY(-50%); fill: none; stroke: currentColor; stroke-width: 1.7; pointer-events: none; }
-:root[data-theme] .watchlist-toolbar :is(input, select) { box-sizing: border-box; min-height: 44px; border: 1px solid var(--glass-border); border-radius: 8px; background: var(--surface-soft); color: var(--text-color); box-shadow: none; }
+:root[data-theme] .watchlist-toolbar input,
+:root[data-theme] .watchlist-toolbar select { box-sizing: border-box; min-height: 44px; border: 1px solid var(--glass-border); border-radius: 8px; background: var(--surface-soft); color: var(--text-color); box-shadow: none; }
 :root[data-theme] .watchlist-search-field input { appearance: none; -webkit-appearance: none; padding-left: 2.25rem; }
-:root[data-theme] .watchlist-toolbar :is(input, select):focus-visible { border-color: var(--primary-color); outline: 2px solid color-mix(in srgb, var(--primary-color) 30%, transparent); outline-offset: 2px; }
+:root[data-theme] .watchlist-toolbar input:focus-visible,
+:root[data-theme] .watchlist-toolbar select:focus-visible { border-color: var(--primary-color); outline: 2px solid color-mix(in srgb, var(--primary-color) 30%, transparent); outline-offset: 2px; }
 .watchlist-ticker-identity { display: flex; align-items: center; gap: .65rem; min-width: 0; }
 .watchlist-ticker-emblem { display: grid; place-items: center; flex: 0 0 36px; height: 36px; border: 1px solid color-mix(in srgb, var(--primary-color) 18%, var(--glass-border)); border-radius: 10px; background: color-mix(in srgb, var(--primary-color) 7%, var(--surface)); color: var(--primary-color); font-size: var(--fs-xs); font-weight: 700; letter-spacing: -.03em; }
 .watchlist-ticker-copy { min-width: 0; }

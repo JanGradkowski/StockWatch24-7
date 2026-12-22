@@ -4,6 +4,9 @@
    colour for actions, links, focus and selection. Kinds of conditions are told apart by icons, not colours.
    refresh.css styles shared components with ":root[data-theme] .ui-refresh" in front; overrides of those use the
    same prefix (see the end of this file). */
+/* No rule here ends in an :is(...) list: Chrome can't file such a rule under a class or tag, so it tries it on every
+   element at each style recalculation (src/test/js/css-selector-cost.test.cjs checks this). Where a list mixed
+   specificities, an `html` or extra `:root` in front, or `:where(tag)`, keeps the specificity it gave each selector. */
 
 /* ---------------------------------------------------------------- base pieces */
 
@@ -33,7 +36,9 @@
     border-radius: var(--radius-sm); background: transparent; color: var(--muted-text); cursor: pointer; }
 .ca-icon-button:hover:not(:disabled) { border-color: var(--glass-border); background: var(--surface-raised); color: var(--text-color); }
 .ca-icon-button:disabled { opacity: .35; cursor: default; }
-:is(.ca-link-button, .ca-text-button, .ca-icon-button, .ca-stat-button, .ca-sort, .ca-hint, .ca-start-template, .ca-menu-choice):focus-visible {
+.ca-link-button:focus-visible, .ca-text-button:focus-visible, .ca-icon-button:focus-visible,
+.ca-stat-button:focus-visible, .ca-sort:focus-visible, .ca-hint:focus-visible, .ca-start-template:focus-visible,
+.ca-menu-choice:focus-visible {
     outline: 2px solid var(--primary-color); outline-offset: 2px; }
 .ca-kbd { display: inline-grid; place-items: center; min-width: 20px; height: 20px; padding: 0 5px; border: 1px solid var(--glass-border);
     border-radius: 5px; color: var(--muted-text); font: 500 11px/1 var(--font-mono); }
@@ -592,7 +597,8 @@ a.ca-pager-step:focus-visible { outline: 2px solid var(--primary-color); outline
     min-height: 40px; padding: 8px 10px; border: 1px solid var(--glass-border); border-radius: var(--radius-sm); background: var(--surface-soft);
     color: var(--text-color); font: inherit; font-size: var(--fs-md); min-width: 0; }
 .ca-builder input::placeholder { color: var(--muted-text); opacity: .75; }
-.ca-builder :is(input, select):focus-visible, .ca-dialog :is(input, select):focus-visible { outline: 2px solid var(--primary-color); outline-offset: 1px; }
+.ca-builder input:focus-visible, .ca-builder select:focus-visible, .ca-dialog input:focus-visible,
+.ca-dialog select:focus-visible { outline: 2px solid var(--primary-color); outline-offset: 1px; }
 .ca-field select, .ca-field > input, .ca-field > textarea { width: 100%; box-sizing: border-box; }
 .ca-builder textarea { min-height: 40px; padding: 9px 10px; border: 1px solid var(--glass-border); border-radius: var(--radius-sm); background: var(--surface-soft);
     color: var(--text-color); font: inherit; font-size: var(--fs-md); line-height: 1.4; resize: none; overflow: hidden; }
@@ -846,7 +852,8 @@ a.ca-pager-step:focus-visible { outline: 2px solid var(--primary-color); outline
 
 :root[data-theme] .ui-refresh main.ca-page { padding-bottom: 72px; }
 :root[data-theme] .ui-refresh main.ca-builder-page { padding-bottom: 112px; }
-:root[data-theme] .ui-refresh .ca-page :is(.ca-section, .ca-trigger-panel, .ca-guide) { border-radius: var(--radius-md); }
+:root[data-theme] .ui-refresh .ca-page .ca-section, :root[data-theme] .ui-refresh .ca-page .ca-trigger-panel,
+:root[data-theme] .ui-refresh .ca-page .ca-guide { border-radius: var(--radius-md); }
 :root[data-theme] .ui-refresh .ca-page .ca-section { padding: var(--space-5) var(--space-6) var(--space-6); }
 :root[data-theme] .ui-refresh .ca-page .ca-guide { padding: var(--space-5) var(--space-6); }
 :root[data-theme] .ui-refresh .ca-page .ca-trigger-panel { padding: var(--space-5); }
@@ -868,9 +875,12 @@ a.ca-pager-step:focus-visible { outline: 2px solid var(--primary-color); outline
 :root[data-theme] .ui-refresh dialog.ca-dialog:is(.ca-indicator-dialog) { width: min(720px, calc(100vw - 32px)); }
 
 /* design.css sets every button to 14px with ":root[data-theme]" in front; these controls are smaller. */
-:root[data-theme] :is(.ca-segmented button, .ca-text-button, .ca-menu-choice, .ca-start-template, .ca-kpi-note.ca-link-button) { font-size: var(--fs-sm); }
-:root[data-theme] :is(.ca-hint, .ca-sort) { font-size: var(--fs-xs); }
-:root[data-theme] .row-menu-panel.ca-menu-panel :is(button, a) { font-weight: 500; }
+:root:root[data-theme] .ca-segmented :where(button), :root:root[data-theme] .ca-text-button,
+:root:root[data-theme] .ca-menu-choice, :root:root[data-theme] .ca-start-template,
+:root[data-theme] .ca-kpi-note.ca-link-button { font-size: var(--fs-sm); }
+:root[data-theme] .ca-hint, :root[data-theme] .ca-sort { font-size: var(--fs-xs); }
+:root[data-theme] .row-menu-panel.ca-menu-panel button,
+:root[data-theme] .row-menu-panel.ca-menu-panel a { font-weight: 500; }
 :root[data-theme] .ca-menu-panel .ca-menu-choice { display: inline-flex; align-items: center; width: auto; min-height: 28px; padding: 0 10px;
     border: 1px solid var(--glass-border); }
 :root[data-theme] .ca-menu-panel .ca-menu-choice:hover { background: var(--surface-raised); }
@@ -958,7 +968,7 @@ body:has(.ca-page) .sw-assistant .sw-assistant-fab { display: none; }
 @media (min-width: 641px) {
     .ca-row .ca-rule-chips { flex-wrap: nowrap; }
     .ca-row .ca-rule-chips > * { flex: 0 1 auto; min-width: 0; }
-    .ca-row .ca-rule-chips > :is(.ca-more, .ca-joiner) { flex: none; }
+    .ca-row .ca-rule-chips > .ca-more, .ca-row .ca-rule-chips > .ca-joiner { flex: none; }
     .ca-row .ca-rule-chips .ca-chip-text { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 }
 @media (max-width: 1100px) {
@@ -1073,7 +1083,7 @@ body:has(.ca-page) .sw-assistant .sw-assistant-fab { display: none; }
     .ca-footer-info .ca-footer-summary:not(:has(.ca-footer-problem)) { display: none; }
     .ca-footer-info .ca-footer-summary { min-width: 0; overflow: visible; white-space: normal; }
     .ca-footer { flex-wrap: wrap; }
-    .ca-footer > :is(a, button) { flex: 1 1 auto; justify-content: center; white-space: nowrap; }
+    .ca-footer > a, .ca-footer > button { flex: 1 1 auto; justify-content: center; white-space: nowrap; }
     .ca-footer > .btn-accent { flex-grow: 2; }
     .ca-footer > .ca-btn-ghost { flex: 0 0 auto; }
     .ca-trigger-actions, .ca-alert-actions { width: 100%; }
@@ -1113,7 +1123,7 @@ body:has(.ca-page) .sw-assistant .sw-assistant-fab { display: none; }
     .ca-chart-chip { display: grid; grid-template-columns: auto auto minmax(0, 1fr); align-items: start; column-gap: 6px; row-gap: 2px;
         width: 100%; padding: 8px 12px 8px 10px; border-radius: 12px; }
     .ca-chart-chip > .ca-swatch { margin-top: 4px; }
-    .ca-chart-chip > :is(.ca-chart-value, small) { grid-column: 3; }
+    .ca-chart-chip > .ca-chart-value, :root .ca-chart-chip > :where(small) { grid-column: 3; }
     .ca-chart-value { padding-left: 0; border-left: 0; color: var(--text-soft); font-weight: 600; }
     .ca-trigger-pager.is-top { display: none; }
     .ca-trigger-pager.is-bottom { display: flex; justify-content: center; margin: var(--space-5) 0 0; }
