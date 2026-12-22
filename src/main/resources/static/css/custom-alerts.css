@@ -457,6 +457,11 @@ a.ca-pager-step:focus-visible { outline: 2px solid var(--primary-color); outline
 .ca-trigger-layout { display: grid; grid-template-columns: minmax(0, 1fr) minmax(320px, 400px); gap: var(--space-5); align-items: start; }
 .ca-chart-card { min-width: 0; margin: 0; }
 .ca-chart-head h2 { display: flex; align-items: center; gap: 6px; margin: 0; }
+/* Daily / Weekly: which candles the chart shows, when a rule's conditions read different ones. */
+.ca-chart-views { margin-top: var(--space-3); }
+.ca-chart-views[hidden] { display: none; }
+.ca-chart-views small { color: var(--text-soft); font-weight: 500; }
+@media (pointer: coarse) { .ca-chart-views button { min-height: 44px; } }
 .ca-chart-legend { position: relative; z-index: 1; display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: var(--space-3); }
 .ca-chart { margin-top: var(--space-3); }
 .ca-chart-status { margin: var(--space-3) 0 0; color: var(--muted-text); font-size: var(--fs-sm); }
@@ -912,6 +917,8 @@ body:has(.ca-page) .sw-assistant .sw-assistant-fab { display: none; }
 .ca-spread a:focus-visible { outline: none; }
 .ca-spread-zero-label { fill: var(--text-soft); font-size: 11px; }
 .ca-col-after .ca-cell-note { display: block; margin-top: 1px; color: var(--text-soft); font-size: var(--fs-sm); font-weight: 500; }
+/* The longer candles a condition reads ("Weekly"), ahead of its words. */
+.ca-chip-candles { margin-right: 2px; padding: 1px 6px; border: 1px solid var(--glass-border); border-radius: 5px; color: var(--muted-text); font-size: 11px; font-weight: 700; }
 .ca-chip-when { color: var(--text-soft); font-weight: 400; }
 .ca-chip-when::before { content: '·'; margin-right: 5px; }
 .ca-trigger-row.is-in-batch .ca-cell-note { display: none; }

@@ -54,7 +54,9 @@ class ScreenEvaluatorIntegrationTest {
             {"id":"c2","kind":"PATTERN","negate":true,"family":"HARMONIC_FORMATION","direction":"ANY","patterns":[],
              "window":{"mode":"ANY","candles":3}},
             {"id":"c3","kind":"PATTERN","negate":true,"family":"ELLIOTT_WAVE","direction":"ANY","patterns":[],
-             "window":{"mode":"ANY","candles":3}}""";
+             "window":{"mode":"ANY","candles":3}},
+            {"id":"c4","kind":"PATTERN","negate":true,"family":"ELLIOTT_WAVE","status":"UNDER_WAY","direction":"ANY","patterns":[],
+             "window":{"mode":"ANY","candles":26}}""";
 
     @Autowired private ScreenEvaluator screens;
     @Autowired private CustomAlertFactsLoader facts;

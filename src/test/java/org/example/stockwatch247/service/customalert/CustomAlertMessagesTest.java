@@ -74,7 +74,7 @@ class CustomAlertMessagesTest {
                 "Choose regular, hidden or exaggerated divergences.", "The shortest distance between the lows must be below the longest.",
                 "Choose at most 120 candles between the two lows.", "Choose at least 2 candles between the two lows.",
                 "Choose a swing of 2 to 10 candles.", "Choose how the divergence is confirmed.", "Choose 1 to 30 candles for the confirmation.",
-                "A divergence reads the RSI of the alert's own candles.", "A divergence reads the RSI line itself, not its average.",
+                "A divergence reads the RSI of the same candles as its lows.", "A divergence reads the RSI line itself, not its average.",
                 "A divergence step can't be reversed.")) {
             String polish = ServerMessages.translateLines(line, pl);
             assertThat(polish).as(line).isNotEqualTo(line).doesNotContain("divergence").doesNotContain("candles");

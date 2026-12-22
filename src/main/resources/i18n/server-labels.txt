@@ -5677,6 +5677,25 @@ pl: Dowolny z poniższych warunków:
 en: Not: {0}
 pl: Nie: {0}
 
+# Conditions read on longer candles than the alert's own (CustomAlertText.describe).
+en: On weekly candles: {0}
+pl: Na świecach tygodniowych: {0}
+
+en: On weekly candles, not: {0}
+pl: Na świecach tygodniowych, nie: {0}
+
+en: On monthly candles: {0}
+pl: Na świecach miesięcznych: {0}
+
+en: On monthly candles, not: {0}
+pl: Na świecach miesięcznych, nie: {0}
+
+en: Weekly candle read: {0}
+pl: Odczytana świeca tygodniowa: {0}
+
+en: Monthly candle read: {0}
+pl: Odczytana świeca miesięczna: {0}
+
 en: {0} at least once in the last {1} candles
 pl: {0} co najmniej raz w ostatnich {1} świecach
 
@@ -5937,6 +5956,37 @@ pl: Koniec fali V
 
 en: correction end
 pl: koniec korekty
+
+# Elliott waves that have started and not ended (CustomAlertText.underWay, CustomAlertEngine.waveLines).
+en: Elliott Wave under way, started in the last {0} candles.
+pl: Fala Elliotta w toku, rozpoczęta w ostatnich {0} świecach.
+
+en: Bullish Elliott Wave under way, started in the last {0} candles.
+pl: Fala wzrostowego układu Elliotta w toku, rozpoczęta w ostatnich {0} świecach.
+
+en: Bearish Elliott Wave under way, started in the last {0} candles.
+pl: Fala spadkowego układu Elliotta w toku, rozpoczęta w ostatnich {0} świecach.
+
+en: Waves: {0}.
+pl: Fale: {0}.
+
+en: Bullish {0} under way since {1}
+pl: Układ wzrostowy, w toku: {0} (od {1})
+
+en: Bearish {0} under way since {1}
+pl: Układ spadkowy, w toku: {0} (od {1})
+
+en: wave II
+pl: fala II
+
+en: wave III
+pl: fala III
+
+en: wave IV
+pl: fala IV
+
+en: wave V
+pl: fala V
 
 en: Insiders bought in the last {0} days.
 pl: Insiderzy kupowali w ostatnich {0} dniach.

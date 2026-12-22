@@ -176,3 +176,17 @@ test('a divergence draws its RSI in the pane an RSI level test of the same setti
   assert.equal(plan.panes.length, 2);
   dom.window.close();
 });
+
+test('conditions on longer candles get a chart of their own; one with nothing to read stays with the alert\'s', () => {
+  const { dom, chart } = load();
+  const candle = [1, 1, 1, 1, 1, 1];
+  const view = interval => ({ interval, candles: [candle, candle] });
+  const conditions = [value('ABOVE', { timeframe: '1wk' }), value('ABOVE'), value('ABOVE', { timeframe: '1mo' }), value('BELOW', { timeframe: '1wk' })];
+  const views = data => JSON.parse(JSON.stringify(chart.chartViews(data, conditions).map(item => [item.view.interval, item.own, item.positions])));
+  assert.deepEqual(views({ ...view('DAILY'), longer: [view('WEEKLY')] }), [['DAILY', true, [1, 2]], ['WEEKLY', false, [0, 3]]]);
+  assert.deepEqual(views({ ...view('DAILY'), longer: [view('WEEKLY'), view('MONTHLY')] }),
+    [['DAILY', true, [1]], ['WEEKLY', false, [0, 3]], ['MONTHLY', false, [2]]]);
+  assert.deepEqual(views({ ...view('DAILY'), longer: [{ ...view('WEEKLY'), candles: [candle] }] }), [['DAILY', true, [0, 1, 2, 3]]], 'one candle is no chart');
+  assert.deepEqual(views(view('DAILY')), [['DAILY', true, [0, 1, 2, 3]]], 'triggers from before have no longer charts');
+  dom.window.close();
+});

@@ -162,7 +162,7 @@ public class CustomAlertEngine {
         CustomAlertFactsLoader.StockData data = null;
         int triggered = 0;
         if (!targets.isEmpty()) {
-            refreshHigherTimeframes(asset.getTickerSymbol(), targets);
+            refreshHigherTimeframes(asset.getTickerSymbol(), targets, null);
             data = facts.load(asset, interval, scheduledFor == null ? null : scheduledFor.getEpochSecond(), checkCandles);
             // Elliott counts validate subdivisions on the next-lower timeframe, kept fresh as the built-in check does.
             if (targets.stream().anyMatch(target -> target.definition().contains("\"family\":\"ELLIOTT_WAVE\""))) data.refreshLowerDegree();
@@ -194,19 +194,28 @@ public class CustomAlertEngine {
      * The scheduled check refreshes only the alert's own interval. A rule that reads a weekly or monthly indicator
      * on daily candles needs those candles current too, or it would keep reading the last week that happened to be
      * stored (a weekly bar counts once the next one has started). A small delta refresh per check keeps them so.
+     * {@code latest} is given for a baseline, which works from stored candles: only those that stop before the week or
+     * month of that candle are refreshed then.
      */
-    private void refreshHigherTimeframes(String symbol, List<Target> targets) {
+    private void refreshHigherTimeframes(String symbol, List<Target> targets, Long latest) {
         if (marketData == null) return;
         // A top or bottom of all time is read from the monthly history, which goes back to the listing: it is downloaded
         // once in full and then kept current (split adjustments included). Rules saved with a "last N candles" top
         // also match here; refreshing their monthly candles costs a delta request at most once an hour.
-        boolean allTime = targets.stream().anyMatch(target -> target.definition().contains("\"operator\":\"DOWN_FROM_HIGH\"")
+        boolean allTime = latest == null && targets.stream().anyMatch(target -> target.definition().contains("\"operator\":\"DOWN_FROM_HIGH\"")
                 || target.definition().contains("\"operator\":\"UP_FROM_LOW\""));
         for (String timeframe : List.of("1wk", "1mo")) {
             boolean monthlyHistory = allTime && "1mo".equals(timeframe);
-            if (!monthlyHistory && targets.stream().noneMatch(target -> target.definition().contains("\"timeframe\":\"" + timeframe + "\""))) continue;
+            // A condition on longer candles reads them as an alert on that interval would, wave counts included, so it
+            // needs as much history as one.
+            boolean conditions = targets.stream().anyMatch(target -> CustomAlertDefinition.readsCandles(target.definition(), timeframe));
+            if (!monthlyHistory && !conditions && targets.stream().noneMatch(target ->
+                    target.definition().contains("\"timeframe\":\"" + timeframe + "\""))) continue;
+            int needed = Math.max(monthlyHistory ? CustomAlertDefinition.ALL_LOADED_CANDLES : 300,
+                    conditions ? facts.patternInputCandles(CustomAlertDefinition.TIMEFRAMES.get(timeframe)) : 0);
+            if (latest != null && facts.current(symbol, CustomAlertDefinition.TIMEFRAMES.get(timeframe), latest, needed)) continue;
             try {
-                marketData.syncCandlesForAnalysis(symbol, timeframe, monthlyHistory ? CustomAlertDefinition.ALL_LOADED_CANDLES : 300);
+                marketData.syncCandlesForAnalysis(symbol, timeframe, needed);
             } catch (RuntimeException unavailable) {
                 if (org.example.stockwatch247.service.InfrastructureRecovery.isDatabaseUnavailable(unavailable)) throw unavailable;
                 log.warn("Custom alert {} candles could not be refreshed for {}: {}", timeframe, symbol, unavailable.getClass().getSimpleName());
@@ -231,14 +240,11 @@ public class CustomAlertEngine {
         data.evaluatesLatestOnly(baselineOnly || targets.stream().allMatch(target -> target.needsBaseline()
                 || target.lastEvaluated() >= previousCandle));
         // Every indicator setting of every alert on this stock, computed in one batch.
-        int lookback = definitions.values().stream().mapToInt(CustomAlertDefinition::lookbackCandles).max().orElse(1) + MAX_CATCH_UP;
         try {
-            data.prepare(definitions.values().stream().flatMap(definition -> definition.operands().stream()).toList(), lookback);
+            if (!series.isEmpty()) data.prepareRules(definitions.values(), series.size() - MAX_CATCH_UP);
         } catch (RuntimeException unavailable) {
             log.warn("Custom alert indicators unavailable for {} {}", data.asset().getTickerSymbol(), data.interval(), unavailable);
         }
-        // A sequence with a pattern step can look back further than any pattern window (a no-op for every other rule).
-        data.coverPatterns(definitions.values().stream().mapToInt(CustomAlertDefinition::patternLookbackCandles).max().orElse(1) + MAX_CATCH_UP);
         Map<Long, User> owners = new HashMap<>();
         int triggered = 0;
         for (Target target : targets) {
@@ -313,6 +319,12 @@ public class CustomAlertEngine {
         }
         CustomAlertEvaluator.Facts ownerFacts = data.forOwner(owner);
         int last = candles.size() - 1;
+        if (current.needsBaseline() && data.longerOutdated(definition)) {
+            // A baseline read from an old week would report a match that is long over, or miss one that is there.
+            saveState(current, assetId, null, false, "INSUFFICIENT_HISTORY", "The weekly or monthly candles are not up to date yet.",
+                    current.notifyOnBaseline() && current.stateRevision() == current.revision());
+            return 0;
+        }
         if (current.needsBaseline()) {
             Result result = CustomAlertEvaluator.evaluate(definition, ownerFacts, last);
             int triggered = 0;
@@ -614,7 +626,10 @@ public class CustomAlertEngine {
         List<Target> targets = targets(asset.getId(), interval, null).stream().filter(Target::needsBaseline).toList();
         if (targets.isEmpty()) return 0;
         try {
-            evaluateTargets(facts.load(asset, interval, null), targets, true);
+            CustomAlertFactsLoader.StockData data = facts.load(asset, interval, null);
+            // Nobody may have opened the stock on weekly or monthly candles for months.
+            if (!data.candles().isEmpty()) refreshHigherTimeframes(asset.getTickerSymbol(), targets, data.candles().getLast().getTimestamp());
+            evaluateTargets(data, targets, true);
         } catch (RuntimeException failure) {
             log.warn("Custom alert baselines failed for {} {}", asset.getTickerSymbol(), interval, failure);
             // Retried after a pause, so one broken stock cannot hold up the others.
@@ -835,6 +850,8 @@ public class CustomAlertEngine {
                     .append("Close: ").append(CustomAlertText.number(((Number) latest.get("close_price")).doubleValue())).append('\n')
                     .append("Conditions met: ").append(latest.get("matched_conditions")).append(" of ").append(latest.get("total_conditions"))
                     .append('\n');
+            longerCandleLines(latest).forEach(line -> body.append(line).append('\n'));
+            waveLines(latest).forEach(line -> body.append(line).append('\n'));
             divergenceLines(latest).forEach(line -> body.append(line).append('\n'));
             planLines(latest).forEach(line -> body.append(line).append('\n'));
             if (triggers.size() > 1) {
@@ -857,6 +874,45 @@ public class CustomAlertEngine {
     }
 
     private static final tools.jackson.databind.json.JsonMapper EVIDENCE = tools.jackson.databind.json.JsonMapper.builder().build();
+
+    /** The weekly and monthly candles that conditions of the trigger read: "Weekly candle read: 14 Dec 2026". */
+    static List<String> longerCandleLines(Map<String, Object> event) {
+        java.util.Set<String> lines = new java.util.LinkedHashSet<>();
+        for (JsonNode facts : evidenceFacts(event, "\"timeframe\"", null)) {
+            if (!facts.path("candle").isNumber()) continue;
+            String timeframe = facts.path("timeframe").asString("");
+            if (!CustomAlertDefinition.TIMEFRAMES.containsKey(timeframe)) continue;
+            lines.add(("1wk".equals(timeframe) ? "Weekly" : "Monthly") + " candle read: " + emailDate(facts.path("candle").asLong()));
+        }
+        return List.copyOf(lines);
+    }
+
+    /** Each Elliott wave under way the trigger met: "Bullish wave III under way since 5 Oct 2026". */
+    static List<String> waveLines(Map<String, Object> event) {
+        List<String> lines = new ArrayList<>();
+        for (JsonNode facts : evidenceFacts(event, "\"startType\"", "PATTERN")) {
+            if (facts.path("negated").asBoolean(false) || !facts.path("startType").isString() || !facts.path("anchorAt").isNumber()) continue;
+            lines.add((facts.path("bullish").asBoolean(true) ? "Bullish " : "Bearish ") + CustomAlertText.waveName(facts.path("type").asString(""))
+                    + " under way since " + emailDate(facts.path("anchorAt").asLong()));
+        }
+        return lines;
+    }
+
+    /** What was found for the conditions of a trigger that were met, of one {@code kind} (null: any), when its evidence mentions {@code marker}. */
+    private static List<JsonNode> evidenceFacts(Map<String, Object> event, String marker, String kind) {
+        Object raw = event.get("evidence");
+        if (raw == null || !String.valueOf(raw).contains(marker)) return List.of();
+        List<JsonNode> found = new ArrayList<>();
+        try {
+            for (JsonNode condition : EVIDENCE.readTree(String.valueOf(raw)).path("conditions")) {
+                if (!condition.path("passed").asBoolean(false) || kind != null && !kind.equals(condition.path("kind").asString(""))) continue;
+                found.add(condition.path("facts"));
+            }
+        } catch (RuntimeException unreadable) {
+            return List.of();
+        }
+        return found;
+    }
 
     /**
      * Each divergence the trigger met, in plain lines: "Bullish regular divergence", "Lows: 50 on 3 Mar 2026, then 48.1

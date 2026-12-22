@@ -23,7 +23,7 @@ matching, the user creates a custom alert, which the page starts from the screen
   direction and **{{msg:screener.quick.within}}**, the close above or below the 50- or 200-day simple average, or the
   outlook once prepared) and
   **{{msg:screener.tab.alert}}** (a daily custom alert's rule, or one built for the screen; rules with insider or Congress
-  trades, or all-time highs and lows, cannot be screened), and **{{msg:screener.tab.saved}}** (the user's saved
+  trades, all-time highs and lows, or conditions on weekly or monthly candles cannot be screened), and **{{msg:screener.tab.saved}}** (the user's saved
   screens, pinned first; choosing one picks its list and rule, and it runs in its saved sort). Each has a menu to pin,
   rename or delete it; one whose list was deleted can't run. The rule shows as chips
   under the tabs; **{{msg:js.screener.rule.edit}}** opens it in the rule builder for this screen only.

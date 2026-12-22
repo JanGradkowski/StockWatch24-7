@@ -4,6 +4,7 @@ import com.fasterxml.jackson.annotation.JsonInclude;
 import org.example.stockwatch247.model.StockAsset;
 import org.example.stockwatch247.model.User;
 import org.example.stockwatch247.model.enums.CandlePattern;
+import org.example.stockwatch247.model.enums.TimeInterval;
 import org.example.stockwatch247.repository.StockAssetRepository;
 import org.example.stockwatch247.service.CandleCompletionService;
 import org.example.stockwatch247.service.ChartTechnicalIndicatorService;
@@ -85,10 +86,12 @@ public class CustomAlertTriggerChart {
      * {@code candles}: [time, open, high, low, close, volume] oldest first, completed candles only. {@code series}:
      * the indicator lines the rule read. {@code conditions}: by condition id, what to draw for it. {@code triggers}:
      * this alert's other triggers on the stock within the chart. {@code trade}: the trigger's paper trade once
-     * entered, or null.
+     * entered, or null. {@code longer}: the same for each longer candle size some conditions read (WEEKLY, MONTHLY),
+     * with those conditions only and {@code trigger} the candle they were decided on; empty for most rules.
      */
     public record ChartView(String interval, long trigger, List<Number[]> candles, List<SeriesView> series,
-                            Map<String, ConditionView> conditions, List<OtherTrigger> triggers, TradeView trade) { }
+                            Map<String, ConditionView> conditions, List<OtherTrigger> triggers, TradeView trade,
+                            List<ChartView> longer) { }
 
     /**
      * A trade's levels, given at the close of the trigger candle ({@code start}). Entered: rebuilt at its entry candle
@@ -152,28 +155,48 @@ public class CustomAlertTriggerChart {
         CustomAlertService.TriggerView trigger = alerts.trigger(user, eventId);
         StockAsset asset = assets.findByTickerSymbolIgnoreCase(trigger.symbol())
                 .orElseThrow(() -> new UserInputException("The custom alert trigger was not found."));
-        String interval = CustomAlertFactsLoader.apiInterval(trigger.interval());
-        long at = trigger.candleTimestamp();
+        JsonNode evidence = trigger.evidence() == null ? MissingNode.getInstance() : trigger.evidence();
+        CustomAlertDefinition definition = definition(evidence, trigger);
+        PatternSource patterns = new PatternSource(asset, trigger, user);
+        // The candle each longer size was read on, as the evidence names it.
+        Map<TimeInterval, Long> read = new java.util.EnumMap<>(TimeInterval.class);
+        for (JsonNode result : evidence.path("conditions")) {
+            TimeInterval timeframe = timeframe(result.path("facts"));
+            if (timeframe != null) read.putIfAbsent(timeframe, result.path("facts").path("candle").asLong());
+        }
+        List<ChartView> longer = new ArrayList<>();
+        read.forEach((timeframe, candle) -> longer.add(view(trigger, asset, evidence, definition, patterns, timeframe, candle, List.of())));
+        return view(trigger, asset, evidence, definition, patterns, null, trigger.candleTimestamp(), longer);
+    }
+
+    /** The longer candles a condition was decided on; null when it read the alert's own (or had none to read). */
+    private static TimeInterval timeframe(JsonNode found) {
+        return found.path("candle").isNumber() ? CustomAlertDefinition.TIMEFRAMES.get(found.path("timeframe").asString("")) : null;
+    }
+
+    /** The chart of the conditions that read {@code timeframe} (null: the alert's own candles), around the candle {@code at}. */
+    private ChartView view(CustomAlertService.TriggerView trigger, StockAsset asset, JsonNode evidence, CustomAlertDefinition definition,
+                           PatternSource patterns, TimeInterval timeframe, long at, List<ChartView> longer) {
+        TimeInterval shownInterval = timeframe == null ? trigger.interval() : timeframe;
+        String interval = CustomAlertFactsLoader.apiInterval(shownInterval);
         List<Number[]> before = candles("timestamp <= ? order by timestamp desc", trigger.symbol(), interval, at, MAX_BEFORE + 1);
         Collections.reverse(before);
-        List<Number[]> after = candles("timestamp > ? and timestamp < " + completion.firstIncompleteCandleTimestamp(trigger.interval())
+        List<Number[]> after = candles("timestamp > ? and timestamp < " + completion.firstIncompleteCandleTimestamp(shownInterval)
                 + " order by timestamp", trigger.symbol(), interval, at, AFTER);
 
-        JsonNode evidence = trigger.evidence() == null ? MissingNode.getInstance() : trigger.evidence();
-        Map<String, String> families = new LinkedHashMap<>();
+        Map<String, JsonNode> written = new LinkedHashMap<>();
         for (JsonNode group : evidence.path("definition").path("groups")) {
-            for (JsonNode condition : group.path("conditions")) {
-                families.put(condition.path("id").asString(""), condition.path("family").asString(""));
-            }
+            for (JsonNode condition : group.path("conditions")) written.put(condition.path("id").asString(""), condition);
         }
         Map<String, ConditionView> conditions = new LinkedHashMap<>();
-        PatternSource patterns = new PatternSource(asset, trigger, user);
         long earliest = Long.MAX_VALUE;
         for (JsonNode result : evidence.path("conditions")) {
             String id = result.path("id").asString("");
             JsonNode found = result.path("facts");
+            // One that names longer candles but had none to read yet belongs to neither chart.
+            if (timeframe(found) != timeframe) continue;
             ConditionView view = switch (result.path("kind").asString("")) {
-                case "PATTERN" -> pattern(families.getOrDefault(id, ""), found, patterns);
+                case "PATTERN" -> pattern(written.getOrDefault(id, MissingNode.getInstance()).path("family").asString(""), found, patterns, timeframe);
                 case "INSIDER", "CONGRESS" -> filings(result.path("kind").asString(""), found, asset.getId());
                 case "DIVERGENCE" -> divergence(found);
                 default -> null;
@@ -192,18 +215,20 @@ public class CustomAlertTriggerChart {
         shown.addAll(after);
 
         List<SeriesView> series = new ArrayList<>();
-        CustomAlertDefinition definition = definition(evidence, trigger);
         if (definition != null && !shown.isEmpty()) {
-            series = series(definition, trigger.symbol(), interval, shown, conditions);
-            extremes(definition, trigger, interval, shown, conditions);
+            List<CustomAlertDefinition.Condition> drawn = definition.conditions().stream()
+                    .filter(condition -> condition.timeframe() == timeframe).toList();
+            series = series(drawn, trigger.symbol(), interval, shown, conditions);
+            extremes(drawn, trigger.symbol(), shownInterval, shown, conditions);
         }
+        if (timeframe != null) return new ChartView(shownInterval.name(), at, shown, series, conditions, List.of(), null, longer);
         // Triggers of the alert's other intervals came from other candles than the ones shown.
         List<OtherTrigger> others = shown.isEmpty() ? List.of() : db.query("""
                 select id, candle_timestamp from custom_alert_events where alert_id = ? and stock_asset_id = ? and interval = ?
                   and id <> ? and deleted_at is null and candle_timestamp between ? and ? order by candle_timestamp, id
                 """, (row, index) -> new OtherTrigger(row.getLong(1), row.getLong(2)), trigger.alertId(), asset.getId(),
                 trigger.interval().name(), trigger.id(), shown.getFirst()[0].longValue(), shown.getLast()[0].longValue());
-        return new ChartView(trigger.interval().name(), at, shown, series, conditions, others, trade(trigger.id(), at));
+        return new ChartView(shownInterval.name(), at, shown, series, conditions, others, trade(trigger.id(), at), longer);
     }
 
     private List<Number[]> candles(String where, String symbol, String interval, long at, int limit) {
@@ -229,19 +254,19 @@ public class CustomAlertTriggerChart {
     // ------------------------------------------------------------------ indicator lines
 
     /** Each indicator the value conditions read, once, and which of them each condition reads. */
-    private List<SeriesView> series(CustomAlertDefinition definition, String symbol, String interval, List<Number[]> shown,
+    private List<SeriesView> series(List<CustomAlertDefinition.Condition> read, String symbol, String interval, List<Number[]> shown,
                                     Map<String, ConditionView> conditions) {
         Map<String, Operand> operands = new LinkedHashMap<>();
         Map<String, IndicatorConfiguration> configurations = new LinkedHashMap<>();
         Map<String, String> configurationOf = new LinkedHashMap<>();
-        for (CustomAlertDefinition.Condition condition : definition.conditions()) {
+        for (CustomAlertDefinition.Condition condition : read) {
             if (!(condition instanceof ValueCondition value)) continue;
             String subject = register(value.subject(), operands, configurations, configurationOf);
             String compare = value.compare() == null ? null : register(value.compare(), operands, configurations, configurationOf);
             if (subject != null || compare != null) conditions.put(value.id(), new ConditionView(subject, compare, null, null, null));
         }
         // A divergence's RSI is drawn in its own pane, where the page joins the two lows' readings.
-        for (CustomAlertDefinition.Condition condition : definition.conditions()) {
+        for (CustomAlertDefinition.Condition condition : read) {
             if (!(condition instanceof DivergenceCondition divergence)) continue;
             String subject = register(divergence.indicator(), operands, configurations, configurationOf);
             if (subject == null) continue;
@@ -283,31 +308,31 @@ public class CustomAlertTriggerChart {
      * top counts the history stored before the chart; a "last N candles" one the candles just before it. Volume and
      * indicators are measured from their own values, which the page reads along the chart.
      */
-    private void extremes(CustomAlertDefinition definition, CustomAlertService.TriggerView trigger, String interval, List<Number[]> shown,
+    private void extremes(List<CustomAlertDefinition.Condition> read, String symbol, TimeInterval interval, List<Number[]> shown,
                           Map<String, ConditionView> conditions) {
         long first = shown.getFirst()[0].longValue();
-        for (CustomAlertDefinition.Condition condition : definition.conditions()) {
+        for (CustomAlertDefinition.Condition condition : read) {
             if (!(condition instanceof ValueCondition value) || !value.fromExtreme()) continue;
             if (!"PRICE".equals(value.subject().kind()) || "VOLUME".equals(value.subject().field())) continue;
             boolean highest = "DOWN_FROM_HIGH".equals(value.operator());
             int column = highest ? 2 : 3;
             List<Number[]> earlier = value.candles() == null || value.candles() < 2 ? List.of()
-                    : candles("timestamp < ? order by timestamp desc", trigger.symbol(), interval, first, value.candles() - 1);
-            List<Number[]> read = new ArrayList<>(earlier.reversed());
-            read.addAll(shown);
-            double[] prices = read.stream().mapToDouble(candle -> candle[column].doubleValue()).toArray();
+                    : candles("timestamp < ? order by timestamp desc", symbol, CustomAlertFactsLoader.apiInterval(interval), first, value.candles() - 1);
+            List<Number[]> counted = new ArrayList<>(earlier.reversed());
+            counted.addAll(shown);
+            double[] prices = counted.stream().mapToDouble(candle -> candle[column].doubleValue()).toArray();
             double before = Double.NaN;
             if (value.candles() == null) {
                 try {
-                    before = facts.earlierRange(trigger.symbol(), trigger.interval(), first)[highest ? 0 : 1];
+                    before = facts.earlierRange(symbol, interval, first)[highest ? 0 : 1];
                 } catch (RuntimeException unavailable) {
-                    log.debug("Earlier history unavailable for {}: {}", trigger.symbol(), unavailable.getMessage());
+                    log.debug("Earlier history unavailable for {}: {}", symbol, unavailable.getMessage());
                 }
             }
             double[] extremes = CustomAlertEvaluator.extremes(prices, before, highest, value.candles());
             List<Number[]> points = new ArrayList<>();
-            for (int index = earlier.size(); index < read.size(); index++) {
-                if (Double.isFinite(extremes[index])) points.add(new Number[]{read.get(index)[0], extremes[index]});
+            for (int index = earlier.size(); index < counted.size(); index++) {
+                if (Double.isFinite(extremes[index])) points.add(new Number[]{counted.get(index)[0], extremes[index]});
             }
             ConditionView known = conditions.get(value.id());
             conditions.put(value.id(), known == null ? new ConditionView(null, null, null, null, null, points) : known.withExtremes(points));
@@ -347,10 +372,11 @@ public class CustomAlertTriggerChart {
 
     // ------------------------------------------------------------------ patterns
 
-    private ConditionView pattern(String family, JsonNode found, PatternSource source) {
+    private ConditionView pattern(String family, JsonNode found, PatternSource source, TimeInterval timeframe) {
         if (!found.hasNonNull("pattern")) return null;
         String code = found.path("pattern").asString("");
-        String type = found.path("type").asString("");
+        // A wave under way is drawn from the count that ended the wave before it.
+        String type = found.path(found.hasNonNull("startType") ? "startType" : "type").asString("");
         long detectedAt = found.path("detectedAt").asLong(0);
         long anchorAt = found.path("anchorAt").asLong(0);
         return switch (family) {
@@ -363,8 +389,8 @@ public class CustomAlertTriggerChart {
                 }
                 yield new ConditionView(null, null, Math.max(1, candles), null, null);
             }
-            case "ELLIOTT_WAVE" -> new ConditionView(null, null, null, source.wave(code, type, detectedAt), null);
-            case "HARMONIC_FORMATION" -> new ConditionView(null, null, null, source.formation(type, anchorAt, detectedAt), null);
+            case "ELLIOTT_WAVE" -> new ConditionView(null, null, null, source.wave(code, type, detectedAt, timeframe), null);
+            case "HARMONIC_FORMATION" -> new ConditionView(null, null, null, source.formation(type, anchorAt, detectedAt, timeframe), null);
             default -> null;
         };
     }
@@ -382,17 +408,19 @@ public class CustomAlertTriggerChart {
             this.owner = owner;
         }
 
-        private CustomAlertFactsLoader.StockData data() {
+        /** The candles the check read: the alert's own through the trigger, or the longer ones finished by then. */
+        private CustomAlertFactsLoader.StockData data(TimeInterval timeframe) {
             if (data == null) data = facts.load(asset, trigger.interval(), trigger.candleTimestamp() + 1);
-            return data;
+            return timeframe == null ? data : data.at(timeframe);
         }
 
-        /** The wave count that confirmed {@code stage}, as the trigger candle's count (or, redrawn since, its own) showed it. */
-        List<PointView> wave(String code, String stage, long confirmedAt) {
+        /** The wave count that confirmed {@code stage}, as the evaluated candle's count (or, redrawn since, its own) showed it. */
+        List<PointView> wave(String code, String stage, long confirmedAt, TimeInterval timeframe) {
             try {
-                var inputs = data().elliottInputs(owner);
+                var read = data(timeframe);
+                var inputs = read.elliottInputs(owner);
                 if (inputs == null) return null;
-                for (long at : List.of(trigger.candleTimestamp(), confirmedAt)) {
+                for (long at : List.of(timeframe == null ? trigger.candleTimestamp() : read.candles().getLast().getTimestamp(), confirmedAt)) {
                     for (ElliottWaveDetectionService.DevelopingImpulse impulse : inputs.countAt(at)) {
                         if (!impulse.pattern().name().equals(code) || !impulse.stage().name().equals(stage)
                                 || impulse.confirmationTimestamp() != confirmedAt) continue;
@@ -407,9 +435,9 @@ public class CustomAlertTriggerChart {
         }
 
         /** The formation completed at {@code anchorAt}, as the alert's own detection found it. */
-        List<PointView> formation(String type, long anchorAt, long confirmedAt) {
+        List<PointView> formation(String type, long anchorAt, long confirmedAt, TimeInterval timeframe) {
             try {
-                for (PatternHit hit : data().harmonicFormations(owner)) {
+                for (PatternHit hit : data(timeframe).harmonicFormations(owner)) {
                     if (!hit.type().equals(type) || hit.anchorAt() != anchorAt || hit.availableAt() != confirmedAt) continue;
                     if (hit.source() instanceof HarmonicPatternDetectionService.HarmonicFormation formation) {
                         return formation.points().stream().map(point -> new PointView(point.label(), point.timestamp(), point.price(),

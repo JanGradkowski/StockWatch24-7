@@ -172,6 +172,9 @@ internal
 en: Could not sign the value.
 internal
 
+en: A screen reads daily candles only.
+internal
+
 en: Unsupported security-code purpose.
 internal
 
@@ -1992,8 +1995,8 @@ pl: Wybierz formacje z listy.
 en: A divergence is read from the RSI.
 pl: Dywergencję odczytuje się z RSI.
 
-en: A divergence reads the RSI of the alert's own candles.
-pl: Dywergencja odczytuje RSI ze świec samego alertu.
+en: A divergence reads the RSI of the same candles as its lows.
+pl: Dywergencja odczytuje RSI z tych samych świec co dołki.
 
 en: A divergence reads the RSI line itself, not its average.
 pl: Dywergencja odczytuje samą linię RSI, a nie jej średnią.
@@ -2036,6 +2039,24 @@ pl: Wybierz kierunek i siłę oceny technicznej.
 
 en: Choose the pattern family.
 pl: Wybierz rodzaj formacji.
+
+en: Choose weekly or monthly candles for the condition.
+pl: Wybierz dla warunku świece tygodniowe lub miesięczne.
+
+en: A condition can only read longer candles than the alert is checked on.
+pl: Warunek może odczytywać tylko świece dłuższe niż te, na których sprawdzany jest alert.
+
+en: The steps of a sequence read the alert's own candles.
+pl: Kroki sekwencji odczytują świece samego alertu.
+
+en: Outlook, insider and Congress conditions read the alert's own candles.
+pl: Automatyczna ocena techniczna oraz transakcje insiderów i Kongresu USA odczytują świece samego alertu.
+
+en: Wave 2 can only be watched once it has ended.
+pl: Falę 2 można śledzić dopiero po jej zakończeniu.
+
+en: A wave under way can't be a step of a sequence.
+pl: Trwająca fala nie może być krokiem sekwencji.
 
 en: Choose what the condition checks.
 pl: Wybierz, co sprawdza warunek.
@@ -2166,6 +2187,9 @@ pl: Otwórz raz wykres tej spółki, aby zapisać jej historię, a potem sprawd�
 
 en: No completed candles are stored for this stock yet.
 pl: Dla tej spółki nie zapisano jeszcze żadnych zamkniętych świec.
+
+en: The weekly or monthly candles are not up to date yet.
+pl: Świece tygodniowe lub miesięczne nie są jeszcze aktualne.
 
 en: Not enough completed candles are stored yet.
 pl: Zapisano jeszcze za mało zamkniętych świec.
@@ -2443,8 +2467,8 @@ internal
 
 # --- Market screener ----------------------------------------------------------------------------------
 
-en: Screens can't use all-time highs and lows or insider and congressional filings.
-pl: Skany nie mogą korzystać z historycznych maksimów i minimów ani zgłoszeń transakcji insiderów i członków Kongresu USA.
+en: Screens can't use all-time highs and lows, conditions on weekly or monthly candles, or insider and congressional filings.
+pl: Skany nie mogą korzystać z historycznych maksimów i minimów, warunków na świecach tygodniowych lub miesięcznych ani zgłoszeń transakcji insiderów i członków Kongresu USA.
 
 en: Screens run on daily candles only.
 pl: Skany działają tylko na świecach dziennych.

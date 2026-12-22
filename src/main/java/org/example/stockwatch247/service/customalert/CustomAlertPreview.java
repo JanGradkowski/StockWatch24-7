@@ -145,26 +145,25 @@ public class CustomAlertPreview {
                 // The top is then the highest of the history stored so far.
             }
         }
+        for (TimeInterval timeframe : definition.timeframes()) refreshLonger(symbol, timeframe, candles.getLast().getTimestamp());
         int first = Math.max(1, candles.size() - HISTORY);
-        data.prepare(definition.operands(), candles.size() - first + definition.lookbackCandles());
-        data.coverPatterns(candles.size() - first + definition.lookbackCandles());
         data.rememberScans();
-        data.replayFrom(first, elliottBudgetMillis);
+        data.prepareRules(List.of(definition), first);
+        // The rule's wave counts share the time a preview may take, one share for each candle size that has some.
+        long counted = definition.timeframes().stream().filter(definition::usesElliott).count() + (definition.usesElliott(null) ? 1 : 0);
+        long budget = elliottBudgetMillis / Math.max(1, counted);
+        data.replayFrom(first, budget);
+        for (TimeInterval timeframe : definition.timeframes()) {
+            // Longer candles are replayed from the first one a replayed candle's window reaches.
+            data.at(timeframe).replayFrom(Math.max(1, data.finishedAt(timeframe, first) - definition.patternLookbackCandles(timeframe) + 1), budget);
+        }
         CustomAlertEvaluator.Facts ownerFacts = data.forOwner(user);
         int last = candles.size() - 1;
         Result latest = CustomAlertEvaluator.evaluate(definition, ownerFacts, last);
         // An Elliott count is replayed as it stood on each candle, within a time budget: replay only what it covered.
-        Long elliottFrom = data.elliottReplayedFrom();
-        boolean shortened = false;
-        if (elliottFrom != null) {
-            for (int index = first; index <= last; index++) {
-                if (candles.get(index).getTimestamp() >= elliottFrom) {
-                    shortened = index > first;
-                    first = Math.max(first, index);
-                    break;
-                }
-            }
-        }
+        int covered = coveredFrom(data, definition, first);
+        boolean shortened = covered > first;
+        first = covered;
 
         String mode = command.triggerMode() == null ? "BECOMES_TRUE" : command.triggerMode().trim().toUpperCase(Locale.ROOT);
         int quiet = command.quietCandles() == null ? 0 : Math.max(0, Math.min(60, command.quietCandles()));
@@ -201,8 +200,57 @@ public class CustomAlertPreview {
         return new PreviewView(symbol, asset.getCompanyName(), true, null, candles.get(last).getTimestamp(),
                 candles.get(last).getClosePrice(), latest.matched(), latest.applicable(), latest.matchedConditions(),
                 latest.totalConditions(), latest.conditions(), latest.groups(), history, candles.get(first).getTimestamp(), last - first + 1L,
-                median, positive, coverage, shortened ? "ELLIOTT_WAVE" : null, data.elliottHistoryStatus(),
+                median, positive, coverage, shortened ? "ELLIOTT_WAVE" : null, elliottHistory(data, definition),
                 planPreview(exitPlan, candles, fired, interval, window));
+    }
+
+    /**
+     * The weekly or monthly candles some conditions read, brought up to date before a test as the alert's checks keep them:
+     * downloaded when they stop before the latest candle's own week or month, or when the stored history is short.
+     */
+    private void refreshLonger(String symbol, TimeInterval timeframe, long latest) {
+        if (marketData == null) return;
+        int needed = facts.patternInputCandles(timeframe);
+        if (facts.current(symbol, timeframe, latest, needed)) return;
+        try {
+            marketData.syncCandlesForAnalysis(symbol, CustomAlertFactsLoader.apiInterval(timeframe), needed);
+        } catch (RuntimeException unavailable) {
+            // The test then reads the finished candles stored so far.
+        }
+    }
+
+    /**
+     * The first candle from {@code first} on that every wave count of the rule was replayed for. On longer candles the whole
+     * window must have been read as it stood: a wave that ended since would be missing from a window read only in part.
+     */
+    private static int coveredFrom(CustomAlertFactsLoader.StockData data, CustomAlertDefinition definition, int first) {
+        List<Candle> candles = data.candles();
+        int last = candles.size() - 1;
+        int from = first;
+        Long own = data.elliottReplayedFrom();
+        while (own != null && from < last && candles.get(from).getTimestamp() < own) from++;
+        for (TimeInterval timeframe : definition.timeframes()) {
+            Long read = data.at(timeframe).elliottReplayedFrom();
+            if (read == null) continue;
+            List<Candle> longer = data.at(timeframe).candles();
+            int needed = definition.patternLookbackCandles(timeframe) - 1;
+            while (from < last) {
+                // A stock listed recently has fewer candles than the window: the replay then starts at its second one.
+                int start = Math.max(Math.min(1, longer.size() - 1), data.finishedAt(timeframe, from) - needed);
+                if (longer.get(start).getTimestamp() >= read) break;
+                from++;
+            }
+        }
+        return from;
+    }
+
+    /** How the rule's wave histories stand together: one still being prepared, then one cut short, decides (null: no waves). */
+    private static String elliottHistory(CustomAlertFactsLoader.StockData data, CustomAlertDefinition definition) {
+        List<String> states = new ArrayList<>();
+        states.add(String.valueOf(data.elliottHistoryStatus()));
+        definition.timeframes().forEach(timeframe -> states.add(String.valueOf(data.at(timeframe).elliottHistoryStatus())));
+        for (String state : List.of("PREPARING", "SHORT", "READY")) if (states.contains(state)) return state;
+        return null;
     }
 
     /** The plan at the latest close, and the replayed triggers in counts (see {@link PlanPreview}). */

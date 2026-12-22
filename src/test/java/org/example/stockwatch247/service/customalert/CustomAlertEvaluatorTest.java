@@ -748,7 +748,7 @@ class CustomAlertEvaluatorTest {
         assertThat(defaults.groups().getFirst().sequence().steps()).containsExactly(new CustomAlertDefinition.Step(1, 0),
                 new CustomAlertDefinition.Step(1, 40));
         assertThat(((PatternCondition) defaults.conditions().get(1)).window().span()).isEqualTo(1);
-        assertThat(defaults.patternLookbackCandles()).isEqualTo(43);
+        assertThat(defaults.patternLookbackCandles(null)).isEqualTo(43);
     }
 
     @Test
@@ -910,7 +910,7 @@ class CustomAlertEvaluatorTest {
         refused.put("\"confirmWithin\":31", "Choose 1 to 30 candles for the confirmation.");
         refused.put("\"indicator\":{\"kind\":\"INDICATOR\",\"type\":\"MACD\"}", "A divergence is read from the RSI.");
         refused.put("\"indicator\":{\"kind\":\"INDICATOR\",\"type\":\"RSI\",\"parameters\":{\"timeframe\":\"1wk\"}}",
-                "A divergence reads the RSI of the alert's own candles.");
+                "A divergence reads the RSI of the same candles as its lows.");
         refused.put("\"indicator\":{\"kind\":\"INDICATOR\",\"type\":\"RSI\",\"output\":\"ma\"}", "A divergence reads the RSI line itself, not its average.");
         refused.put("\"window\":{\"mode\":\"EVERY\",\"candles\":3}", "The alert definition is incomplete.");
         refused.forEach((field, message) -> assertThatThrownBy(() -> rule(single("{\"id\":\"c1\",\"kind\":\"DIVERGENCE\"," + field + "}")))

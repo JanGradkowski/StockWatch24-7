@@ -258,6 +258,34 @@ test('a divergence reads in Polish with the glossary terms', () => {
   dom.window.close();
 });
 
+test('a condition on longer candles names them in its sentence and on its chip', () => {
+  const { dom, text } = load();
+  const rsi = { kind: 'VALUE', timeframe: '1mo', subject: { kind: 'INDICATOR', type: 'RSI', parameters: {}, output: 'value' }, operator: 'ABOVE',
+    compare: { kind: 'VALUE', value: 50 } };
+  assert.equal(text.describe(rsi, definitions), 'On monthly candles, RSI (14) is above 50');
+  assert.equal(text.describe({ ...rsi, negate: true }, definitions), 'Not true: On monthly candles, RSI (14) is above 50');
+  const example = text.fromTemplate('weekly-wave-three-daily-wave-five');
+  const [weekly, daily] = [...text.chips(example.definition, definitions).querySelectorAll('.ca-chip')].map(chip => chip.textContent);
+  assert.equal(weekly, 'Weekly A bullish Elliott Wave under way (Wave III) started within last 26 candles');
+  assert.equal(daily, 'A bullish Elliott Wave signal (End of wave V) within last 5 candles');
+  assert.match(text.summary(example, definitions), /Triggers when on weekly candles, a bullish Elliott Wave under way, started in the last 26 candles \(Wave III\) and on daily candles, a bullish Elliott Wave signal detected/);
+  assert.match(text.summary({ ...example, intervals: ['DAILY', 'WEEKLY'] }, definitions), /and on the alert's own candles, a bullish/);
+  dom.window.close();
+});
+
+test('a wave under way suggests its own direction, the end of one the move after it', () => {
+  const { dom, text } = load();
+  const wave = (stage, status) => ({ kind: 'PATTERN', family: 'ELLIOTT_WAVE', direction: 'BULLISH', patterns: [stage], ...(status ? { status } : {}) });
+  assert.equal(text.expectedMove(wave('WAVE_III_END', 'UNDER_WAY')), 'LONG');
+  assert.equal(text.expectedMove(wave('WAVE_III_END')), 'SHORT');
+  assert.equal(text.expectedMove(wave('WAVE_IV_END', 'UNDER_WAY')), 'SHORT');
+  assert.equal(text.expectedMove(wave('CORRECTION_END', 'UNDER_WAY')), 'SHORT');
+  assert.deepEqual(['WAVE_III_END', 'WAVE_IV_END', 'WAVE_V_END', 'CORRECTION_END'].map(type => [text.waveRises(type, true), text.waveRises(type, false)]),
+    [[true, false], [false, true], [true, false], [false, true]]);
+  assert.equal(text.fromTemplate('weekly-wave-three-daily-wave-five').exitPlan, null, 'a weekly rise with a daily top points both ways');
+  dom.window.close();
+});
+
 test('the examples come from the server catalog, with their trade plan sides', async () => {
   const dom = new JSDOM('<body></body>', { runScripts: 'outside-only', url: 'https://stockwatch.test/custom-alerts' });
   dom.window.StockWatchI18n = StockWatchI18n;
