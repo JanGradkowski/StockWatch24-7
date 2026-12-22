@@ -271,6 +271,10 @@
     const slow = setTimeout(() => { thinking.firstElementChild.textContent = i18n.t('assistant.slow'); }, 10000);
     const history = state.messages.filter(message => !message.error)
       .map(message => ({ role: message.role, text: message.text, draft: message.draft ? JSON.stringify(message.draft) : null }));
+    // Leaving the page cancels the request, which looks like a lost connection from here.
+    let leaving = false;
+    const left = () => { leaving = true; };
+    window.addEventListener('beforeunload', left);
     let reply;
     try {
       const response = await fetch('/api/assistant/chat', { method: 'POST', headers: headers(), credentials: 'same-origin',
@@ -288,8 +292,9 @@
         }
       }
     } catch (_) {
-      reply = { role: 'model', error: true, retry: true, text: i18n.t('assistant.error.network') };
+      reply = { role: 'model', error: true, retry: true, text: i18n.t(leaving ? 'assistant.error.interrupted' : 'assistant.error.network') };
     }
+    window.removeEventListener('beforeunload', left);
     clearTimeout(slow);
     thinking.remove();
     nodes.log.removeAttribute('aria-busy');
@@ -388,6 +393,12 @@
   });
 
   window.StockWatchAssistant = Object.freeze({ open: () => setOpen(true), ask: text => { setOpen(true, { focus: false }); submit(text); } });
+
+  // Leaving the page while an answer is awaited loses it, and some browsers stop the script before ask() can note that.
+  // Say so and offer to ask again, rather than show a question that never gets a reply.
+  if (state.messages.at(-1)?.role === 'user') {
+    state.messages.push({ role: 'model', error: true, retry: true, text: i18n.t('assistant.error.interrupted') });
+  }
 
   updateCounter();
   if (state.open) setOpen(true, { focus: false });

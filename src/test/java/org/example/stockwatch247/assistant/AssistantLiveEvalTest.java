@@ -45,9 +45,10 @@ class AssistantLiveEvalTest {
         assertThat(key).as("GEMINI_API_KEY in the environment or .env").isNotBlank();
         ChartIndicatorCatalog catalog = new ChartIndicatorCatalog();
         AssistantKnowledge knowledge = new AssistantKnowledge(catalog);
-        String fallback = System.getProperty("assistant.eval.fallback", env.getProperty("GEMINI_FALLBACK_MODEL", "gemini-3.8-flash")).trim();
+        String fallbacks = System.getProperty("assistant.eval.fallbacks",
+                env.getProperty("GEMINI_FALLBACK_MODELS", "gemini-3.5-flash-lite,gemini-3.1-flash-lite")).trim();
         GeminiAssistantModel model = new GeminiAssistantModel(JSON, "https://generativelanguage.googleapis.com/v1beta", key, modelName,
-                fallback, env.getProperty("GEMINI_THINKING_LEVEL", "LOW"), 4096, 60);
+                fallbacks, env.getProperty("GEMINI_THINKING_LEVEL", "LOW"), 4096, 50, 15);
         RequestRateLimiter unlimited = new RequestRateLimiter(null) {
             @Override
             public boolean tryAcquire(String counter, int maximumRequests, Duration window) { return true; }

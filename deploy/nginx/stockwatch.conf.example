@@ -60,7 +60,7 @@ server {
     }
 
     # One question may wait for the model up to three times (another page's details, a repaired alert), each up to
-    # ASSISTANT_TIMEOUT_SECONDS (50 s by default).
+    # ASSISTANT_TIMEOUT_SECONDS (50 s by default, over all models).
     location = /api/assistant/chat {
         limit_req zone=stockwatch_general burst=40 nodelay;
         proxy_read_timeout 180s;
