@@ -22,6 +22,8 @@ price did afterwards. Opening it marks it read.
 - **{{msg:customAlerts.trigger.chartTitle}}**: {{learn:customAlerts.chart}} {{msg:customAlerts.trigger.chartHelp}}
   The shaded stretch after the trigger is the follow-up window. When the candle's price data changed after the
   check, the row under the header shows both closes and the chart marks the one the alert read.
+  When some conditions read longer candles, a switch above it ("{{msg:js.ca.chart.view.DAILY}}",
+  "{{msg:js.ca.chart.view.WEEKLY}}") changes the candles; the weekly chart ends on the week the check read.
 - Beside the breadcrumb, links open the alert's newer and older triggers.
 - Beside the chart, **{{msg:customAlerts.trigger.why}}**: {{learn:customAlerts.why}}
 - **{{msg:customAlerts.trigger.next}}**: {{learn:customAlerts.outcome}} While the window runs it shows how many of its

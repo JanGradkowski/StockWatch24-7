@@ -85,6 +85,7 @@
         <h2 id="ca-chart-title"><span th:text="#{customAlerts.trigger.chartTitle}">Where each condition was met</span> <span th:replace="~{fragments/learn-help :: learnHelp('customAlerts.chart', #{customAlerts.trigger.chartTitle})}"></span></h2>
         <p class="ca-section-lead" th:text="#{customAlerts.trigger.chartHelp}">Completed candles only. Each condition has its own colour; click one to hide or show it.</p>
       </div>
+      <div class="ca-segmented ca-chart-views" role="group" data-ca-chart-views hidden></div>
       <div class="ca-chart-legend" data-ca-chart-legend></div>
       <div class="signal-chart ca-chart" data-ca-chart role="group" th:aria-label="#{customAlerts.trigger.chartAria(${trigger.symbol()})}"></div>
       <p class="ca-chart-status" role="status" data-ca-chart-status></p>

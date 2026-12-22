@@ -10,7 +10,7 @@ const CATALOG = {
   indicators: [{ type: 'RSI', shortName: 'RSI', category: 'MOMENTUM', inputs: [{ key: 'period', kind: 'INTEGER', defaultValue: 14 },
     { key: 'upper', kind: 'DECIMAL', defaultValue: 70 }, { key: 'lower', kind: 'DECIMAL', defaultValue: 30 }], outputs: ['value'],
     zones: { upperInput: 'upper', lowerInput: 'lower' } }],
-  patterns: { CANDLESTICK: ['BULLISH_ENGULFING', 'HAMMER'], ELLIOTT_WAVE: ['WAVE_II_END'], HARMONIC_FORMATION: ['GARTLEY'] },
+  patterns: { CANDLESTICK: ['BULLISH_ENGULFING', 'HAMMER'], ELLIOTT_WAVE: ['WAVE_II_END', 'WAVE_III_END', 'WAVE_IV_END', 'WAVE_V_END', 'CORRECTION_END'], HARMONIC_FORMATION: ['GARTLEY'] },
   maxConditions: 12, maxGroups: 4, maxIndicators: 8, maxWindow: 60, maximumActive: 25, maxSteps: 4, maxSpan: 120,
   // The shared example catalog the server sends with it.
   examples: JSON.parse(fs.readFileSync('src/main/resources/custom-alerts/examples.json', 'utf8'))
@@ -711,6 +711,66 @@ test('"Find stocks that match now" leaves an alert\'s rule for the screener tab 
   assert.equal(blocked.defaultPrevented, true);
   assert.match(top.status(), /Screens can't use all-time highs and lows/);
   top.dom.window.close();
+});
+
+const offered = control => [...control.options].map(option => option.value);
+
+test('a condition can read weekly candles in a daily alert: the rule, the chip and the choices follow', async () => {
+  const page = await builder('');
+  pickCondition(page, 'rsi');
+  const card = () => page.cards(page.groups()[0])[0];
+  const candles = () => page.field(card(), 'Candles').querySelector('select');
+  assert.deepEqual(offered(candles()), ['own', '1wk', '1mo']);
+  assert.equal(candles().options[0].textContent, "Daily (the alert's own)");
+  assert.match(page.summary(), /Triggers when RSI \(14\) is below 30\./, 'nothing said about candles while every condition reads the same');
+  choose(page, candles(), '1wk');
+  assert.equal(page.doc.activeElement, candles(), 'the keyboard stays on the choice');
+  assert.deepEqual(page.sentences(), [['On weekly candles, RSI (14) is below 30']]);
+  pickCondition(page, 'breakout');
+  assert.match(page.summary(), /Triggers when on weekly candles, RSI \(14\) is below 30 and on daily candles, close price .*\./, 'every part names its candles');
+  assert.equal(page.button(card(), 'Start a sequence'), undefined, 'a sequence counts the alert\'s own candles');
+
+  // The alert catches up: weekly is no longer longer than its own candles, and the condition says so.
+  const interval = page.doc.querySelector('[data-ca-intervals] input[value="WEEKLY"]');
+  interval.checked = true;
+  interval.dispatchEvent(new page.window.Event('change'));
+  assert.match(page.field(card(), 'Candles').textContent, /needs monthly ones or the alert's own/);
+  choose(page, candles(), 'own');
+  assert.deepEqual(offered(candles()), ['own', '1mo']);
+  assert.equal(candles().options[0].textContent, "The alert's own candles");
+  assert.equal(page.field(card(), 'Candles').querySelector('.ca-field-problem'), null);
+  page.dom.window.close();
+});
+
+test('an Elliott condition can watch a wave under way: wave II\'s end becomes wave III, with a window of its own', async () => {
+  const page = await builder('');
+  pickCondition(page, 'elliott');
+  const card = () => page.cards(page.groups()[0])[0];
+  const watch = () => page.field(card(), 'Watch for').querySelector('select');
+  assert.deepEqual(offered(watch()), ['ENDED', 'UNDER_WAY']);
+  assert.ok(page.button(card(), 'Start a sequence'));
+  choose(page, watch(), 'UNDER_WAY');
+  assert.deepEqual(page.sentences(), [['A bullish Elliott Wave under way, started in the last 26 candles (Wave III)']]);
+  assert.deepEqual([...card().querySelectorAll('.ca-pattern-list label')].map(label => label.textContent), ['Wave III', 'Wave IV', 'Wave V', 'Correction']);
+  assert.equal(page.button(card(), 'Start a sequence'), undefined, 'a wave lasts many candles, so it is no step');
+  page.type(page.field(card(), 'Started').querySelector('input'), 40);
+  choose(page, watch(), 'ENDED');
+  assert.match(page.sentences()[0][0], /^A bullish Elliott Wave signal detected in the last 5 candles/);
+  choose(page, watch(), 'UNDER_WAY');
+  assert.equal(page.field(card(), 'Started').querySelector('input').value, '40', 'each reading keeps its own window');
+  page.dom.window.close();
+});
+
+test('the weekly wave 3 and daily wave 5 example fills both conditions, and a screen refuses it', async () => {
+  const page = await builder('weekly-wave-three-daily-wave-five');
+  assert.deepEqual(page.sentences(), [['On weekly candles, a bullish Elliott Wave under way, started in the last 26 candles (Wave III)',
+    'A bullish Elliott Wave signal detected in the last 5 candles (End of wave V)']]);
+  page.dom.window.close();
+  const example = CATALOG.examples.find(item => item.id === 'weekly-wave-three-daily-wave-five');
+  const screen = await ruleOnlyBuilder({ search: '?from=screen', forScreen: false, draft: { name: 'Two intervals', definition: example.definition } });
+  screen.doc.querySelector('[data-ca-find-stocks]').dispatchEvent(new screen.window.MouseEvent('click', { bubbles: true, cancelable: true }));
+  assert.match(screen.status(), /conditions on weekly or monthly candles/);
+  screen.dom.window.close();
 });
 
 test('a blank builder offers the unsaved rule of the account signed in, and nobody else\'s', async () => {

@@ -90,6 +90,10 @@ Every condition card shows its kind and the condition in words, its reading on t
 menu then offers **{{msg:js.ca.builder.unreverse}}**), **{{msg:js.ca.builder.then}}** (makes it the first step of a
 sequence), **{{msg:js.ca.builder.duplicate}}**, **{{msg:js.ca.builder.moveUp}}** and **{{msg:js.ca.builder.moveDown}}**.
 
+Indicator, price, pattern and divergence conditions have **{{msg:js.ca.builder.candleSize}}**: the alert's own, or longer
+ones (daily alert: weekly or monthly; weekly alert: monthly). Only finished ones count, a week from the next Monday's close,
+and the condition's windows count them (5 = 5 weeks). Not in sequences or screens.
+
 ### Indicator or price (kind `VALUE`)
 
 - **{{msg:js.ca.builder.watch}}**: **{{msg:js.ca.price.CLOSE}}**, **{{msg:js.ca.price.OPEN}}**,
@@ -97,9 +101,8 @@ sequence), **{{msg:js.ca.builder.duplicate}}**, **{{msg:js.ca.builder.moveUp}}**
   **{{msg:js.ca.builder.anIndicator}}**. For an indicator, the **{{msg:js.ca.builder.indicator}}** button opens
   **{{msg:js.ca.indicatorDialog.title}}**: search or pick, set its numbers, choose
   **{{msg:js.ca.indicatorDialog.line}}** when it has several lines, then **{{msg:js.ca.indicatorDialog.use}}**.
-  An indicator's timeframe setting can be **{{msg:js.ca.timeframe.option.chart}}**,
-  **{{msg:js.ca.timeframe.option.1wk}}** or **{{msg:js.ca.timeframe.option.1mo}}** (only longer than the
-  alert: a daily alert can read weekly or monthly, a weekly alert monthly). {{learn:customAlerts.timeframe}}
+  An indicator can also have a longer timeframe of its own (**{{msg:js.ca.timeframe.option.1wk}}**,
+  **{{msg:js.ca.timeframe.option.1mo}}**).
 - **{{msg:js.ca.builder.condition}}** (operator):
   - **{{msg:js.ca.opLabel.ABOVE}}** / **{{msg:js.ca.opLabel.BELOW}}** — on every candle on that side.
   - **{{msg:js.ca.opLabel.CROSSES_ABOVE}}** / **{{msg:js.ca.opLabel.CROSSES_BELOW}}** — only on the candle
@@ -130,6 +133,9 @@ sequence), **{{msg:js.ca.builder.duplicate}}**, **{{msg:js.ca.builder.moveUp}}**
   (Settings → Candlestick patterns / Elliott waves / Harmonic patterns).
 - Candlesticks only, **{{msg:js.ca.builder.status}}**: **{{msg:js.ca.patternStatus.CONFIRMED}}** (default) or
   **{{msg:js.ca.patternStatus.DETECTED}}**. {{learn:customAlerts.status}}
+- Elliott only, **{{msg:js.ca.builder.waveStatus}}**: **{{msg:js.ca.waveStatus.ENDED}}** or
+  **{{msg:js.ca.waveStatus.UNDER_WAY}}** (started, end not found, no close beyond its start; the window says how long
+  ago it may have started). Not in sequences.
 - **{{msg:js.ca.builder.direction}}**: **{{msg:js.ca.direction.BULLISH}}**, **{{msg:js.ca.direction.BEARISH}}**
   or **{{msg:js.ca.direction.ANY}}**. {{learn:customAlerts.direction}}
 - **{{msg:js.ca.builder.withinCandles}}** (or **{{msg:js.ca.builder.confirmedWithin}}** for confirmed
@@ -164,8 +170,7 @@ With one group, its conditions are joined by a switch shown once it has two cond
 "{{msg:js.ca.builder.triggerWhen}} [{{msg:js.ca.builder.all}} / {{msg:js.ca.builder.any}}]
 {{msg:js.ca.builder.ofTheseGroups}}" joins the groups, and each group has
 **{{msg:js.ca.builder.addToGroup}}**. Example: (RSI below 30 AND bullish candlestick) OR (insider buying) is
-two groups joined with **{{msg:js.ca.builder.any}}**: group 1 **{{msg:js.ca.builder.allConditions}}** with
-two conditions, group 2 with one.
+two groups joined with **{{msg:js.ca.builder.any}}**.
 
 ## Sequences ("{{msg:js.ca.builder.inOrder}}")
 
@@ -201,9 +206,9 @@ condition reads the stock being checked.
   all be true; a window of a few candles lets them happen close together instead of on the same candle.
 - Candlestick **{{msg:js.ca.patternStatus.CONFIRMED}}** comes late and rarely (most patterns never reach
   their target); **{{msg:js.ca.patternStatus.DETECTED}}** comes early, outcome open. Ask when unclear.
-- Elliott wave ends are recognised only a few candles after the turn, so give them a window of about 5
-  candles or more.
-- Daily alert + weekly timeframe on an indicator = "weekly trend, daily timing".
+- Give Elliott wave ends, known a few candles late, a window of about 5 candles or more.
+- "X on weekly and Y on daily" = one daily alert whose X has `"timeframe": "1wk"`, not two intervals. "In wave 3" =
+  under way; "wave 3 finished" = ended.
 
 ## The alertDraft format
 
@@ -217,7 +222,7 @@ parentheses):
 ```
 
 - `intervals`: one to three; usually `["DAILY"]`. Several only when the user asks for the same rule on more than
-  one candle length. An indicator `timeframe` must not be shorter than any of them.
+  one candle length. A `timeframe` must be longer than all of them.
 
 - GROUP: `{"id": "g1", "match": "ALL" | "ANY" | "THEN", "conditions": [CONDITION, ...]}`. `match` of the
   definition joins groups (only matters with 2+ groups). A `THEN` group (sequence) also has
@@ -225,6 +230,7 @@ parentheses):
   (**{{msg:js.ca.builder.completed}}**), and every condition in it has `"step": {"candles": N}` (in a row;
   first step) or `"step": {"candles": N, "within": M}` (later steps).
 - Every condition has `"id"` (c1, c2, … unique) and `"kind"`; `"negate": true` reverses it (default false).
+  `VALUE`, `PATTERN` and `DIVERGENCE` can have `"timeframe": "1wk" | "1mo"`: read on those candles.
 - `VALUE`: `"subject": OPERAND, "operator": OP`, optional `"window": WINDOW` (default latest candle), plus, by operator:
   `ABOVE`, `BELOW`, `CROSSES_ABOVE`, `CROSSES_BELOW` → `"compare": OPERAND`;
   `BETWEEN`, `OUTSIDE` → `"lower": n, "upper": n`; `RISING`, `FALLING` → `"candles": 1–20`;
@@ -233,13 +239,13 @@ parentheses):
   - OPERAND: `{"kind": "VALUE", "value": 30}` · `{"kind": "PRICE", "field": "CLOSE" | "OPEN" | "HIGH" | "LOW" | "VOLUME"}`
     · `{"kind": "INDICATOR", "type": "RSI", "parameters": {"period": 14}, "output": "value"}`. `type`,
     parameter names and `output` come from the indicator list below; parameters left out take their
-    defaults. A `timeframe` parameter is `"chart"`, `"1wk"` or `"1mo"`. A `source` parameter is a price
-    (`close`, `open`, `high`, `low`, `hl2`, `hlc3`, `ohlc4`, `hlcc4`).
+    defaults.
   - WINDOW: `{"mode": "LATEST"}` · `{"mode": "ANY", "candles": 1–60}` · `{"mode": "EVERY", "candles": 1–60}`
     (`EVERY` not with crosses, `NEW_HIGH`, `NEW_LOW`).
 - `PATTERN`: `"family": "CANDLESTICK" | "ELLIOTT_WAVE" | "HARMONIC_FORMATION", "direction": "BULLISH" |
   "BEARISH" | "ANY", "patterns": [names, or empty for any], "window": {"mode": "ANY", "candles": 1–60}`;
-  candlesticks also `"status": "CONFIRMED" | "DETECTED"`; optional `"minScore": 0–100`; harmonics optional
+  candlesticks also `"status": "CONFIRMED" | "DETECTED"`; Elliott `"status": "UNDER_WAY"` for a wave under way
+  (`WAVE_III_END` = wave III; not `WAVE_II_END`; about 26 candles); optional `"minScore": 0–100`; harmonics optional
   `"stillValid": true`.
 - `DIVERGENCE` (RSI divergence): `"direction"` as `PATTERN` (default `BULLISH`), `"kinds"` of `REGULAR` (default),
   `HIDDEN`, `EXAGGERATED`, `"minCandles"`/`"maxCandles"` between the lows (5/60, 2–120), `"zone": true` (first

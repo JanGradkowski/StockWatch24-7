@@ -158,6 +158,8 @@ joined with **{{msg:js.ca.builder.all}}** — the example **{{msg:js.ca.template
 **{{msg:js.ca.picker.elliott.title}}** (bullish Wave II end, window 5: the end of wave II is the start of
 wave III and is recognised a few candles late). Optionally MACD histogram
 **{{msg:js.ca.opLabel.RISING}}** 2 — the example **{{msg:js.ca.template.elliott-wave-three.name}}**.
+"Wave 3 on weekly, wave 5 on daily": the example **{{msg:js.ca.template.weekly-wave-three-daily-wave-five.name}}** —
+c1 with `"timeframe": "1wk", "status": "UNDER_WAY", "patterns": ["WAVE_III_END"]`, window 26; c2 `WAVE_V_END`, window 5.
 
 ```json
 {"name": "Elliott Wave 3 setup", "intervals": ["DAILY"], "triggerMode": "BECOMES_TRUE", "quietCandles": 0, "outcomeCandles": 10,

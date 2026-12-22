@@ -62,6 +62,10 @@ public record CustomAlertDefinition(String match, List<Group> groups) {
     static final Set<String> DIRECTIONS = Set.of("BULLISH", "BEARISH", "ANY");
     /** The lifecycle point a candlestick condition waits for. */
     static final Set<String> PATTERN_STATUSES = Set.of("CONFIRMED", "DETECTED");
+    /** An Elliott condition's status when the wave has started and not ended yet; without one, the wave has ended. */
+    static final String UNDER_WAY = "UNDER_WAY";
+    /** The candle sizes a condition can read instead of the alert's own, by their name in the rule. */
+    static final Map<String, TimeInterval> TIMEFRAMES = Map.of("1wk", TimeInterval.WEEKLY, "1mo", TimeInterval.MONTHLY);
     static final Set<String> STRENGTHS = Set.of("SLIGHT", "MODERATE", "STRONG");
     /** Oscillators a divergence condition can read. */
     static final Set<String> DIVERGENCE_INDICATORS = Set.of("RSI");
@@ -115,6 +119,13 @@ public record CustomAlertDefinition(String match, List<Group> groups) {
 
         /** VALUE, PATTERN, DIVERGENCE, OUTLOOK, INSIDER or CONGRESS. */
         String kind();
+
+        /**
+         * The longer candles this condition reads (WEEKLY or MONTHLY), or null for the alert's own. Everything in the
+         * condition then counts those candles, its window included, and only finished ones are read (see
+         * {@link CustomAlertEvaluator#finishedBefore}).
+         */
+        default TimeInterval timeframe() { return null; }
     }
 
     /**
@@ -153,7 +164,8 @@ public record CustomAlertDefinition(String match, List<Group> groups) {
     }
 
     public record ValueCondition(String id, boolean negate, Operand subject, String operator, Operand compare,
-                                 Double lower, Double upper, Integer candles, Double percent, Window window)
+                                 Double lower, Double upper, Integer candles, Double percent, Window window,
+                                 TimeInterval timeframe)
             implements Condition {
         public String kind() { return "VALUE"; }
 
@@ -174,10 +186,12 @@ public record CustomAlertDefinition(String match, List<Group> groups) {
      * A pattern detected (became known) within the window. {@code patterns} are CandlePattern names for
      * candlesticks, ElliottSignalStage names for Elliott waves and HarmonicPatternType names for harmonic
      * formations; empty means any. Candlesticks also have a {@code status}: CONFIRMED (its profit target
-     * was reached within the window) or DETECTED (recognised within the window); null for other families.
+     * was reached within the window) or DETECTED (recognised within the window). An Elliott condition with the status
+     * UNDER_WAY waits for a wave that has started within the window and not ended (see {@link ElliottWaveUnderWay});
+     * its {@code patterns} name the wave by the end it has not reached. Null for everything else.
      */
     public record PatternCondition(String id, boolean negate, String family, String direction, List<String> patterns,
-                                   Integer minScore, String status, boolean stillValid, Window window)
+                                   Integer minScore, String status, boolean stillValid, Window window, TimeInterval timeframe)
             implements Condition {
         public PatternCondition {
             patterns = List.copyOf(patterns);
@@ -186,6 +200,9 @@ public record CustomAlertDefinition(String match, List<Group> groups) {
         public String kind() { return "PATTERN"; }
 
         public boolean confirmed() { return "CONFIRMED".equals(status); }
+
+        /** A wave that has started and not ended yet, instead of a wave end. */
+        public boolean underWay() { return UNDER_WAY.equals(status); }
     }
 
     /**
@@ -199,7 +216,7 @@ public record CustomAlertDefinition(String match, List<Group> groups) {
      */
     public record DivergenceCondition(String id, boolean negate, Operand indicator, String direction, List<String> kinds,
                                       int minCandles, int maxCandles, int swing, boolean zone, String confirm,
-                                      int confirmWithin, Window window) implements Condition {
+                                      int confirmWithin, Window window, TimeInterval timeframe) implements Condition {
         public DivergenceCondition {
             kinds = List.copyOf(kinds);
         }
@@ -275,10 +292,38 @@ public record CustomAlertDefinition(String match, List<Group> groups) {
         return sources;
     }
 
-    /** Every indicator and price operand the rule reads, each once. */
+    /** The longer candles some condition reads (WEEKLY, MONTHLY), shortest first; empty when all read the alert's own. */
+    public Set<TimeInterval> timeframes() {
+        Set<TimeInterval> found = new java.util.TreeSet<>();
+        conditions().forEach(condition -> { if (condition.timeframe() != null) found.add(condition.timeframe()); });
+        return found;
+    }
+
+    /** Some condition reads Elliott waves on {@code timeframe} (null: the alert's own candles). */
+    boolean usesElliott(TimeInterval timeframe) {
+        return conditions().stream().anyMatch(condition -> condition instanceof PatternCondition pattern
+                && pattern.timeframe() == timeframe && "ELLIOTT_WAVE".equals(pattern.family()));
+    }
+
+    /**
+     * Whether a stored rule has a condition on the {@code timeframe} ("1wk" or "1mo") candles, read from its text:
+     * {@link #toJson} writes a condition's timeframe right after "negate", where an indicator's own never stands.
+     */
+    static boolean readsCandles(String storedRule, String timeframe) {
+        return storedRule.contains("\"negate\":false,\"timeframe\":\"" + timeframe + "\"")
+                || storedRule.contains("\"negate\":true,\"timeframe\":\"" + timeframe + "\"");
+    }
+
+    /** Every indicator and price operand the rule reads on the alert's own candles, each once. */
     public List<Operand> operands() {
+        return operands(null);
+    }
+
+    /** As above, for the conditions that read {@code timeframe} (null: the alert's own candles). */
+    public List<Operand> operands(TimeInterval timeframe) {
         Map<String, Operand> found = new LinkedHashMap<>();
         for (Condition condition : conditions()) {
+            if (condition.timeframe() != timeframe) continue;
             if (condition instanceof ValueCondition value) {
                 found.putIfAbsent(value.subject().seriesKey(), value.subject());
                 if (value.compare() != null && !"VALUE".equals(value.compare().kind())) {
@@ -291,10 +336,16 @@ public record CustomAlertDefinition(String match, List<Group> groups) {
         return List.copyOf(found.values());
     }
 
-    /** Completed candles the evaluation looks back over, beyond the evaluated one. */
+    /** Completed candles the evaluation looks back over, beyond the evaluated one, on the alert's own candles. */
     public int lookbackCandles() {
+        return lookbackCandles(null);
+    }
+
+    /** As above, for the conditions that read {@code timeframe}, in its candles (null: the alert's own). */
+    public int lookbackCandles(TimeInterval timeframe) {
         int lookback = 1;
         for (Condition condition : conditions()) {
+            if (condition.timeframe() != timeframe) continue;
             int span = switch (condition) {
                 case ValueCondition value -> value.window().span() + value.reach();
                 case PatternCondition pattern -> pattern.window().span();
@@ -303,6 +354,8 @@ public record CustomAlertDefinition(String match, List<Group> groups) {
             };
             lookback = Math.max(lookback, span);
         }
+        // Sequences read the alert's own candles only.
+        if (timeframe != null) return lookback;
         for (Group group : groups) {
             if (group.sequence() == null) continue;
             int inner = 1;
@@ -315,12 +368,15 @@ public record CustomAlertDefinition(String match, List<Group> groups) {
         return lookback;
     }
 
-    /** Completed candles pattern conditions look back over: candlestick detection must cover at least these. */
-    public int patternLookbackCandles() {
+    /**
+     * Completed candles pattern conditions look back over on {@code timeframe} (null: the alert's own candles):
+     * candlestick detection must cover at least these.
+     */
+    public int patternLookbackCandles(TimeInterval timeframe) {
         int lookback = 1;
         for (Group group : groups) {
             for (Condition condition : group.conditions()) {
-                if (!(condition instanceof PatternCondition pattern)) continue;
+                if (!(condition instanceof PatternCondition pattern) || pattern.timeframe() != timeframe) continue;
                 lookback = Math.max(lookback, group.sequence() == null ? pattern.window().span()
                         : group.sequence().span() + group.sequence().window().span());
             }
@@ -343,11 +399,6 @@ public record CustomAlertDefinition(String match, List<Group> groups) {
         JsonNode groupNodes = node.path("groups");
         if (!groupNodes.isArray() || groupNodes.isEmpty()) throw new UserInputException("Add at least one condition.");
         if (groupNodes.size() > MAX_GROUPS) throw new UserInputException("An alert can have at most 4 groups.");
-        String chartInterval = switch (interval) {
-            case WEEKLY -> "1wk";
-            case MONTHLY -> "1mo";
-            default -> "1d";
-        };
         Set<String> ids = new HashSet<>();
         List<Group> groups = new ArrayList<>();
         int total = 0;
@@ -364,7 +415,9 @@ public record CustomAlertDefinition(String match, List<Group> groups) {
             List<Step> steps = new ArrayList<>();
             for (JsonNode conditionNode : conditionNodes) {
                 if (++total > MAX_CONDITIONS) throw new UserInputException("An alert can have at most 12 conditions.");
-                Condition condition = condition(conditionNode, catalog, chartInterval);
+                TimeInterval timeframe = timeframe(conditionNode, interval);
+                if (ordered && timeframe != null) throw new UserInputException("The steps of a sequence read the alert's own candles.");
+                Condition condition = condition(conditionNode, catalog, interval, timeframe);
                 if (!ids.add(condition.id())) throw new UserInputException("The alert definition is incomplete.");
                 if (ordered) {
                     condition = asStep(condition);
@@ -378,19 +431,43 @@ public record CustomAlertDefinition(String match, List<Group> groups) {
         }
         CustomAlertDefinition definition = new CustomAlertDefinition(match, groups);
         long indicators = definition.operands().stream().filter(Operand::isIndicator).count();
+        for (TimeInterval timeframe : definition.timeframes()) {
+            indicators += definition.operands(timeframe).stream().filter(Operand::isIndicator).count();
+        }
         if (indicators > MAX_INDICATORS) throw new UserInputException("An alert can use at most 8 different indicators.");
         return definition;
     }
 
-    private static Condition condition(JsonNode node, ChartIndicatorCatalog catalog, String chartInterval) {
+    /**
+     * The longer candles a condition asks for, or null for the alert's own ("chart", or nothing). They must be longer
+     * than the interval the alert is checked on: a weekly alert cannot wait for daily candles inside its week.
+     */
+    private static TimeInterval timeframe(JsonNode node, TimeInterval interval) {
+        if (!node.hasNonNull("timeframe")) return null;
+        String name = node.path("timeframe").asString("");
+        if ("chart".equals(name)) return null;
+        TimeInterval timeframe = TIMEFRAMES.get(name);
+        if (timeframe == null) throw new UserInputException("Choose weekly or monthly candles for the condition.");
+        if (timeframe.ordinal() <= interval.ordinal()) {
+            throw new UserInputException("A condition can only read longer candles than the alert is checked on.");
+        }
+        return timeframe;
+    }
+
+    private static Condition condition(JsonNode node, ChartIndicatorCatalog catalog, TimeInterval interval, TimeInterval timeframe) {
         if (!node.isObject()) throw new UserInputException("The alert definition is incomplete.");
+        // An indicator's own timeframe is checked against the candles its condition reads.
+        String chartInterval = CustomAlertFactsLoader.apiInterval(timeframe == null ? interval : timeframe);
         String id = id(node.path("id").asString(""));
         boolean negate = node.path("negate").asBoolean(false);
         String kind = upper(node.path("kind").asString(""));
+        if (timeframe != null && !Set.of("VALUE", "PATTERN", "DIVERGENCE").contains(kind)) {
+            throw new UserInputException("Outlook, insider and Congress conditions read the alert's own candles.");
+        }
         return switch (kind) {
-            case "VALUE" -> valueCondition(node, id, negate, catalog, chartInterval);
-            case "PATTERN" -> patternCondition(node, id, negate);
-            case "DIVERGENCE" -> divergenceCondition(node, id, negate, catalog, chartInterval);
+            case "VALUE" -> valueCondition(node, id, negate, catalog, chartInterval, timeframe);
+            case "PATTERN" -> patternCondition(node, id, negate, timeframe);
+            case "DIVERGENCE" -> divergenceCondition(node, id, negate, catalog, chartInterval, timeframe);
             case "OUTLOOK" -> {
                 String direction = upper(node.path("direction").asString("BUY"));
                 String strength = upper(node.path("strength").asString("MODERATE"));
@@ -405,7 +482,7 @@ public record CustomAlertDefinition(String match, List<Group> groups) {
     }
 
     private static ValueCondition valueCondition(JsonNode node, String id, boolean negate, ChartIndicatorCatalog catalog,
-                                                 String chartInterval) {
+                                                 String chartInterval, TimeInterval timeframe) {
         Operand subject = operand(node.path("subject"), catalog, chartInterval);
         if ("VALUE".equals(subject.kind())) throw new UserInputException("Choose an indicator or price to watch.");
         String operator = upper(node.path("operator").asString(""));
@@ -447,7 +524,7 @@ public record CustomAlertDefinition(String match, List<Group> groups) {
             default -> { }
         }
         return new ValueCondition(id, negate, subject, operator, compare, lower, upper, candles, percent,
-                window(node.path("window"), false));
+                window(node.path("window"), false), timeframe);
     }
 
     private static Operand operand(JsonNode node, ChartIndicatorCatalog catalog, String chartInterval) {
@@ -499,7 +576,7 @@ public record CustomAlertDefinition(String match, List<Group> groups) {
         return Operand.indicator(type, resolved, output);
     }
 
-    private static PatternCondition patternCondition(JsonNode node, String id, boolean negate) {
+    private static PatternCondition patternCondition(JsonNode node, String id, boolean negate, TimeInterval timeframe) {
         String family = upper(node.path("family").asString(""));
         if (!FAMILIES.contains(family)) throw new UserInputException("Choose the pattern family.");
         String direction = upper(node.path("direction").asString("ANY"));
@@ -518,10 +595,14 @@ public record CustomAlertDefinition(String match, List<Group> groups) {
             // Rules saved before the status existed (trigger evidence keeps them) said "confirmedOnly" or nothing.
             status = upper(node.path("status").asString(node.path("confirmedOnly").asBoolean(false) ? "CONFIRMED" : "DETECTED"));
             if (!PATTERN_STATUSES.contains(status)) throw new UserInputException("Choose confirmed or detected patterns.");
+        } else if ("ELLIOTT_WAVE".equals(family) && UNDER_WAY.equals(upper(node.path("status").asString("")))) {
+            // Without this status the wave has ended, which is how every rule saved before "under way" reads.
+            status = UNDER_WAY;
+            if (!ElliottWaveUnderWay.WAVES.containsAll(patterns)) throw new UserInputException("Wave 2 can only be watched once it has ended.");
         }
         boolean stillValid = "HARMONIC_FORMATION".equals(family) && node.path("stillValid").asBoolean(false);
         Window window = window(node.path("window"), true);
-        return new PatternCondition(id, negate, family, direction, patterns, minScore, status, stillValid, window);
+        return new PatternCondition(id, negate, family, direction, patterns, minScore, status, stillValid, window, timeframe);
     }
 
     /**
@@ -529,14 +610,14 @@ public record CustomAlertDefinition(String match, List<Group> groups) {
      * regular, 5 to 60 candles apart, swings of 5, from oversold, waiting up to 10 candles for the turn.
      */
     private static DivergenceCondition divergenceCondition(JsonNode node, String id, boolean negate, ChartIndicatorCatalog catalog,
-                                                           String chartInterval) {
+                                                           String chartInterval, TimeInterval conditionTimeframe) {
         JsonNode indicatorNode = node.path("indicator");
         Operand indicator = indicator(indicatorNode.isObject() ? indicatorNode
                 : JsonNodeFactory.instance.objectNode().put("kind", "INDICATOR").put("type", "RSI"), catalog, chartInterval);
         if (!DIVERGENCE_INDICATORS.contains(indicator.type())) throw new UserInputException("A divergence is read from the RSI.");
-        // The lows are the alert's own candles, so the RSI must be too; its smoothed line lags them.
+        // The lows are on the condition's candles, so the RSI must be too; its smoothed line lags them.
         Object timeframe = indicator.parameters().get("timeframe");
-        if (timeframe != null && !"chart".equals(timeframe)) throw new UserInputException("A divergence reads the RSI of the alert's own candles.");
+        if (timeframe != null && !"chart".equals(timeframe)) throw new UserInputException("A divergence reads the RSI of the same candles as its lows.");
         if (!"value".equals(indicator.output())) throw new UserInputException("A divergence reads the RSI line itself, not its average.");
         String direction = upper(node.path("direction").asString("BULLISH"));
         if (!DIRECTIONS.contains(direction)) throw new UserInputException("Choose bullish, bearish or either.");
@@ -563,7 +644,7 @@ public record CustomAlertDefinition(String match, List<Group> groups) {
         int within = node.hasNonNull("confirmWithin") ? integer(node.path("confirmWithin"), 1, 30, "Choose 1 to 30 candles for the confirmation.")
                 : DEFAULT_DIVERGENCE_WITHIN;
         return new DivergenceCondition(id, negate, indicator, direction, kinds, min, max, swing, zone, confirm, within,
-                eventWindow(node.path("window")));
+                eventWindow(node.path("window")), conditionTimeframe);
     }
 
     /** When a one-candle event must have happened: on the evaluated candle (the default) or in the last N candles. */
@@ -616,19 +697,21 @@ public record CustomAlertDefinition(String match, List<Group> groups) {
     private static Condition asStep(Condition condition) {
         return switch (condition) {
             case ValueCondition value -> new ValueCondition(value.id(), value.negate(), value.subject(), value.operator(), value.compare(),
-                    value.lower(), value.upper(), value.candles(), value.percent(), Window.latest());
+                    value.lower(), value.upper(), value.candles(), value.percent(), Window.latest(), null);
             case PatternCondition pattern -> {
                 // "No pattern on this candle" is true on almost every candle.
                 if (pattern.negate()) throw new UserInputException("A pattern step can't be reversed.");
+                // A step happens on one candle; a wave is under way for many.
+                if (pattern.underWay()) throw new UserInputException("A wave under way can't be a step of a sequence.");
                 yield new PatternCondition(pattern.id(), false, pattern.family(), pattern.direction(), pattern.patterns(),
-                        pattern.minScore(), pattern.status(), pattern.stillValid(), new Window("ANY", 1, 0));
+                        pattern.minScore(), pattern.status(), pattern.stillValid(), new Window("ANY", 1, 0), null);
             }
             case DivergenceCondition divergence -> {
                 // "No divergence on this candle" is true on almost every candle.
                 if (divergence.negate()) throw new UserInputException("A divergence step can't be reversed.");
                 yield new DivergenceCondition(divergence.id(), false, divergence.indicator(), divergence.direction(), divergence.kinds(),
                         divergence.minCandles(), divergence.maxCandles(), divergence.swing(), divergence.zone(), divergence.confirm(),
-                        divergence.confirmWithin(), Window.latest());
+                        divergence.confirmWithin(), Window.latest(), null);
             }
             // The outlook is known for the latest candle only; filings are counted over calendar days.
             default -> throw new UserInputException("Outlook, insider and Congress conditions can't be steps of a sequence.");
@@ -738,6 +821,8 @@ public record CustomAlertDefinition(String match, List<Group> groups) {
         node.put("id", condition.id());
         node.put("kind", condition instanceof ActivityCondition activity ? activity.source() : condition.kind());
         node.put("negate", condition.negate());
+        // Right after "negate", where readsCandles looks for it.
+        if (condition.timeframe() != null) node.put("timeframe", CustomAlertFactsLoader.apiInterval(condition.timeframe()));
         switch (condition) {
             case ValueCondition value -> {
                 node.set("subject", json(value.subject()));

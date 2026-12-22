@@ -2,6 +2,7 @@ package org.example.stockwatch247.service.customalert;
 
 import org.example.stockwatch247.model.enums.CandlePattern;
 import org.example.stockwatch247.model.enums.HarmonicPatternType;
+import org.example.stockwatch247.model.enums.TimeInterval;
 import org.example.stockwatch247.service.chartindicator.ChartIndicatorCatalog;
 import org.example.stockwatch247.service.chartindicator.IndicatorDefinition;
 import org.example.stockwatch247.service.customalert.CustomAlertDefinition.ActivityCondition;
@@ -90,7 +91,9 @@ public final class CustomAlertText {
             case OutlookCondition outlook -> outlook(outlook);
             case ActivityCondition activity -> activity(activity);
         };
-        return condition.negate() ? "Not: " + text : text;
+        if (condition.timeframe() == null) return condition.negate() ? "Not: " + text : text;
+        return (condition.timeframe() == TimeInterval.WEEKLY ? "On weekly candles" : "On monthly candles")
+                + (condition.negate() ? ", not: " : ": ") + text;
     }
 
     /**
@@ -222,8 +225,36 @@ public final class CustomAlertText {
      * Short sentences, so each is translated on its own.
      */
     private static String pattern(PatternCondition condition) {
+        if (condition.underWay()) return underWay(condition);
         return patternSentences(condition, patternLead(condition) + (condition.confirmed() ? " confirmed" : " detected")
                 + " in the last " + condition.window().span() + " candles.");
+    }
+
+    /** "Bullish Elliott Wave under way, started in the last 26 candles. Waves: wave III, wave V. Score at least 60." */
+    private static String underWay(PatternCondition condition) {
+        String lead = switch (condition.direction()) {
+            case "BULLISH" -> "Bullish Elliott Wave";
+            case "BEARISH" -> "Bearish Elliott Wave";
+            default -> "Elliott Wave";
+        };
+        List<String> sentences = new ArrayList<>();
+        sentences.add(lead + " under way, started in the last " + condition.window().span() + " candles.");
+        if (!condition.patterns().isEmpty()) {
+            sentences.add("Waves: " + condition.patterns().stream().map(CustomAlertText::waveName).collect(Collectors.joining(", ")) + ".");
+        }
+        if (condition.minScore() != null) sentences.add("Score at least " + condition.minScore() + ".");
+        return String.join(" ", sentences);
+    }
+
+    /** A wave that has not ended, by the end it has not reached: "wave III", "correction". */
+    static String waveName(String stage) {
+        return switch (stage) {
+            case "WAVE_II_END" -> "wave II";
+            case "WAVE_III_END" -> "wave III";
+            case "WAVE_IV_END" -> "wave IV";
+            case "WAVE_V_END" -> "wave V";
+            default -> "correction";
+        };
     }
 
     /** A pattern as a step of a sequence, which counts on one candle: "Bullish candlestick pattern confirmed." */

@@ -73,6 +73,12 @@ public final class CustomAlertEvaluator {
 
         /** Insider and congressional filings exist only for stocks. */
         boolean stock();
+
+        /**
+         * The same stock on longer candles (WEEKLY or MONTHLY), for the conditions that read them: finished candles only,
+         * as far as this data's latest candle. Null when they cannot be read.
+         */
+        default Facts at(TimeInterval timeframe) { return null; }
     }
 
     /**
@@ -131,9 +137,70 @@ public final class CustomAlertEvaluator {
         return new Result(matched, applicable, count, results.size(), List.copyOf(results), List.copyOf(groupResults));
     }
 
+    /**
+     * One condition on candle {@code index}. A condition on longer candles is decided on the last one that had finished
+     * by then, and says which candle that was ({@code timeframe}, {@code candle}).
+     */
     static ConditionResult condition(Condition condition, Facts facts, int index) {
+        if (condition.timeframe() == null) return decide(condition, facts, index);
+        Facts longer = facts.at(condition.timeframe());
+        int at = longer == null ? -1
+                : finishedBefore(longer.candles(), condition.timeframe(), facts.candles().get(index).getTimestamp());
+        if (at < 0 || outdated(longer.candles().get(at).getTimestamp(), condition.timeframe(), facts.candles().get(index).getTimestamp())) {
+            // Nothing to read yet: neither the condition nor its opposite is true.
+            Map<String, Object> details = new LinkedHashMap<>();
+            details.put("unavailable", true);
+            if (condition.negate()) details.put("negated", true);
+            return new ConditionResult(condition.id(), condition.kind(), false, true, details);
+        }
+        ConditionResult found = decide(condition, longer, at);
+        Map<String, Object> details = new LinkedHashMap<>(found.facts());
+        details.put("timeframe", CustomAlertFactsLoader.apiInterval(condition.timeframe()));
+        details.put("candle", longer.candles().get(at).getTimestamp());
+        return new ConditionResult(found.id(), found.kind(), found.passed(), found.applicable(), details);
+    }
+
+    /**
+     * The last of the weekly or monthly {@code candles} that had finished when the candle at {@code timestamp} began, or
+     * -1: a week counts from the first candle of the next one, as on a chart that shows a weekly indicator on daily candles
+     * ({@link org.example.stockwatch247.service.chartindicator.ChartIndicatorEngine#mapHigherTimeframe}).
+     */
+    static int finishedBefore(List<Candle> candles, TimeInterval timeframe, long timestamp) {
+        long active = periodStart(timestamp, timeframe);
+        int low = 0;
+        int high = candles.size();
+        while (low < high) {
+            int middle = (low + high) >>> 1;
+            if (candles.get(middle).getTimestamp() < active) low = middle + 1; else high = middle;
+        }
+        return low - 1;
+    }
+
+    /** How many weeks or months before a candle's own the longer one it reads may be: one, or more while its refresh fails. */
+    private static final int MAX_PERIODS_BEHIND = 3;
+
+    /** Whether the longer {@code candle} ended too long before the candle at {@code timestamp} to say anything about it. */
+    static boolean outdated(long candle, TimeInterval timeframe, long timestamp) {
+        LocalDate active = Instant.ofEpochSecond(periodStart(timestamp, timeframe)).atZone(ZoneOffset.UTC).toLocalDate();
+        LocalDate oldest = timeframe == TimeInterval.MONTHLY ? active.minusMonths(MAX_PERIODS_BEHIND) : active.minusWeeks(MAX_PERIODS_BEHIND);
+        return candle < oldest.atStartOfDay(ZoneOffset.UTC).toEpochSecond();
+    }
+
+    /** When the week or month that {@code timestamp} falls in began (candles are stamped with it, at midnight UTC). */
+    static long periodStart(long timestamp, TimeInterval timeframe) {
+        LocalDate day = Instant.ofEpochSecond(timestamp).atZone(ZoneOffset.UTC).toLocalDate();
+        LocalDate start = switch (timeframe) {
+            case WEEKLY -> day.with(TemporalAdjusters.previousOrSame(java.time.DayOfWeek.MONDAY));
+            case MONTHLY -> day.withDayOfMonth(1);
+            default -> day;
+        };
+        return start.atStartOfDay(ZoneOffset.UTC).toEpochSecond();
+    }
+
+    private static ConditionResult decide(Condition condition, Facts facts, int index) {
         ConditionResult raw = switch (condition) {
             case ValueCondition value -> value(value, facts, index);
+            case PatternCondition pattern when pattern.underWay() -> underWay(pattern, facts, index);
             case PatternCondition pattern -> pattern(pattern, facts, index);
             case DivergenceCondition divergence -> divergence(divergence, facts, index);
             case OutlookCondition outlook -> outlook(outlook, facts, index);
@@ -318,6 +385,22 @@ public final class CustomAlertEvaluator {
             details.put("candlesAgo", candlesBetween(candles, bestAt, index));
         }
         return new ConditionResult(condition.id(), condition.kind(), best != null, true, details);
+    }
+
+    /**
+     * An Elliott wave that has started and not ended. {@code type} is the wave, {@code startType} the end of the wave
+     * before it, whose candle ({@code anchorAt}), price and score are the wave's start.
+     */
+    private static ConditionResult underWay(PatternCondition condition, Facts facts, int index) {
+        ElliottWaveUnderWay.Wave found = ElliottWaveUnderWay.find(condition, facts.patterns(condition), facts.candles(), index);
+        Map<String, Object> details = new LinkedHashMap<>();
+        if (found != null) {
+            details.putAll(hitFacts(found.start(), false, 0));
+            details.put("type", found.wave());
+            details.put("startType", found.start().type());
+            details.put("candlesAgo", candlesBetween(facts.candles(), found.start().anchorAt(), index));
+        }
+        return new ConditionResult(condition.id(), condition.kind(), found != null, true, details);
     }
 
     /** The time a hit counts on for this condition, or null when the hit is not one the condition asks for. */

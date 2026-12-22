@@ -50,9 +50,13 @@ class ScreenRulesTest {
         String insiders = """
                 {"id":"c3","kind":"INSIDER","transaction":"PURCHASE","days":30}""";
 
-        assertThatThrownBy(() -> ScreenRules.parse(rule(RSI_BELOW_30, allTimeHigh, insiders), CATALOG))
+        String weekly = """
+                {"id":"c4","kind":"VALUE","timeframe":"1wk","subject":{"kind":"PRICE","field":"CLOSE"},"operator":"ABOVE",
+                 "compare":{"kind":"VALUE","value":10}}""";
+
+        assertThatThrownBy(() -> ScreenRules.parse(rule(RSI_BELOW_30, allTimeHigh, insiders, weekly), CATALOG))
                 .isInstanceOfSatisfying(ScreenRules.UnsupportedConditionsException.class,
-                        unsupported -> assertThat(unsupported.conditionIds()).containsExactly("c2", "c3"));
+                        unsupported -> assertThat(unsupported.conditionIds()).containsExactly("c2", "c3", "c4"));
     }
 
     @Test

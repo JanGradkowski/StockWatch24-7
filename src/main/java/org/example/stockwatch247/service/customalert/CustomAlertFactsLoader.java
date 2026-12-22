@@ -195,6 +195,36 @@ public class CustomAlertFactsLoader {
     }
 
     /**
+     * The weekly or monthly candles a rule reads next to {@code lastCandle}, the latest candle it is checked on: those of
+     * the periods before that candle's own. A stored candle is final once the next one has begun, so when no later one is
+     * stored (the refresh failed) the newest is left out rather than read half-finished.
+     */
+    private StockData loadFinished(StockAsset asset, TimeInterval timeframe, long lastCandle) {
+        String symbol = asset.getTickerSymbol();
+        long limit = CustomAlertEvaluator.periodStart(lastCandle, timeframe);
+        List<Candle> loaded = candles.findBySymbolAndTimeIntervalAndTimestampLessThanOrderByTimestampDesc(
+                symbol, apiInterval(timeframe), limit, PageRequest.of(0, HISTORY_CANDLES + 1));
+        if (!loaded.isEmpty()) {
+            List<Candle> newest = candles.findTop1BySymbolAndTimeIntervalOrderByTimestampDesc(symbol, apiInterval(timeframe));
+            if (newest.isEmpty() || newest.getFirst().getTimestamp() < limit) {
+                limit = loaded.getFirst().getTimestamp();
+                loaded = loaded.subList(1, loaded.size());
+            }
+        }
+        return new StockData(asset, timeframe, ruleSeries(loaded), limit, null, null);
+    }
+
+    /**
+     * Whether at least {@code needed} {@code timeframe} candles are stored, up to the week or month of {@code lastCandle}, so
+     * none before it is half-finished.
+     */
+    boolean current(String symbol, TimeInterval timeframe, long lastCandle, int needed) {
+        List<Candle> newest = candles.findTop1BySymbolAndTimeIntervalOrderByTimestampDesc(symbol, apiInterval(timeframe));
+        return !newest.isEmpty() && newest.getFirst().getTimestamp() >= CustomAlertEvaluator.periodStart(lastCandle, timeframe)
+                && candles.countBySymbolAndTimeInterval(symbol, apiInterval(timeframe)) >= needed;
+    }
+
+    /**
      * The candles rules read, from a stock's newest stored rows: the latest {@link #HISTORY_CANDLES} rows, without
      * those that have no usable close, oldest first. Checks and screens both build it here, so the shared store's
      * fingerprints of their candles match.
@@ -306,6 +336,8 @@ public class CustomAlertFactsLoader {
         private final Map<String, ElliottInputs> elliottInputs = new HashMap<>();
         /** Set for a market screen (see {@link #forScreen}); null for checks and previews. */
         private final ScreenReads screen;
+        /** The same stock on the longer candles some conditions read (see {@link #at}). */
+        private final Map<TimeInterval, StockData> longer = new java.util.EnumMap<>(TimeInterval.class);
         /** Pattern families a screen found no stored scan for. */
         private final java.util.Set<String> notPrepared = new java.util.LinkedHashSet<>();
         /** Indicator series ({@link Operand#seriesKey()}) that reported an error. */
@@ -352,9 +384,68 @@ public class CustomAlertFactsLoader {
             return patternInput;
         }
 
+        /**
+         * This stock's weekly or monthly candles for the conditions that read them, loaded once: the finished ones as of
+         * the latest candle here. Everything that is worked out from them (indicators, wave counts, formations) is what a
+         * weekly or monthly alert reads, so both share the stored scans, and a daily alert reuses one weekly count all week.
+         */
+        StockData at(TimeInterval timeframe) {
+            if (screen != null) throw new IllegalStateException("A screen reads daily candles only.");
+            return longer.computeIfAbsent(timeframe, key -> {
+                StockData data = loadFinished(asset, key, series.isEmpty() ? boundary : series.getLast().getTimestamp());
+                data.latestOnly = latestOnly;
+                data.refreshLowerDegree = refreshLowerDegree;
+                data.remember = remember;
+                return data;
+            });
+        }
+
+        /** The data a condition reads: these candles, or the longer ones it names. */
+        private StockData of(CustomAlertDefinition.Condition condition) {
+            return condition.timeframe() == null ? this : at(condition.timeframe());
+        }
+
+        /** The last {@code timeframe} candle that had finished when candle {@code index} began, as an index into {@link #at}'s candles. */
+        int finishedAt(TimeInterval timeframe, int index) {
+            return CustomAlertEvaluator.finishedBefore(at(timeframe).series, timeframe, series.get(index).getTimestamp());
+        }
+
+        /** Whether the longer candles that {@code definition} reads stop too long before the latest candle: their refresh failed. */
+        boolean longerOutdated(CustomAlertDefinition definition) {
+            for (TimeInterval timeframe : definition.timeframes()) {
+                int read = finishedAt(timeframe, series.size() - 1);
+                if (read >= 0 && CustomAlertEvaluator.outdated(at(timeframe).series.get(read).getTimestamp(), timeframe,
+                        series.getLast().getTimestamp())) return true;
+            }
+            return false;
+        }
+
+        /**
+         * Loads the indicators and pattern scans that {@code definitions} read, for checks of the candles from {@code first}
+         * on: on these candles, and on the longer ones some conditions read.
+         */
+        void prepareRules(java.util.Collection<CustomAlertDefinition> definitions, int first) {
+            prepareRules(definitions, null, series.size() - first);
+            java.util.Set<TimeInterval> timeframes = new java.util.TreeSet<>();
+            definitions.forEach(definition -> timeframes.addAll(definition.timeframes()));
+            for (TimeInterval timeframe : timeframes) {
+                StockData data = at(timeframe);
+                if (data.series.isEmpty()) continue;
+                data.prepareRules(definitions, timeframe, data.series.size() - Math.max(0, finishedAt(timeframe, Math.max(0, first))));
+            }
+        }
+
+        private void prepareRules(java.util.Collection<CustomAlertDefinition> definitions, TimeInterval timeframe, int checked) {
+            // A sequence with a pattern step can look back further than any pattern window (a no-op for every other rule).
+            coverPatterns(definitions.stream().mapToInt(definition -> definition.patternLookbackCandles(timeframe)).max().orElse(1) + checked);
+            prepare(definitions.stream().flatMap(definition -> definition.operands(timeframe).stream()).toList(),
+                    definitions.stream().mapToInt(definition -> definition.lookbackCandles(timeframe)).max().orElse(1) + checked);
+        }
+
         /** For a scheduled check: refreshes the child candles of Elliott subdivisions first when they are stale. */
         public void refreshLowerDegree() {
             refreshLowerDegree = true;
+            longer.values().forEach(StockData::refreshLowerDegree);
         }
 
         /**
@@ -364,6 +455,7 @@ public class CustomAlertFactsLoader {
          */
         public void evaluatesLatestOnly(boolean latestOnly) {
             this.latestOnly = latestOnly;
+            longer.values().forEach(data -> data.evaluatesLatestOnly(latestOnly));
         }
 
         /**
@@ -372,13 +464,14 @@ public class CustomAlertFactsLoader {
          */
         void prepareFor(CustomAlertDefinition definition, User owner) {
             for (CustomAlertDefinition.Condition condition : definition.conditions()) {
+                StockData read = of(condition);
                 switch (condition) {
                     case CustomAlertDefinition.ValueCondition value -> {
-                        series(value.subject());
-                        if (value.compare() != null && !"VALUE".equals(value.compare().kind())) series(value.compare());
+                        read.series(value.subject());
+                        if (value.compare() != null && !"VALUE".equals(value.compare().kind())) read.series(value.compare());
                     }
-                    case CustomAlertDefinition.PatternCondition pattern -> patterns(pattern.family(), owner);
-                    case CustomAlertDefinition.DivergenceCondition divergence -> divergences(divergence);
+                    case CustomAlertDefinition.PatternCondition pattern -> read.patterns(pattern.family(), owner);
+                    case CustomAlertDefinition.DivergenceCondition divergence -> read.divergences(divergence);
                     case CustomAlertDefinition.OutlookCondition ignored -> outlook(owner);
                     case CustomAlertDefinition.ActivityCondition activity -> activity(activity.source());
                     default -> { }
@@ -406,6 +499,7 @@ public class CustomAlertFactsLoader {
 
         /** Earlier candles will be evaluated after all: Elliott waves are read again with the candle that first showed them. */
         public void needEarlierCandles() {
+            longer.values().forEach(StockData::needEarlierCandles);
             if (!latestOnly) return;
             latestOnly = false;
             patterns.keySet().removeIf(key -> key instanceof List<?> parts && "ELLIOTT_WAVE".equals(parts.getFirst()));
@@ -434,6 +528,7 @@ public class CustomAlertFactsLoader {
         /** Reuses recent pattern scans of the same candles and settings (previews re-run on every edit of a rule). */
         public void rememberScans() {
             remember = true;
+            longer.values().forEach(StockData::rememberScans);
         }
 
         /**
@@ -576,8 +671,13 @@ public class CustomAlertFactsLoader {
         public CustomAlertEvaluator.Facts forOwner(User owner) {
             StockData data = this;
             return new CustomAlertEvaluator.Facts() {
+                private final Map<TimeInterval, CustomAlertEvaluator.Facts> longerFacts = new java.util.EnumMap<>(TimeInterval.class);
                 private OutlookFact outlook;
                 private boolean outlookLoaded;
+
+                @Override public CustomAlertEvaluator.Facts at(TimeInterval timeframe) {
+                    return longerFacts.computeIfAbsent(timeframe, key -> data.at(key).forOwner(owner));
+                }
 
                 @Override public TimeInterval interval() { return interval; }
 

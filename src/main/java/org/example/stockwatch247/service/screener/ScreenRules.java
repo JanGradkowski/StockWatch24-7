@@ -20,7 +20,7 @@ import java.util.TreeMap;
 /**
  * Which custom alert rules a market screen can run, and the canonical form two equal rules share. A screen runs on
  * stored daily candles only, so it refuses conditions that need more: an all-time top or bottom (read from monthly
- * history the preview downloads) and insider or congressional filings (stored only for followed stocks).
+ * history the preview downloads), conditions on weekly or monthly candles and insider or congressional filings (stored only for followed stocks).
  */
 public final class ScreenRules {
     /** Indicators whose values settle slowly from their first candle: they need three times their period. */
@@ -48,7 +48,7 @@ public final class ScreenRules {
         private final List<String> conditionIds;
 
         UnsupportedConditionsException(List<String> conditionIds) {
-            super("Screens can't use all-time highs and lows or insider and congressional filings.");
+            super("Screens can't use all-time highs and lows, conditions on weekly or monthly candles, or insider and congressional filings.");
             this.conditionIds = List.copyOf(conditionIds);
         }
 
@@ -64,6 +64,10 @@ public final class ScreenRules {
         java.util.Set<String> families = new java.util.TreeSet<>();
         boolean outlook = false;
         for (CustomAlertDefinition.Condition condition : definition.conditions()) {
+            if (condition.timeframe() != null) {
+                unsupported.add(condition.id());
+                continue;
+            }
             switch (condition) {
                 case CustomAlertDefinition.ActivityCondition activity -> unsupported.add(activity.id());
                 case CustomAlertDefinition.ValueCondition value when value.allTime() && "PRICE".equals(value.subject().kind())

@@ -31,6 +31,22 @@
     return (definition?.groups || []).flatMap(group => group.conditions || []);
   }
 
+  /** The longer candles a condition can read, by their name in the rule. */
+  const LONGER = { '1wk': 'WEEKLY', '1mo': 'MONTHLY' };
+
+  /**
+   * The charts of a trigger: the alert's own candles first, then one for each longer candle size some conditions read,
+   * each with the positions of its conditions in the rule. A condition whose longer candles had nothing to read stays
+   * with the alert's own, where the legend says so.
+   */
+  function chartViews(data, conditions) {
+    const longer = (data.longer || []).filter(view => Array.isArray(view.candles) && view.candles.length >= 2);
+    const known = new Set(longer.map(view => view.interval));
+    const homeOf = condition => known.has(LONGER[condition.timeframe]) ? LONGER[condition.timeframe] : data.interval;
+    return [data, ...longer].map((view, at) => ({ view, own: at === 0,
+      positions: conditions.map((condition, position) => homeOf(condition) === view.interval ? position : -1).filter(position => position >= 0) }));
+  }
+
   /** For each condition that is a step of a sequence ("in order" group), its step number. */
   function stepsOf(definition) {
     const steps = new Map();
@@ -260,7 +276,7 @@
   }
 
   window.StockWatchTriggerChart = Object.freeze({
-    PALETTE, colorAt, conditionsOf, stepsOf, align, holds, passing, windowOf, atOrBefore, panePlan, extremesOf, tradeKey, tradePieces
+    PALETTE, colorAt, conditionsOf, chartViews, stepsOf, align, holds, passing, windowOf, atOrBefore, panePlan, extremesOf, tradeKey, tradePieces
   });
 
   const page = document.querySelector('.ca-trigger-page');
@@ -275,7 +291,7 @@
   const legend = document.querySelector('[data-ca-chart-legend]');
   const evidence = JSON.parse(page.dataset.evidence || '{}');
   const results = new Map((evidence.conditions || []).map(item => [item.id, item]));
-  const conditions = conditionsOf(evidence.definition);
+  const everyCondition = conditionsOf(evidence.definition);
   const steps = stepsOf(evidence.definition);
   const describeLayer = (condition, definitions) => steps.has(condition.id)
     ? `${i18n.t('ca.chart.step', steps.get(condition.id))} · ${text.describeStep(condition, definitions)}` : text.describe(condition, definitions);
@@ -311,14 +327,88 @@
         return;
       }
       status.textContent = '';
-      draw(data, catalog.byType);
+      show(data, catalog.byType);
     } catch (error) {
       host.hidden = true;
       status.textContent = i18n.t('ca.chart.failed');
     }
   }
 
-  function draw(data, definitions) {
+  // Which chart is shown when conditions read different candles, kept while stepping through the alert's triggers.
+  const VIEW_KEY = 'stockwatch.customAlertTriggerView';
+  let carried = null;
+  try {
+    carried = JSON.parse(sessionStorage.getItem(VIEW_KEY) || 'null');
+    sessionStorage.removeItem(VIEW_KEY);
+  } catch { /* storage off */ }
+  if (carried?.alert !== page.dataset.alertId) carried = null;
+
+  /** Whether the trigger candle's close now differs from the one the alert read (a late print, an adjustment). */
+  function isRevised(closeAtTrigger) {
+    const recorded = Number(page.dataset.close);
+    return Number.isFinite(recorded) && Math.abs(recorded - closeAtTrigger) > Math.max(0.005, Math.abs(recorded) * 0.0005);
+  }
+
+  /** What the rest of the page reads from the alert's own candles, whichever chart is open. */
+  function tellPage(data) {
+    const times = data.candles.map(candle => Number(candle[0]));
+    const trigger = Math.max(0, atOrBefore(times, Number(data.trigger)));
+    const closeAtTrigger = Number(data.candles[trigger][4]);
+    const revised = isRevised(closeAtTrigger);
+    // The header keeps the close the alert read, and says so when the candle was revised after the check.
+    const closeItem = document.querySelector('[data-ca-close-item]');
+    if (revised && closeItem) {
+      const recorded = Number(page.dataset.close);
+      const explanation = i18n.t('ca.trigger.closeRevised', text.number(recorded));
+      closeItem.replaceChildren(el('span', null, i18n.t('ca.trigger.closeAtCheck', text.number(recorded), text.number(closeAtTrigger))),
+        text.icon('info'), el('span', 'visually-hidden', explanation));
+      closeItem.title = explanation;
+    }
+    // "What happened next" says how far its follow-up window has got, and when the next candle closes.
+    document.dispatchEvent(new CustomEvent('stockwatch:trigger-chart', { detail: {
+      candlesSince: Math.max(0, times.length - 1 - trigger), lastCandle: times[times.length - 1], interval: data.interval, revised } }));
+  }
+
+  /**
+   * One chart at a time, on the alert's own candles or on the longer ones some conditions read, with a switch between them
+   * when there are several: two charts of this size would be slow on a weak graphics card and too small on a phone.
+   */
+  function show(data, definitions) {
+    const views = chartViews(data, everyCondition);
+    const switcher = document.querySelector('[data-ca-chart-views]');
+    let drawn = null;
+    tellPage(data);
+    const open = (view, remembered) => {
+      drawn?.dispose();
+      drawn = draw(view, definitions, remembered);
+      switcher?.querySelectorAll('button').forEach(button => button.setAttribute('aria-pressed', String(button.dataset.interval === view.view.interval)));
+    };
+    if (switcher && views.length > 1) {
+      switcher.replaceChildren(...views.map(view => {
+        const button = el('button', null, i18n.t(`ca.chart.view.${view.view.interval}`));
+        button.type = 'button';
+        button.dataset.interval = view.view.interval;
+        button.append(el('small', null, i18n.plural('ca.chart.view.conditions', view.positions.length, view.positions.length)));
+        button.addEventListener('click', () => { if (button.getAttribute('aria-pressed') !== 'true') open(view, null); });
+        return button;
+      }));
+      switcher.setAttribute('aria-label', i18n.t('ca.chart.views'));
+      switcher.hidden = false;
+      // Pointing at a condition that is drawn on another chart opens that chart.
+      document.querySelector('[data-ca-evidence]')?.addEventListener('click', event => {
+        const position = Number(event.target.closest?.('.ca-evidence-item')?.dataset.position ?? NaN);
+        const home = views.find(view => view.positions.includes(position));
+        if (home && home.view.interval !== drawn?.interval) open(home, null);
+      });
+    }
+    const wanted = views.find(view => view.view.interval === carried?.interval && view.positions.length);
+    open(wanted || views.find(view => view.positions.length) || views[0], carried);
+  }
+
+  function draw({ view: data, own, positions }, definitions, remembered) {
+    const conditions = positions.map(position => everyCondition[position]);
+    const listeners = new AbortController();
+    const listen = { signal: listeners.signal };
     const bars = data.candles.map(([time, open, high, low, close, volume]) => ({
       time: Number(time), open: Number(open), high: Number(high), low: Number(low), close: Number(close),
       volume: volume === null || volume === undefined ? NaN : Number(volume)
@@ -371,17 +461,8 @@
     const triggerClose = candles.createPriceLine({
       price: closeAtTrigger, color: accent(), lineWidth: 1, lineStyle: LWC.LineStyle.Dotted, axisLabelVisible: true, title: ''
     });
-    // Candle data is sometimes revised after a check (a late print, an adjustment): the header keeps the close the
-    // alert read, and says so when the chart's candle now differs from it.
     const recorded = Number(page.dataset.close);
-    const revised = Number.isFinite(recorded) && Math.abs(recorded - closeAtTrigger) > Math.max(0.005, Math.abs(recorded) * 0.0005);
-    const closeItem = document.querySelector('[data-ca-close-item]');
-    if (revised && closeItem) {
-      const explanation = i18n.t('ca.trigger.closeRevised', text.number(recorded));
-      closeItem.replaceChildren(el('span', null, i18n.t('ca.trigger.closeAtCheck', text.number(recorded), text.number(closeAtTrigger))),
-        text.icon('info'), el('span', 'visually-hidden', explanation));
-      closeItem.title = explanation;
-    }
+    const revised = own && isRevised(closeAtTrigger);
 
     // The trigger's paper trade (see tradePieces): dashed stop and target from the trigger on, named with their price on
     // the axis, and a solid entry line until the exit. The Trade plan panel repeats every value, so the chart is never
@@ -414,8 +495,8 @@
 
     // ---------------------------------------------------------------- what each condition draws on
 
-    const layers = conditions.map((condition, position) => ({
-      condition, position, color: colorAt(position), result: results.get(condition.id),
+    const layers = conditions.map((condition, at) => ({
+      condition, position: positions[at], color: colorAt(positions[at]), result: results.get(condition.id),
       visible: true, series: [], lines: [], overlays: [], fills: [], uses: new Set(), note: null
     }));
     const markers = new Map();
@@ -732,7 +813,7 @@
         return;
       }
       if (!stepBand(layer) && last > first) band(layer, first, last, i18n.plural('ca.chart.window', last - first + 1, last - first + 1));
-      const name = text.patternName(condition.family, facts.type);
+      const name = facts.startType ? text.waveName(facts.type) : text.patternName(condition.family, facts.type);
       const bullish = facts.bullish !== false;
       const anchor = index(facts.anchorAt);
       const detected = index(facts.detectedAt);
@@ -758,6 +839,18 @@
             shape: 'circle', size: 0.6, text: point.label
           })));
           layer.series.push(path);
+        }
+        // A wave under way: dashed from where it started to the candle that was read, where it had not ended yet. Its label sits
+        // at the chart's right edge, where only the wave's name fits on a phone.
+        if (facts.startType && points.length && Number(points[points.length - 1].time) < times[trigger]) {
+          const start = points[points.length - 1];
+          const running = chart.addLineSeries({ color: layer.color, lineWidth: 2, lineStyle: LWC.LineStyle.Dashed, priceLineVisible: false,
+            lastValueVisible: false, crosshairMarkerVisible: false }, 0);
+          running.setData([{ time: Number(start.time), value: Number(start.price) }, { time: times[trigger], value: closeAtTrigger }]);
+          running.setMarkers([{ time: times[trigger], position: closeAtTrigger >= Number(start.price) ? 'aboveBar' : 'belowBar', color: layer.color,
+            shape: 'circle', size: 0.6, text: small ? name : i18n.t('ca.chart.underWay', name) }]);
+          lastLabelled = Math.max(lastLabelled, trigger);
+          layer.series.push(running);
         }
         if (detected >= 0) {
           addMarker(candles, { time: times[detected], position: bullish ? 'belowBar' : 'aboveBar', color: layer.color,
@@ -867,6 +960,11 @@
     }
 
     layers.forEach(layer => {
+      if (own && layer.condition.timeframe) {
+        // Nothing finished to read yet on its longer candles, so it has no chart.
+        layer.note = i18n.t('ca.evidence.longerUnavailable');
+        return;
+      }
       switch (layer.condition.kind) {
         case 'VALUE': drawValue(layer); break;
         case 'PATTERN': drawPattern(layer); break;
@@ -882,9 +980,10 @@
     const triggerMarker = { time: times[trigger], position: 'belowBar', color: accent(), shape: 'arrowUp' };
     charts.preserveColors([triggerMarker.color]);
     addMarker(candles, triggerMarker);
-    const follow = Number(page.dataset.outcomeCandles) || 10;
+    // What followed is measured on the alert's own candles; on longer ones the arrow marks the candle that was read.
+    const follow = own ? Number(page.dataset.outcomeCandles) || 10 : 0;
     const outcome = document.querySelector('[data-ca-next]');
-    const settled = outcome?.dataset.outcomeStatus === 'COMPLETE' && outcome.dataset.outcome !== undefined && outcome.dataset.outcome !== '';
+    const settled = own && outcome?.dataset.outcomeStatus === 'COMPLETE' && outcome.dataset.outcome !== undefined && outcome.dataset.outcome !== '';
     const returns = JSON.parse(outcome?.dataset.returns || '{}');
     // The closes "What happened next" lists: 1, 5, 10 and 20 candles on, those inside the follow-up window, and its end.
     const marks = FORWARD.filter(count => count < follow).map(count => [count, returns[String(count)]]);
@@ -912,7 +1011,7 @@
       }
       if (other) window.location.assign(`/custom-alerts/triggers/${other.id}${window.location.search}`);
     });
-    if (trigger < bars.length - 1) {
+    if (own && trigger < bars.length - 1) {
       const after = el('div', `ca-chart-after${settled ? (Number(outcome.dataset.outcome) >= 0 ? ' is-up' : ' is-down') : ''}`);
       let label = null;
       if (settled) {
@@ -929,7 +1028,8 @@
       placed.push({ node: seen, from: Math.max(0, trigger - 2), to: trigger, kind: 'seen', price: recorded });
     }
     const line = el('div', 'ca-chart-trigger-line');
-    const tag = el('div', 'ca-chart-trigger-tag', i18n.t('ca.chart.triggered'));
+    const triggerName = own ? i18n.t('ca.chart.triggered') : i18n.t(`ca.chart.readCandle.${data.interval}`);
+    const tag = el('div', 'ca-chart-trigger-tag', triggerName);
     overlay.append(line, tag);
     placed.push({ node: line, from: trigger, to: trigger, kind: 'line' }, { node: tag, from: trigger, to: trigger, kind: 'tag' });
 
@@ -1067,8 +1167,8 @@
       }
       return chip;
     });
-    const keys = [el('span', 'ca-chart-key trigger', i18n.t('ca.chart.triggered'))];
-    if (trigger < bars.length - 1) keys.push(el('span', 'ca-chart-key after', i18n.plural('ca.chart.window.follow', follow, follow)));
+    const keys = [el('span', 'ca-chart-key trigger', triggerName)];
+    if (own && trigger < bars.length - 1) keys.push(el('span', 'ca-chart-key after', i18n.plural('ca.chart.window.follow', follow, follow)));
     if (forward.length) {
       const counts = new Intl.ListFormat(i18n.tag || 'en', { type: 'conjunction' }).format(forward.map(String));
       keys.push(el('span', 'ca-chart-key forward', i18n.plural('ca.chart.forwardKey', forward.at(-1), counts)));
@@ -1090,15 +1190,15 @@
       layers.forEach(layer => layer.overlays.forEach(item => item.node.classList.toggle('is-linked', String(layer.position) === position)));
     };
     const pointAt = selector => event => link(event.target.closest?.(selector)?.dataset.position ?? null);
-    legend.addEventListener('mouseover', pointAt('.ca-chart-chip'));
-    legend.addEventListener('focusin', pointAt('.ca-chart-chip'));
-    legend.addEventListener('mouseleave', () => link(null));
-    legend.addEventListener('focusout', () => link(null));
+    legend.addEventListener('mouseover', pointAt('.ca-chart-chip'), listen);
+    legend.addEventListener('focusin', pointAt('.ca-chart-chip'), listen);
+    legend.addEventListener('mouseleave', () => link(null), listen);
+    legend.addEventListener('focusout', () => link(null), listen);
     const evidence = document.querySelector('[data-ca-evidence]');
-    evidence?.addEventListener('mouseover', pointAt('.ca-evidence-item'));
-    evidence?.addEventListener('mouseleave', () => link(null));
-    evidence?.addEventListener('focusin', pointAt('.ca-evidence-item'));
-    evidence?.addEventListener('focusout', () => link(null));
+    evidence?.addEventListener('mouseover', pointAt('.ca-evidence-item'), listen);
+    evidence?.addEventListener('mouseleave', () => link(null), listen);
+    evidence?.addEventListener('focusin', pointAt('.ca-evidence-item'), listen);
+    evidence?.addEventListener('focusout', () => link(null), listen);
     // Touch screens have no hover: a tap on a card shows its marks for a moment, with the chart brought into view.
     let unlink = 0;
     evidence?.addEventListener('click', event => {
@@ -1109,28 +1209,23 @@
       if (box.top < 0 || box.bottom > window.innerHeight) host.scrollIntoView({ block: 'center' });
       clearTimeout(unlink);
       unlink = setTimeout(() => link(null), 2000);
-    });
+    }, listen);
 
-    // Stepping to this alert's previous or next trigger keeps the conditions shown and the zoom around the trigger.
-    const VIEW_KEY = 'stockwatch.customAlertTriggerView';
+    // Stepping to this alert's previous or next trigger keeps the chart, the conditions shown and the zoom around the trigger.
     document.querySelectorAll('.ca-trigger-pager a.ca-pager-step').forEach(link => link.addEventListener('click', () => {
       const range = chart.timeScale().getVisibleLogicalRange();
       try {
-        sessionStorage.setItem(VIEW_KEY, JSON.stringify({ alert: page.dataset.alertId, shown: chips.map(chip => chip.getAttribute('aria-pressed') === 'true'),
+        sessionStorage.setItem(VIEW_KEY, JSON.stringify({ alert: page.dataset.alertId, interval: data.interval,
+          shown: chips.map(chip => chip.getAttribute('aria-pressed') === 'true'),
           before: range ? trigger - range.from : null, after: range ? range.to - trigger : null }));
       } catch { /* storage off: the next trigger opens on its own view */ }
-    }));
-    let carried = null;
-    try {
-      carried = JSON.parse(sessionStorage.getItem(VIEW_KEY) || 'null');
-      sessionStorage.removeItem(VIEW_KEY);
-    } catch { /* storage off */ }
-    if (carried && carried.alert === page.dataset.alertId) {
-      if (Array.isArray(carried.shown) && carried.shown.length === chips.length) {
-        chips.forEach((chip, at) => { if ((chip.getAttribute('aria-pressed') === 'true') !== carried.shown[at]) chip.click(); });
+    }, listen));
+    if (remembered && remembered.interval === data.interval) {
+      if (Array.isArray(remembered.shown) && remembered.shown.length === chips.length) {
+        chips.forEach((chip, at) => { if ((chip.getAttribute('aria-pressed') === 'true') !== remembered.shown[at]) chip.click(); });
       }
-      if (Number.isFinite(carried.before) && Number.isFinite(carried.after)) {
-        chart.timeScale().setVisibleLogicalRange({ from: Math.max(-0.5, trigger - carried.before), to: trigger + carried.after });
+      if (Number.isFinite(remembered.before) && Number.isFinite(remembered.after)) {
+        chart.timeScale().setVisibleLogicalRange({ from: Math.max(-0.5, trigger - remembered.before), to: trigger + remembered.after });
       }
     }
 
@@ -1144,12 +1239,16 @@
         applyMarkers();
       });
       schedule();
-    });
+    }, listen);
 
     layout();
-    // "What happened next" says how far its follow-up window has got, and when the next candle closes.
-    document.dispatchEvent(new CustomEvent('stockwatch:trigger-chart', { detail: {
-      candlesSince: Math.max(0, bars.length - 1 - trigger), lastCandle: times[bars.length - 1], interval: data.interval, revised } }));
+    return { interval: data.interval, dispose() {
+      listeners.abort();
+      clearTimeout(unlink);
+      if (frame) window.cancelAnimationFrame(frame);
+      chart.remove();
+      host.replaceChildren();
+    } };
   }
 
   load();

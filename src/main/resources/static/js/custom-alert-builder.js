@@ -17,7 +17,8 @@
   const choose = (...args) => window.StockWatchLists.choose(...args);
   const el = text.element;
   // Learning-mode explanations (js.learn.<key>) used on this page.
-  const LEARN_OPTIONS = { capacity: 'customAlerts.capacity', confirmed: 'customAlerts.confirmed', detected: 'customAlerts.detected', direction: 'customAlerts.direction', disclosureDate: 'customAlerts.disclosureDate', filingDate: 'customAlerts.filingDate', fromExtreme: 'customAlerts.fromExtreme', history: 'customAlerts.history', minPeople: 'customAlerts.minPeople', minScore: 'customAlerts.minScore', negate: 'customAlerts.negate', operator: 'customAlerts.operator', outcome: 'customAlerts.outcome', outlook: 'customAlerts.outlook', status: 'customAlerts.status', timeframe: 'customAlerts.timeframe', window: 'customAlerts.window', inOrder: 'customAlerts.inOrder', inARow: 'customAlerts.inARow', within: 'customAlerts.within', span: 'customAlerts.span', completed: 'customAlerts.completed', planStop: 'customAlerts.planStop', divergenceKinds: 'customAlerts.divergenceKinds', divergenceApart: 'customAlerts.divergenceApart', divergenceZone: 'customAlerts.divergenceZone', divergenceConfirm: 'customAlerts.divergenceConfirm', divergenceSwing: 'customAlerts.divergenceSwing' };
+  const LEARN_OPTIONS = { capacity: 'customAlerts.capacity', confirmed: 'customAlerts.confirmed', detected: 'customAlerts.detected', direction: 'customAlerts.direction', disclosureDate: 'customAlerts.disclosureDate', filingDate: 'customAlerts.filingDate', fromExtreme: 'customAlerts.fromExtreme', history: 'customAlerts.history', minPeople: 'customAlerts.minPeople', minScore: 'customAlerts.minScore', negate: 'customAlerts.negate', operator: 'customAlerts.operator', outcome: 'customAlerts.outcome', outlook: 'customAlerts.outlook', status: 'customAlerts.status', timeframe: 'customAlerts.timeframe', window: 'customAlerts.window', inOrder: 'customAlerts.inOrder', inARow: 'customAlerts.inARow', within: 'customAlerts.within', span: 'customAlerts.span', completed: 'customAlerts.completed', planStop: 'customAlerts.planStop', divergenceKinds: 'customAlerts.divergenceKinds', divergenceApart: 'customAlerts.divergenceApart', divergenceZone: 'customAlerts.divergenceZone', divergenceConfirm: 'customAlerts.divergenceConfirm', divergenceSwing: 'customAlerts.divergenceSwing', candleSize: 'customAlerts.candleSize', waveStatus: 'customAlerts.waveStatus' };
+  const INTERVALS = ['DAILY', 'WEEKLY', 'MONTHLY'];
   const PRICE_FIELDS = ['CLOSE', 'OPEN', 'HIGH', 'LOW', 'VOLUME'];
   const SOURCES = ['close', 'open', 'high', 'low', 'hl2', 'hlc3', 'ohlc4', 'hlcc4'];
   const COMPARISONS = ['ABOVE', 'BELOW', 'CROSSES_ABOVE', 'CROSSES_BELOW'];
@@ -67,9 +68,17 @@
   const conditions = () => state.definition.groups.flatMap(group => group.conditions);
   const groupOf = condition => state.definition.groups.find(group => group.conditions.includes(condition));
   // Steps of a sequence ("in order" group) are read candle by candle: the outlook (latest candle only) and filings
-  // (calendar days) cannot be, and "no pattern (divergence) on this candle" is true almost always.
+  // (calendar days) cannot be, and "no pattern (divergence) on this candle" is true almost always. A sequence counts the
+  // alert's own candles, so a condition on longer ones cannot be a step, nor a wave under way, which lasts many candles.
   const oneCandleEvent = condition => condition.kind === 'PATTERN' || condition.kind === 'DIVERGENCE';
-  const canBeStep = condition => condition.kind === 'VALUE' || (oneCandleEvent(condition) && !condition.negate);
+  const canBeStep = condition => !condition.timeframe && !text.isUnderWay(condition)
+    && (condition.kind === 'VALUE' || (oneCandleEvent(condition) && !condition.negate));
+  /** The longer candles a condition can read instead of the alert's own, shortest first: the rule's names and intervals. */
+  const TIMEFRAMES = [['1wk', 'WEEKLY'], ['1mo', 'MONTHLY']];
+  /** The longer candles left for a reader of {@code interval} candles: weekly and monthly for daily, monthly for weekly. */
+  const longerThan = interval => TIMEFRAMES.filter(([, longer]) => INTERVALS.indexOf(longer) > INTERVALS.indexOf(interval)).map(([key]) => key);
+  /** The longest candles a condition reads: its own longer ones, or the alert's longest interval. */
+  const candlesOf = condition => text.timeframeOf(condition) || state.intervals.at(-1);
   // Per sequence: a note to show in it, its span input, and whether the user set the span (otherwise it follows the steps).
   const groupNotes = new WeakMap();
   const spanInputs = new WeakMap();
@@ -79,6 +88,8 @@
   const sequenceSettings = new WeakMap();
   // A "last N candles" top switched to all-time keeps its N here, so switching back restores it.
   const lookbacks = new WeakMap();
+  // A window switched between "a wave that ended" and "a wave under way" keeps the other one's length here.
+  const waveWindows = new WeakMap();
 
   // ------------------------------------------------------------------ small controls
 
@@ -905,6 +916,54 @@
   }
 
   function editor(condition, refresh, rebuild) {
+    const candles = candleSizeField(condition);
+    return candles ? [candles, ...kindEditor(condition, refresh, rebuild)] : kindEditor(condition, refresh, rebuild);
+  }
+
+  /**
+   * The candles a condition reads: the alert's own, or longer ones ("Weekly candles" in a daily alert). Null where there
+   * is no choice: in a sequence and a screen, for filings and the outlook, and when the alert already reads the longest.
+   */
+  function candleSizeField(condition) {
+    if (forScreen || !['VALUE', 'PATTERN', 'DIVERGENCE'].includes(condition.kind) || groupOf(condition)?.match === 'THEN') return null;
+    const allowed = longerThan(state.intervals.at(-1));
+    if (!allowed.length && !condition.timeframe) return null;
+    // A choice the alert's intervals have since caught up with stays listed, with what is wrong, until the user changes it.
+    const outgrown = Boolean(condition.timeframe) && !allowed.includes(condition.timeframe);
+    const offered = TIMEFRAMES.map(([key]) => key).filter(key => allowed.includes(key) || key === condition.timeframe);
+    const own = i18n.t(`ca.builder.candleSize.${state.intervals.length === 1 ? state.intervals[0] : 'OWN'}`);
+    const control = select([['own', own], ...offered.map(key => [key, i18n.t(`ca.timeframe.option.${key}`)])], condition.timeframe || 'own', value => {
+      if (value === 'own') delete condition.timeframe; else condition.timeframe = value;
+      dropShorterTimeframes(condition);
+      redrawCard(condition, '[data-focus="candles"]');
+    });
+    control.dataset.focus = 'candles';
+    if (!outgrown) return field(i18n.t('ca.builder.candleSize'), control, LEARN_OPTIONS.candleSize);
+    const box = el('div', 'ca-value-with-hints');
+    const problem = el('p', 'ca-field-problem', i18n.t(`ca.builder.candleSize.problem.${state.intervals.at(-1)}`));
+    problem.setAttribute('role', 'status');
+    control.setAttribute('aria-label', i18n.t('ca.builder.candleSize'));
+    control.setAttribute('aria-invalid', 'true');
+    box.append(control, problem);
+    return field(i18n.t('ca.builder.candleSize'), box, LEARN_OPTIONS.candleSize);
+  }
+
+  /** Redraws a condition's whole card, whose menu depends on what changed (what can be a step); the keyboard goes to {@code focus}. */
+  function redrawCard(condition, focus) {
+    renderGroups(); changed();
+    nodes.groups.querySelector(`[data-condition-id="${CSS.escape(condition.id)}"] ${focus}`)?.focus();
+  }
+
+  /** An indicator's own weekly or monthly timeframe goes once its condition reads candles that long anyway. */
+  function dropShorterTimeframes(condition) {
+    const allowed = longerThan(candlesOf(condition));
+    [condition.subject, condition.compare, condition.indicator].forEach(operand => {
+      const timeframe = operand?.parameters?.timeframe;
+      if (timeframe && timeframe !== 'chart' && !allowed.includes(timeframe)) delete operand.parameters.timeframe;
+    });
+  }
+
+  function kindEditor(condition, refresh, rebuild) {
     switch (condition.kind) {
       case 'VALUE': return valueEditor(condition, refresh, rebuild);
       case 'PATTERN': return patternEditor(condition, refresh, rebuild, groupOf(condition)?.match === 'THEN');
@@ -922,7 +981,7 @@
     const subject = select([...PRICE_FIELDS.map(fieldName => [fieldName, i18n.t(`ca.price.${fieldName}`)]), ['INDICATOR', i18n.t('ca.builder.anIndicator')]],
       subjectKind, value => {
         if (value === 'INDICATOR') {
-          chooseIndicator(null).then(operand => {
+          chooseIndicator(null, condition).then(operand => {
             if (operand) { condition.subject = operand; suggestCompare(condition); }
             rebuild();
           });
@@ -936,7 +995,7 @@
     if (condition.subject.kind === 'INDICATOR') {
       fields.push(field(i18n.t('ca.builder.indicator'), indicatorButton(condition.subject, operand => {
         condition.subject = operand; rebuild();
-      })));
+      }, condition)));
     }
     fields.push(field(i18n.t('ca.builder.condition'), select(OPERATORS.map(op => [op, i18n.t(`ca.opLabel.${op}`)]), condition.operator, value => {
       const wasFromExtreme = FROM_EXTREME.includes(condition.operator);
@@ -963,7 +1022,7 @@
       options.push(['INDICATOR', i18n.t('ca.builder.anotherIndicator')]);
       fields.push(field(i18n.t('ca.builder.comparedWith'), select(options, compare.kind, value => {
         if (value === 'INDICATOR') {
-          chooseIndicator(null).then(operand => { if (operand) condition.compare = operand; rebuild(); });
+          chooseIndicator(null, condition).then(operand => { if (operand) condition.compare = operand; rebuild(); });
           return;
         }
         condition.compare = value === 'PRICE' ? { kind: 'PRICE', field: 'CLOSE' } : { kind: 'VALUE', value: 0 };
@@ -991,7 +1050,7 @@
         }
         fields.push(field(i18n.t('ca.builder.value'), wrapper));
       } else if (compare.kind === 'INDICATOR') {
-        fields.push(field(i18n.t('ca.builder.otherIndicator'), indicatorButton(compare, operand => { condition.compare = operand; rebuild(); })));
+        fields.push(field(i18n.t('ca.builder.otherIndicator'), indicatorButton(compare, operand => { condition.compare = operand; rebuild(); }, condition)));
       }
     } else if (['BETWEEN', 'OUTSIDE'].includes(op)) {
       fields.push(field(i18n.t('ca.builder.lower'), numberInput(condition.lower, {}, value => { condition.lower = value; refresh(); })));
@@ -1116,17 +1175,17 @@
     return [wrapper];
   }
 
-  function indicatorButton(operand, onChange) {
+  function indicatorButton(operand, onChange, condition) {
     const button = el('button', 'ca-indicator-button');
     button.append(el('span', null, text.operandLabel(operand, catalog.byType)), text.icon('edit'));
     button.type = 'button';
     button.setAttribute('aria-label', i18n.t('ca.builder.changeIndicator', text.operandLabel(operand, catalog.byType)));
-    button.addEventListener('click', () => chooseIndicator(operand).then(chosen => { if (chosen) onChange(chosen); }));
+    button.addEventListener('click', () => chooseIndicator(operand, condition).then(chosen => { if (chosen) onChange(chosen); }));
     return button;
   }
 
-  /** Indicator chooser: search the catalog, then set its numbers and the line to watch. */
-  function chooseIndicator(current) {
+  /** Indicator chooser: search the catalog, then set its numbers and the line to watch; {@code condition} is the one it is for. */
+  function chooseIndicator(current, condition = null) {
     return new Promise(resolve => {
       const dialog = el('dialog', 'ca-dialog ca-indicator-dialog');
       const head = el('div', 'ca-dialog-head');
@@ -1213,10 +1272,10 @@
               control = select(SOURCES.map(option => [option, text.choiceLabel('source', option)]), current, value => { values[input.key] = value; });
               break;
             case 'TIMEFRAME': {
-              // Not shorter than any of the alert's intervals: the longest one decides.
-              const longest = state.intervals.at(-1);
-              const allowed = longest === 'MONTHLY' ? ['chart'] : longest === 'WEEKLY' ? ['chart', '1mo'] : ['chart', '1wk', '1mo'];
-              control = select(allowed.map(option => [option, i18n.t(`ca.timeframe.option.${option}`)]), allowed.includes(current) ? current : 'chart',
+              // Longer than the candles its condition reads; with several intervals, the longest one decides.
+              const allowed = ['chart', ...longerThan(condition ? candlesOf(condition) : state.intervals.at(-1))];
+              control = select(allowed.map(option => [option, i18n.t(option === 'chart' && condition?.timeframe ? 'ca.timeframe.option.chartCondition'
+                : `ca.timeframe.option.${option}`)]), allowed.includes(current) ? current : 'chart',
                 value => { values[input.key] = value; });
               break;
             }
@@ -1275,6 +1334,15 @@
       if (value === 'CANDLESTICK') condition.status = 'CONFIRMED'; else delete condition.status;
       rebuild();
     })));
+    const underWay = text.isUnderWay(condition);
+    if (condition.family === 'ELLIOTT_WAVE' && !step) {
+      const waveStatus = select(['ENDED', 'UNDER_WAY'].map(value => [value, i18n.t(`ca.waveStatus.${value}`)]), underWay ? 'UNDER_WAY' : 'ENDED', value => {
+        watchWaves(condition, value === 'UNDER_WAY');
+        redrawCard(condition, '[data-focus="wave-status"]');
+      });
+      waveStatus.dataset.focus = 'wave-status';
+      fields.push(field(i18n.t('ca.builder.waveStatus'), waveStatus, LEARN_OPTIONS.waveStatus));
+    }
     // Rules saved before the status existed waited for detection unless "confirmedOnly" was ticked.
     const status = condition.status || (condition.confirmedOnly ? 'CONFIRMED' : 'DETECTED');
     const windowLabel = confirmed => i18n.t(confirmed ? 'ca.builder.confirmedWithin' : 'ca.builder.withinCandles');
@@ -1290,7 +1358,7 @@
         value => { condition.window = { mode: 'ANY', candles: value }; refresh(); });
       candles.setAttribute('aria-label', i18n.t('ca.builder.candles'));
       phrase.append(el('span', 'ca-phrase-unit', i18n.t('ca.builder.withinLast')), candles, el('span', 'ca-phrase-unit', i18n.t('ca.builder.candlesUnit')));
-      windowField = field(windowLabel(confirmed), phrase, windowLearn(confirmed));
+      windowField = underWay ? field(i18n.t('ca.builder.waveStarted'), phrase) : field(windowLabel(confirmed), phrase, windowLearn(confirmed));
       windowField.classList.add('ca-field-wide');
     }
     if (candlestick) {
@@ -1315,32 +1383,52 @@
     fields.push(field(i18n.t('ca.builder.minScore'), numberInput(condition.minScore, { min: 0, max: 100, step: 1, placeholder: i18n.t('ca.builder.anyScore') },
       value => { if (value == null) delete condition.minScore; else condition.minScore = value; refresh(); }), LEARN_OPTIONS.minScore));
 
-    const names = catalog.patterns[condition.family] || [];
+    // The end of wave II is where wave III starts, so the waves that can be under way begin with it.
+    const names = (catalog.patterns[condition.family] || []).filter(name => !underWay || name !== 'WAVE_II_END');
+    const nameOf = name => underWay ? text.waveName(name) : text.patternName(condition.family, name);
     const chooser = el('details', 'ca-pattern-chooser');
     const summary = el('summary');
     const updateSummary = () => {
       summary.textContent = condition.patterns?.length
-        ? i18n.t('ca.builder.patternsChosen', condition.patterns.map(name => text.patternName(condition.family, name)).join(', '))
-        : i18n.t('ca.builder.anyPattern');
+        ? i18n.t('ca.builder.patternsChosen', condition.patterns.map(nameOf).join(', '))
+        : i18n.t(underWay ? 'ca.builder.anyWave' : 'ca.builder.anyPattern');
     };
     updateSummary();
     const list = el('div', 'ca-pattern-list');
-    names.forEach(name => list.append(check(text.patternName(condition.family, name), condition.patterns?.includes(name), checked => {
+    names.forEach(name => list.append(check(nameOf(name), condition.patterns?.includes(name), checked => {
       const chosen = new Set(condition.patterns || []);
       if (checked) chosen.add(name); else chosen.delete(name);
       condition.patterns = names.filter(item => chosen.has(item));
       updateSummary(); refresh();
-    }, text.patternTerm(condition.family, name))));
+    }, underWay ? null : text.patternTerm(condition.family, name))));
     chooser.append(summary, list);
-    const patternsField = field(i18n.t('ca.builder.patterns'), chooser);
+    const patternsField = field(i18n.t(underWay ? 'ca.builder.waves' : 'ca.builder.patterns'), chooser);
     patternsField.classList.add('ca-field-wide');
     fields.push(patternsField);
     if (step) fields.push(stepNote);
     if (candlestick) fields.push(el('p', 'wl-muted ca-field-note', i18n.t('ca.builder.statusNote')));
+    if (underWay) fields.push(el('p', 'wl-muted ca-field-note', i18n.t('ca.builder.waveNote')));
     if (condition.family === 'HARMONIC_FORMATION') {
       fields.push(check(i18n.t('ca.builder.stillValid'), condition.stillValid, value => { condition.stillValid = value; refresh(); }));
     }
     return fields;
+  }
+
+  /**
+   * Switches an Elliott condition between waves that ended and waves under way. "Wave II ended" and "wave III under way"
+   * start on the same turn, so one becomes the other; a wave runs for many candles, so its window starts at 26 (half a
+   * year of weeks), and each reading keeps its own.
+   */
+  function watchWaves(condition, underWay) {
+    const windows = waveWindows.get(condition) || { ended: 5, underWay: 26 };
+    windows[underWay ? 'ended' : 'underWay'] = condition.window?.candles || 5;
+    waveWindows.set(condition, windows);
+    condition.window = { mode: 'ANY', candles: windows[underWay ? 'underWay' : 'ended'] };
+    if (underWay) condition.status = 'UNDER_WAY'; else delete condition.status;
+    if (underWay && condition.patterns?.includes('WAVE_II_END')) {
+      const chosen = new Set(condition.patterns.map(name => name === 'WAVE_II_END' ? 'WAVE_III_END' : name));
+      condition.patterns = (catalog.patterns.ELLIOTT_WAVE || []).filter(name => chosen.has(name));
+    }
   }
 
   // ------------------------------------------------------------------ divergence conditions
@@ -2247,6 +2335,11 @@
 
   function historyStrip(result) {
     const box = el('div', 'ca-history');
+    // Nothing but the latest candle can be tested yet, and the verdict above already says how that went.
+    if (result.elliottHistory === 'PREPARING' && result.replayedCandles <= 1) {
+      box.append(el('p', 'ca-muted ca-preview-preparing', i18n.t('ca.preview.elliottPreparingFirst', result.symbol)));
+      return box;
+    }
     const heading = el('p', 'ca-history-title');
     const label = el('span', 'learn-term', i18n.plural('ca.preview.history', result.history.length, result.history.length, result.replayedCandles));
     label.dataset.learn = LEARN_OPTIONS.history;
@@ -2385,11 +2478,18 @@
       detail = i18n.t(condition.operator === 'DOWN_FROM_HIGH' ? 'ca.readout.belowHigh' : 'ca.readout.aboveLow',
         text.number(Math.abs(facts.change)), text.number(facts.extreme));
     } else if (condition.kind === 'VALUE' && facts.value != null) detail = i18n.t('ca.readout.value', text.number(facts.value));
+    else if (facts.startType) detail = i18n.t('ca.readout.underWay', text.waveName(facts.type), shortDay(facts.anchorAt));
     else if (condition.kind === 'PATTERN' && facts.pattern) detail = i18n.plural('ca.readout.candlesAgo', facts.candlesAgo, facts.candlesAgo);
     else if (condition.kind === 'DIVERGENCE') detail = divergenceReading(condition, facts);
     else if ((condition.kind === 'INSIDER' || condition.kind === 'CONGRESS') && facts.filings != null) {
       detail = i18n.plural('ca.readout.filings', facts.filings, facts.filings);
     } else if (condition.kind === 'OUTLOOK' && facts.classification) detail = facts.classification;
+    // Which weekly or monthly candle it read: the last finished one, which may be days old.
+    if (condition.timeframe) {
+      const read = facts.candle ? i18n.t(`ca.readout.read.${text.timeframeOf(condition)}`, text.timeframeOf(condition) === 'MONTHLY'
+        ? i18n.date(facts.candle * 1000, { month: 'short', year: 'numeric' }) : shortDay(facts.candle)) : i18n.t('ca.readout.longerUnavailable');
+      detail = [detail, read].filter(Boolean).join(' · ');
+    }
     const status = i18n.t(!found.applicable ? 'ca.readout.skipped' : found.passed ? 'ca.readout.met' : 'ca.readout.unmet');
     node.replaceChildren(el('strong', null, status), detail ? el('span', null, detail) : '');
     node.setAttribute('aria-label', `${preview.symbol}: ${status}${detail ? `, ${detail}` : ''}`);
@@ -2634,9 +2734,9 @@
     return true;
   }
 
-  /** Conditions a screen cannot read (ScreenRules.parse): filings, and a price's top or bottom over all its history. */
+  /** Conditions a screen cannot read (ScreenRules.parse): filings, longer candles, and a price's top or bottom over all its history. */
   function unscreenable() {
-    return conditions().filter(condition => condition.kind === 'INSIDER' || condition.kind === 'CONGRESS'
+    return conditions().filter(condition => condition.timeframe || condition.kind === 'INSIDER' || condition.kind === 'CONGRESS'
       || (condition.kind === 'VALUE' && FROM_EXTREME.includes(condition.operator) && condition.candles == null
         && condition.subject?.kind === 'PRICE' && condition.subject?.field !== 'VOLUME'));
   }
@@ -2682,8 +2782,6 @@
   window.StockWatchAlertBuilder = { navigate: url => window.location.assign(url), ...(window.StockWatchAlertBuilder || {}) };
 
   // ------------------------------------------------------------------ setup and saving
-
-  const INTERVALS = ['DAILY', 'WEEKLY', 'MONTHLY'];
 
   /** The alert's intervals in order (daily when none is given); the tested one stays if it is still among them. */
   function setIntervals(intervals) {

@@ -49,7 +49,7 @@ class CustomAlertExamplesTest {
 
     @Test
     void everyExampleIsAValidRuleOnEachOfItsIntervals() {
-        assertThat(EXAMPLES.all()).hasSize(11);
+        assertThat(EXAMPLES.all()).hasSize(12);
         assertThat(EXAMPLES.find("oversold-bounce")).hasValueSatisfying(example -> {
             assertThat(example.side()).isEqualTo("LONG");
             assertThat(example.kinds()).containsExactly("PATTERN", "VALUE");
@@ -84,7 +84,7 @@ class CustomAlertExamplesTest {
     void screenableExamplesAreTheOnesAScreenCanRun() {
         // Plan §7: all but the activity examples and the one on weekly candles.
         assertThat(EXAMPLES.all().stream().filter(example -> !example.screenable()).map(CustomAlertExamples.Example::id))
-                .containsExactlyInAnyOrder("insider-cluster", "congress-trend", "uptrend-pullback");
+                .containsExactlyInAnyOrder("insider-cluster", "congress-trend", "uptrend-pullback", "weekly-wave-three-daily-wave-five");
         for (CustomAlertExamples.Example example : EXAMPLES.screenable()) {
             assertThat(example.intervals()).as(example.id()).contains("DAILY");
             ScreenRules.parse(example.definition(), CATALOG);

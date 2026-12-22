@@ -175,6 +175,15 @@
     return has(key) ? i18n.t(key) : String(name).replace(/_/g, ' ').toLowerCase();
   }
 
+  /** An Elliott condition that waits for a wave that has started and not ended yet, instead of a wave end. */
+  const isUnderWay = condition => condition?.family === 'ELLIOTT_WAVE' && condition.status === 'UNDER_WAY';
+  /** A wave that is under way, by the end it has not reached: "Wave III", "Correction". */
+  const waveName = stage => i18n.t(`ca.elliott.wave.${stage}`);
+
+  /** The longer candles a condition can read, by their name in the rule; without one it reads the alert's own. */
+  const TIMEFRAMES = { '1wk': 'WEEKLY', '1mo': 'MONTHLY' };
+  const timeframeOf = condition => TIMEFRAMES[condition?.timeframe] || null;
+
   /** The glossary entry explaining a pattern name, for learning mode. */
   function patternTerm(family, name) {
     if (family === 'ELLIOTT_WAVE') return name === 'CORRECTION_END' ? 'elliott.CORRECTION' : `elliott.${name}`;
@@ -210,6 +219,9 @@
 
   function patternSentence(condition, step = false) {
     const direction = condition.direction || 'ANY';
+    if (isUnderWay(condition)) {
+      return i18n.t('ca.pattern.underWay', i18n.t(`ca.pattern.underWay.${direction}`), condition.window?.candles || 1) + patternDetails(condition);
+    }
     const confirmed = condition.family === 'CANDLESTICK' && condition.status === 'CONFIRMED';
     const family = i18n.t(`ca.pattern.family.${condition.family}.${direction}`);
     // A step of a sequence counts on one candle, so it has no window of its own.
@@ -221,7 +233,7 @@
   /** Which patterns, how good and still valid, in brackets after the pattern ("" when none). */
   function patternDetails(condition) {
     const details = [];
-    if (condition.patterns?.length) details.push(condition.patterns.map(name => patternName(condition.family, name)).join(', '));
+    if (condition.patterns?.length) details.push(condition.patterns.map(name => isUnderWay(condition) ? waveName(name) : patternName(condition.family, name)).join(', '));
     if (condition.minScore != null) details.push(i18n.t('ca.pattern.minScore', condition.minScore));
     // Triggers keep the rule as it was; before the status existed, confirmation was this extra test.
     if (condition.confirmedOnly) details.push(i18n.t('ca.pattern.confirmed'));
@@ -306,6 +318,10 @@
       }
       case 'PATTERN': {
         const confirmed = condition.family === 'CANDLESTICK' && condition.status === 'CONFIRMED';
+        if (isUnderWay(condition)) {
+          return [`${i18n.t(`ca.pattern.underWay.${condition.direction || 'ANY'}`)} ${i18n.t('ca.pattern.underWayShort')}${patternDetails(condition)}`,
+            i18n.plural('ca.when.started', candles, candles)];
+        }
         const family = i18n.t(`ca.pattern.family.${condition.family}.${condition.direction || 'ANY'}`);
         return [family + patternDetails(condition), i18n.plural(confirmed ? 'ca.when.confirmed' : 'ca.when.within', candles, candles)];
       }
@@ -330,6 +346,7 @@
       case 'INSIDER': case 'CONGRESS': text = activitySentence(condition); break;
       default: text = '';
     }
+    if (timeframeOf(condition)) text = i18n.t(`ca.condition.on.${timeframeOf(condition)}`, lowerFirst({ ...condition, timeframe: null }, text));
     return condition.negate ? i18n.t('ca.not', text) : text;
   }
 
@@ -367,14 +384,31 @@
    * lowercased; indicator names (RSI, Bollinger Bands) keep their capitals.
    */
   function lowerFirst(condition, text) {
-    return (condition.kind !== 'VALUE' || condition.subject?.kind === 'PRICE') && /^\p{Lu}[\p{Ll}\s]/u.test(text)
+    return (condition.kind !== 'VALUE' || condition.subject?.kind === 'PRICE' || timeframeOf(condition)) && /^\p{Lu}[\p{Ll}\s]/u.test(text)
       ? text.charAt(0).toLocaleLowerCase(i18n.tag || 'en') + text.slice(1) : text;
   }
 
-  /** A condition inside the summary sentence. */
-  function phrase(condition, definitions) {
-    const text = lowerFirst(condition, describe({ ...condition, negate: false }, definitions));
+  /**
+   * A condition inside the summary sentence. {@code own} names the alert's own candles ("DAILY", or "OWN" for several
+   * intervals) when other conditions of the rule read longer ones, so every part says which candles it reads.
+   */
+  function phrase(condition, definitions, own = null) {
+    let text = lowerFirst(condition, describe({ ...condition, negate: false }, definitions));
+    if (own && !timeframeOf(condition)) text = onCandles(own, text);
     return condition.negate ? i18n.t('ca.summary.not', text) : text;
+  }
+
+  /** "on daily candles, {text}", as part of a sentence. */
+  function onCandles(own, text) {
+    const said = i18n.t(`ca.condition.on.${own}`, text);
+    return said.charAt(0).toLocaleLowerCase(i18n.tag || 'en') + said.slice(1);
+  }
+
+  /** The alert's own candles, named when some condition of the rule reads longer ones; null when every one reads its own. */
+  function ownCandles(definition, intervals) {
+    const mixed = (definition?.groups || []).some(group => (group.conditions || []).some(timeframeOf));
+    if (!mixed) return null;
+    return (intervals?.length || 1) === 1 ? intervals?.[0] || 'DAILY' : 'OWN';
   }
 
   /** A sequence in the summary: "A for at least 5 candles in a row, then within 3 candles B, all within 20 candles". */
@@ -399,12 +433,13 @@
     if (!conditionCount) return i18n.t('ca.summary.empty');
     const join = (texts, match) => texts.length < 2 ? texts.join('') : `${texts.slice(0, -1).join(', ')} ${
       i18n.t(match === 'ANY' ? 'ca.summary.or' : 'ca.summary.and')} ${texts.at(-1)}`;
+    const own = ownCandles(definition, alert.intervals);
     const parts = groups.map(group => {
       if (group.match === 'THEN') {
-        const sequence = sequencePhrase(group, definitions);
+        const sequence = own ? onCandles(own, sequencePhrase(group, definitions)) : sequencePhrase(group, definitions);
         return groups.length > 1 ? `(${sequence})` : sequence;
       }
-      const texts = (group.conditions || []).map(condition => phrase(condition, definitions));
+      const texts = (group.conditions || []).map(condition => phrase(condition, definitions, own));
       const joined = join(texts, group.match);
       return groups.length > 1 && texts.length > 1 ? `(${joined})` : joined;
     });
@@ -694,9 +729,13 @@
     node.append(icon(conditionIcon(condition), 'ca-chip-icon'));
     if (condition.negate) node.append(element('span', 'ca-chip-not', i18n.t('ca.badge.not')));
     // The timing runs on in the same text, so a narrow chip wraps like a sentence.
-    const words = element('span', 'ca-chip-text', label);
+    const words = element('span', 'ca-chip-text');
+    // The candles it reads, when they are longer than the alert's own.
+    const candles = timeframeOf(condition) ? intervalLabel(timeframeOf(condition)) : null;
+    if (candles) words.append(element('span', 'ca-chip-candles', candles), ' ');
+    words.append(label);
     // A chip cut short on a narrow row still says it all in its tooltip.
-    words.title = when ? `${label} · ${when}` : label;
+    words.title = [candles, label, when].filter(Boolean).join(' · ');
     if (when) words.append(' ', element('span', 'ca-chip-when', when));
     node.append(words);
     return node;
@@ -794,11 +833,19 @@
 
   /** Elliott stages after which the detector expects the move against the cycle: a pullback after Wave III or V. */
   const ELLIOTT_AGAINST_CYCLE = new Set(['WAVE_III_END', 'WAVE_V_END']);
+  /** Waves that move against the cycle while they are under way. */
+  const ELLIOTT_WAVE_AGAINST_CYCLE = new Set(['WAVE_IV_END', 'CORRECTION_END']);
+
+  /** Whether the price rises in a wave ({@code type}: the end it has not reached): with a bullish cycle in waves III and V, against it in the others. */
+  function waveRises(type, bullish) {
+    return bullish !== ELLIOTT_WAVE_AGAINST_CYCLE.has(type);
+  }
 
   /**
    * The move a condition looks for: LONG, SHORT, null when it has no direction (indicators, prices, filings, a negated
    * condition), or MIXED when it allows both (either direction, all Elliott stages, stages expecting different moves).
    * For Elliott it is the move the detector expects after the stage, not the cycle: a bullish Wave III end expects a fall.
+   * A wave under way moves its own way: a bullish wave III up, the wave IV after it down.
    * A bullish divergence of every kind expects a rise: regular and exaggerated a reversal, hidden the uptrend going on.
    */
   function expectedMove(condition) {
@@ -811,7 +858,8 @@
     if (condition.family === 'ELLIOTT_WAVE') {
       const stages = condition.patterns || [];
       if (!stages.length) return 'MIXED';
-      const against = stages.filter(stage => ELLIOTT_AGAINST_CYCLE.has(stage)).length;
+      const opposed = isUnderWay(condition) ? ELLIOTT_WAVE_AGAINST_CYCLE : ELLIOTT_AGAINST_CYCLE;
+      const against = stages.filter(stage => opposed.has(stage)).length;
       if (against === stages.length) return up ? 'SHORT' : 'LONG';
       if (against) return 'MIXED';
     }
@@ -855,9 +903,9 @@
   }
 
   window.StockWatchCustomAlerts = Object.freeze({
-    catalog, describe, describeStep, stepCandles, divergenceZones, defaultSpan, progressText, stateLabel, summary, chips, chip, operandLabel, patternName, patternTerm, indicatorName, indicatorShort,
+    catalog, describe, describeStep, stepCandles, divergenceZones, defaultSpan, progressText, stateLabel, summary, chips, chip, operandLabel, patternName, patternTerm, waveName, isUnderWay, timeframeOf, indicatorName, indicatorShort,
     inputLabel, outputLabel, choiceLabel, intervalLabel, intervalsLabel, number, money, signed, date, dateTime, relativeDay, icon, conditionIcon,
     menu, toggleSwitch, askButton, templates, useExamples, fromTemplate, element, shortcuts, escapeClears, modalOpen,
-    defaultPlan, expectedMove, suggestedSide, planSentence, planLabel
+    defaultPlan, waveRises, expectedMove, suggestedSide, planSentence, planLabel
   });
 })();

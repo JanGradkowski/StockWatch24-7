@@ -313,6 +313,57 @@
     }
   },
   {
+    "id": "weekly-wave-three-daily-wave-five",
+    "intervals": [
+      "DAILY"
+    ],
+    "triggerMode": "BECOMES_TRUE",
+    "side": null,
+    "screenable": false,
+    "definition": {
+      "version": 1,
+      "match": "ALL",
+      "groups": [
+        {
+          "id": "g1",
+          "match": "ALL",
+          "conditions": [
+            {
+              "id": "c1",
+              "negate": false,
+              "timeframe": "1wk",
+              "kind": "PATTERN",
+              "family": "ELLIOTT_WAVE",
+              "direction": "BULLISH",
+              "patterns": [
+                "WAVE_III_END"
+              ],
+              "status": "UNDER_WAY",
+              "window": {
+                "mode": "ANY",
+                "candles": 26
+              }
+            },
+            {
+              "id": "c2",
+              "negate": false,
+              "kind": "PATTERN",
+              "family": "ELLIOTT_WAVE",
+              "direction": "BULLISH",
+              "patterns": [
+                "WAVE_V_END"
+              ],
+              "window": {
+                "mode": "ANY",
+                "candles": 5
+              }
+            }
+          ]
+        }
+      ]
+    }
+  },
+  {
     "id": "breakout-volume",
     "intervals": [
       "DAILY"

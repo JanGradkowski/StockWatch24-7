@@ -14,7 +14,16 @@
   const day = seconds => i18n.date(seconds * 1000, { day: 'numeric', month: 'short', year: 'numeric' });
   const signed = value => `${value >= 0 ? '+' : ''}${text.number(value)}%`;
 
+  /** What decided a condition; one that read longer candles than the alert's own ends with the candle it read. */
   function detail(condition, facts) {
+    if (!facts || !text.timeframeOf(condition)) return ownDetail(condition, facts);
+    if (!facts.candle) return i18n.t('ca.evidence.longerUnavailable');
+    const read = i18n.t(`ca.evidence.read.${text.timeframeOf(condition)}`, day(facts.candle));
+    const found = ownDetail(condition, facts);
+    return found ? `${found} · ${read}` : read;
+  }
+
+  function ownDetail(condition, facts) {
     if (!facts) return '';
     if (facts.notApplicable) return i18n.t('ca.evidence.notApplicable');
     switch (condition.kind) {
@@ -26,11 +35,18 @@
           // "23.4% below the high (198.50)": how far from the top it was, and the top itself.
           if (facts.change != null && facts.extreme != null) parts.push(fromExtreme(condition, facts));
         } else if (facts.change != null) parts.push(i18n.t('ca.evidence.change', signed(facts.change)));
-        if (facts.at && facts.at !== evidence.candle) parts.push(i18n.t('ca.evidence.on', day(facts.at)));
+        if (facts.at && facts.at !== (facts.candle ?? evidence.candle)) parts.push(i18n.t('ca.evidence.on', day(facts.at)));
         return parts.join(' · ');
       }
       case 'PATTERN':
-        if (!facts.pattern) return i18n.t('ca.evidence.noPattern');
+        if (!facts.pattern) return i18n.t(text.isUnderWay(condition) ? 'ca.evidence.noWave' : 'ca.evidence.noPattern');
+        if (facts.startType) {
+          return [i18n.t('ca.evidence.underWay', text.waveName(facts.type), day(facts.anchorAt)),
+            i18n.t('ca.evidence.waveStart', text.patternName(condition.family, facts.startType), day(facts.detectedAt)),
+            facts.price != null ? i18n.t(`ca.evidence.waveLevel.${text.waveRises(facts.type, facts.bullish !== false) ? 'BELOW' : 'ABOVE'}`,
+              text.number(facts.price)) : null,
+            facts.score != null ? i18n.t('ca.evidence.score', facts.score) : null].filter(Boolean).join(' · ');
+        }
         return [text.patternName(condition.family, facts.type), i18n.t('ca.evidence.detected', day(facts.detectedAt)),
           facts.confirmedAt ? i18n.t('ca.evidence.confirmed', day(facts.confirmedAt)) : null,
           facts.anchorAt && facts.anchorAt !== facts.detectedAt ? i18n.t('ca.evidence.anchor', day(facts.anchorAt)) : null,
