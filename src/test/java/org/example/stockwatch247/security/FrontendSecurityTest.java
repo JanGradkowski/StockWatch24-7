@@ -54,14 +54,26 @@ class FrontendSecurityTest {
         return text.toString();
     }
 
+    private static String stockScripts() throws IOException {
+        StringBuilder text = new StringBuilder();
+        try (var parts = Files.list(Path.of("src/main/resources/static/js/stock-workspace"))) {
+            for (Path part : parts.sorted().toList()) text.append(Files.readString(part));
+        }
+        return text.append(Files.readString(Path.of("src/main/resources/static/js/stock-workspace.js"))).toString();
+    }
+
     private String stylesheets() throws IOException {
-        return Files.readString(Path.of("src/main/resources/static/css/style.css"));
+        StringBuilder text = new StringBuilder();
+        try (var parts = Files.list(Path.of("src/main/resources/static/css/style"))) {
+            for (Path part : parts.sorted().toList()) text.append(Files.readString(part));
+        }
+        return text.toString();
     }
 
 
     @Test
     void stockPageExposesDeliveredHarmonicRulesHistoricalHoverCardAndConfirmedOverlay() throws IOException {
-        String stock = (english(Files.readString(Path.of("src/main/resources/templates/stock.html"))) + english(Files.readString(Path.of("src/main/resources/static/js/stock-workspace.js"))) + english(Files.readString(Path.of("src/main/resources/static/js/chart-instance.js"))));
+        String stock = (english(Files.readString(Path.of("src/main/resources/templates/stock.html"))) + english(stockScripts()) + english(Files.readString(Path.of("src/main/resources/static/js/chart-instance.js"))));
         String historical = english(Files.readString(
                 Path.of("src/main/resources/templates/historical-harmonic-detail.html")));
 
@@ -90,7 +102,7 @@ class FrontendSecurityTest {
 
     @Test
     void stockPageCreatesDemoTradesAndWatchlistRemovalExplainsMonitoringScope() throws IOException {
-        String stock = (english(Files.readString(Path.of("src/main/resources/templates/stock.html"))) + english(Files.readString(Path.of("src/main/resources/static/js/stock-workspace.js"))) + english(Files.readString(Path.of("src/main/resources/static/js/chart-instance.js"))));
+        String stock = (english(Files.readString(Path.of("src/main/resources/templates/stock.html"))) + english(stockScripts()) + english(Files.readString(Path.of("src/main/resources/static/js/chart-instance.js"))));
         String dashboard = english(Files.readString(Path.of("src/main/resources/templates/home.html")));
         String dashboardScript = english(Files.readString(Path.of("src/main/resources/static/js/dashboard.js")));
 
@@ -119,7 +131,7 @@ class FrontendSecurityTest {
 
     @Test
     void priceChartsShareThePersistentDrawingToolset() throws IOException {
-        String stock = (english(Files.readString(Path.of("src/main/resources/templates/stock.html"))) + english(Files.readString(Path.of("src/main/resources/static/js/stock-workspace.js"))) + english(Files.readString(Path.of("src/main/resources/static/js/chart-instance.js"))));
+        String stock = (english(Files.readString(Path.of("src/main/resources/templates/stock.html"))) + english(stockScripts()) + english(Files.readString(Path.of("src/main/resources/static/js/chart-instance.js"))));
         String fragment = Files.readString(Path.of("src/main/resources/templates/fragments/chart-workbench.html"));
         String technicalOutlook = english(Files.readString(Path.of("src/main/resources/templates/technical-outlook.html")));
         String virtualTrade = english(Files.readString(Path.of("src/main/resources/templates/virtual-trade.html")));
@@ -245,7 +257,7 @@ class FrontendSecurityTest {
         String settings = english(Files.readString(Path.of("src/main/resources/templates/settings.html")));
         String analysis = english(Files.readString(Path.of("src/main/resources/templates/fragments/analysis-settings.html")));
         String harmonic = english(Files.readString(Path.of("src/main/resources/templates/fragments/harmonic-pattern-settings.html")));
-        String stock = (english(Files.readString(Path.of("src/main/resources/templates/stock.html"))) + english(Files.readString(Path.of("src/main/resources/static/js/stock-workspace.js"))) + english(Files.readString(Path.of("src/main/resources/static/js/chart-instance.js"))));
+        String stock = (english(Files.readString(Path.of("src/main/resources/templates/stock.html"))) + english(stockScripts()) + english(Files.readString(Path.of("src/main/resources/static/js/chart-instance.js"))));
 
         assertTrue(settings.contains("name=\"harmonicFormationColor\""));
         assertTrue(settings.contains("@{/settings/harmonic-formations}"));
@@ -390,7 +402,7 @@ class FrontendSecurityTest {
             assertTrue(source.contains("fragments/navbar :: navbar"), template);
         }
 
-        String stock = (english(Files.readString(Path.of("src/main/resources/templates/stock.html"))) + english(Files.readString(Path.of("src/main/resources/static/js/stock-workspace.js"))) + english(Files.readString(Path.of("src/main/resources/static/js/chart-instance.js"))));
+        String stock = (english(Files.readString(Path.of("src/main/resources/templates/stock.html"))) + english(stockScripts()) + english(Files.readString(Path.of("src/main/resources/static/js/chart-instance.js"))));
         assertTrue(stock.contains("setAlertBeforeUnloadGuard(!pageExitAllowed && changedCount > 0)"));
         assertTrue(stock.contains("window.removeEventListener('beforeunload', handleUnsavedAlertBeforeUnload)"));
         assertFalse(stock.contains("window.addEventListener('beforeunload', event =>"));
@@ -413,7 +425,7 @@ class FrontendSecurityTest {
             }
         }
 
-        String stock = (english(Files.readString(Path.of("src/main/resources/templates/stock.html"))) + english(Files.readString(Path.of("src/main/resources/static/js/stock-workspace.js"))) + english(Files.readString(Path.of("src/main/resources/static/js/chart-instance.js"))));
+        String stock = (english(Files.readString(Path.of("src/main/resources/templates/stock.html"))) + english(stockScripts()) + english(Files.readString(Path.of("src/main/resources/static/js/chart-instance.js"))));
         String detailIntervals = english(Files.readString(
                 Path.of("src/main/resources/static/js/detail-chart-intervals.js")));
         assertTrue(stock.contains("i18n.t(`sw.candles.loading.${apiIntervalEnum(interval)}`)"));
@@ -447,7 +459,7 @@ class FrontendSecurityTest {
             String source = Files.readString(
                     Path.of("src/main/resources/templates", template));
             assertTrue(source.contains("th:src=\"@{/js/theme.js}\""), template);
-            assertTrue(source.indexOf("/js/theme.js") < source.indexOf("/css/style.css"), template);
+            assertTrue(source.indexOf("/js/theme.js") < source.indexOf("fragments/styles :: shared"), template);
         }
 
         String theme = english(Files.readString(
@@ -482,7 +494,7 @@ class FrontendSecurityTest {
     @Test
     void templatesAvoidKnownDomXssAndThirdPartyLeakageSinks() throws IOException {
         String navbar = english(Files.readString(Path.of("src/main/resources/templates/fragments/navbar.html")));
-        String stock = (english(Files.readString(Path.of("src/main/resources/templates/stock.html"))) + english(Files.readString(Path.of("src/main/resources/static/js/stock-workspace.js"))) + english(Files.readString(Path.of("src/main/resources/static/js/chart-instance.js"))));
+        String stock = (english(Files.readString(Path.of("src/main/resources/templates/stock.html"))) + english(stockScripts()) + english(Files.readString(Path.of("src/main/resources/static/js/chart-instance.js"))));
         String historicalCandlestickDetail = english(Files.readString(
                 Path.of("src/main/resources/templates/historical-candlestick-detail.html")));
         String historicalElliottDetail = english(Files.readString(
@@ -585,7 +597,7 @@ class FrontendSecurityTest {
 
     @Test
     void stockTemplateSeparatesNativeElliottStructuresFromSubwavesAndSupportsDailyAlerts() throws IOException {
-        String stock = (english(Files.readString(Path.of("src/main/resources/templates/stock.html"))) + english(Files.readString(Path.of("src/main/resources/static/js/stock-workspace.js"))) + english(Files.readString(Path.of("src/main/resources/static/js/chart-instance.js"))));
+        String stock = (english(Files.readString(Path.of("src/main/resources/templates/stock.html"))) + english(stockScripts()) + english(Files.readString(Path.of("src/main/resources/static/js/chart-instance.js"))));
         String outlook = english(Files.readString(Path.of("src/main/resources/templates/technical-outlook.html")));
         String styles = stylesheets();
 
@@ -784,7 +796,7 @@ class FrontendSecurityTest {
 
     @Test
     void stockWorkspacePutsMarketAnalysisBeforeAlertControlsAndCongressionalActivity() throws IOException {
-        String stock = (english(Files.readString(Path.of("src/main/resources/templates/stock.html"))) + english(Files.readString(Path.of("src/main/resources/static/js/stock-workspace.js"))) + english(Files.readString(Path.of("src/main/resources/static/js/chart-instance.js"))));
+        String stock = (english(Files.readString(Path.of("src/main/resources/templates/stock.html"))) + english(stockScripts()) + english(Files.readString(Path.of("src/main/resources/static/js/chart-instance.js"))));
         String stylesheet = stylesheets();
 
         int priceChart = stock.indexOf("id=\"priceChartContainer\"");
@@ -832,7 +844,7 @@ class FrontendSecurityTest {
 
     @Test
     void stockWorkspaceUsesAccessibleStatePreservingSubtabs() throws IOException {
-        String stock = (english(Files.readString(Path.of("src/main/resources/templates/stock.html"))) + english(Files.readString(Path.of("src/main/resources/static/js/stock-workspace.js"))) + english(Files.readString(Path.of("src/main/resources/static/js/chart-instance.js"))));
+        String stock = (english(Files.readString(Path.of("src/main/resources/templates/stock.html"))) + english(stockScripts()) + english(Files.readString(Path.of("src/main/resources/static/js/chart-instance.js"))));
         String stylesheet = stylesheets();
 
         assertTrue(stock.contains("class=\"stock-workspace-tabs\" role=\"tablist\""));
@@ -866,7 +878,7 @@ class FrontendSecurityTest {
 
     @Test
     void stockWorkspaceUsesAnAccessibleLoaderUntilAsyncInitializationFinishes() throws IOException {
-        String stock = (english(Files.readString(Path.of("src/main/resources/templates/stock.html"))) + english(Files.readString(Path.of("src/main/resources/static/js/stock-workspace.js"))) + english(Files.readString(Path.of("src/main/resources/static/js/chart-instance.js"))));
+        String stock = (english(Files.readString(Path.of("src/main/resources/templates/stock.html"))) + english(stockScripts()) + english(Files.readString(Path.of("src/main/resources/static/js/chart-instance.js"))));
         String stylesheet = stylesheets();
 
         assertTrue(stock.matches("(?s).*<body class=\"[^\"]*\\bstock-is-loading\\b[^\"]*\">.*"));
@@ -893,7 +905,7 @@ class FrontendSecurityTest {
 
     @Test
     void stockAlertChangesRemainDraftsUntilExplicitlyApplied() throws IOException {
-        String stock = (english(Files.readString(Path.of("src/main/resources/templates/stock.html"))) + english(Files.readString(Path.of("src/main/resources/static/js/stock-workspace.js"))) + english(Files.readString(Path.of("src/main/resources/static/js/chart-instance.js"))));
+        String stock = (english(Files.readString(Path.of("src/main/resources/templates/stock.html"))) + english(stockScripts()) + english(Files.readString(Path.of("src/main/resources/static/js/chart-instance.js"))));
         String navbar = english(Files.readString(Path.of("src/main/resources/templates/fragments/navbar.html")));
 
         assertTrue(stock.contains("id=\"applyAlertChangesBtn\""));
@@ -921,7 +933,7 @@ class FrontendSecurityTest {
 
     @Test
     void congressionalActivityIsStockOnlyAndExplainsItsCacheAndHistoryWindow() throws IOException {
-        String stock = (english(Files.readString(Path.of("src/main/resources/templates/stock.html"))) + english(Files.readString(Path.of("src/main/resources/static/js/stock-workspace.js"))) + english(Files.readString(Path.of("src/main/resources/static/js/chart-instance.js"))));
+        String stock = (english(Files.readString(Path.of("src/main/resources/templates/stock.html"))) + english(stockScripts()) + english(Files.readString(Path.of("src/main/resources/static/js/chart-instance.js"))));
         String dashboard = english(Files.readString(Path.of("src/main/resources/templates/home.html")));
 
         assertTrue(stock.contains("id=\"congressionalActivityPanel\""));
@@ -949,7 +961,7 @@ class FrontendSecurityTest {
 
     @Test
     void insiderActivityUsesDailyFiledTradeMonitoringAndCompletedCloseReturns() throws IOException {
-        String stock = (english(Files.readString(Path.of("src/main/resources/templates/stock.html"))) + english(Files.readString(Path.of("src/main/resources/static/js/stock-workspace.js"))) + english(Files.readString(Path.of("src/main/resources/static/js/chart-instance.js"))));
+        String stock = (english(Files.readString(Path.of("src/main/resources/templates/stock.html"))) + english(stockScripts()) + english(Files.readString(Path.of("src/main/resources/static/js/chart-instance.js"))));
         String dashboard = english(Files.readString(Path.of("src/main/resources/templates/home.html")));
 
         assertTrue(stock.contains("id=\"insiderActivityPanel\""));
@@ -1244,7 +1256,7 @@ class FrontendSecurityTest {
 
     @Test
     void fullCandleHistoryReplacementRebuildsDateDeduplicationState() throws IOException {
-        String stock = (english(Files.readString(Path.of("src/main/resources/templates/stock.html"))) + english(Files.readString(Path.of("src/main/resources/static/js/stock-workspace.js"))) + english(Files.readString(Path.of("src/main/resources/static/js/chart-instance.js"))));
+        String stock = (english(Files.readString(Path.of("src/main/resources/templates/stock.html"))) + english(stockScripts()) + english(Files.readString(Path.of("src/main/resources/static/js/chart-instance.js"))));
 
         // A first page replaces the bars through the store, whose replace() rebuilds the per-date de-duplication
         // (chart-candle-store.test.cjs checks the behaviour); an older page is prepended.
@@ -1260,7 +1272,7 @@ class FrontendSecurityTest {
 
     @Test
     void automatedOutlookFollowingUsesIntervalSubscriptionsAndDedicatedChangeReport() throws IOException {
-        String stock = (english(Files.readString(Path.of("src/main/resources/templates/stock.html"))) + english(Files.readString(Path.of("src/main/resources/static/js/stock-workspace.js"))) + english(Files.readString(Path.of("src/main/resources/static/js/chart-instance.js"))));
+        String stock = (english(Files.readString(Path.of("src/main/resources/templates/stock.html"))) + english(stockScripts()) + english(Files.readString(Path.of("src/main/resources/static/js/chart-instance.js"))));
         String dashboard = english(Files.readString(Path.of("src/main/resources/templates/home.html")));
         String detail = english(Files.readString(
                 Path.of("src/main/resources/templates/technical-outlook-change.html")));

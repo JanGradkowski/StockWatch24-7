@@ -148,7 +148,7 @@ class SignalOutcomeCoverageIntegrationTest {
                 });
         events.flush();
 
-        Map<Long, AlertRuleService.SignalArchiveOutcome> outcomes = new HashMap<>();
+        Map<Long, AlertViews.SignalArchiveOutcome> outcomes = new HashMap<>();
         List<Double> descending = new ArrayList<>();
         for (var entry : archives.getSignalArchive(user, "trade-return", "desc", 0).signals()) {
             outcomes.put(entry.signal().id(), entry.outcome());
@@ -167,11 +167,11 @@ class SignalOutcomeCoverageIntegrationTest {
         expect(outcomes.get(elliottWithoutPlan.getId()), "Projection · Close after 20 candles", (122.5 - 103) / 103 * 100);
         assertThat(outcomes.get(notFilled.getId()).valueLabel()).isEqualTo("0.00%");
         // Only the candidate still waiting for its confirming candle has no value yet.
-        AlertRuleService.SignalArchiveOutcome waiting = outcomes.get(candidate.getId());
+        AlertViews.SignalArchiveOutcome waiting = outcomes.get(candidate.getId());
         assertThat(waiting.available()).isFalse();
         assertThat(waiting.pending()).isTrue();
         assertThat(outcomes.values()).filteredOn(outcome -> !outcome.available())
-                .allMatch(AlertRuleService.SignalArchiveOutcome::pending);
+                .allMatch(AlertViews.SignalArchiveOutcome::pending);
         assertThat(outcomes.values()).noneMatch(outcome -> "Projection only".equals(outcome.label()));
 
         // The database computed the same returns, so its order is the rendered values' order.
@@ -189,7 +189,7 @@ class SignalOutcomeCoverageIntegrationTest {
                 .doesNotContain(">Projection only<", ">N/A<");
     }
 
-    private static void expect(AlertRuleService.SignalArchiveOutcome outcome, String label, double returnPercent) {
+    private static void expect(AlertViews.SignalArchiveOutcome outcome, String label, double returnPercent) {
         assertThat(outcome.label()).isEqualTo(label);
         assertThat(outcome.available()).isTrue();
         assertThat(outcome.returnPercent()).isCloseTo(returnPercent, within(1e-9));

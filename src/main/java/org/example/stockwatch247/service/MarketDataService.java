@@ -300,7 +300,10 @@ public class MarketDataService {
         return needed;
     }
 
-    /** Trading periods strictly after {@code from} and up to {@code to} (weekdays for daily bars). */
+    /**
+     * Trading periods strictly after {@code from} and up to {@code to} (weekdays for daily bars). Intraday bars are
+     * counted around the clock: asking for a few too many costs nothing, one too few leaves a hole nothing fills.
+     */
     static long expectedPeriodsBetween(String interval, long from, long to) {
         if (to <= from) return 0;
         java.time.LocalDate start = java.time.Instant.ofEpochSecond(from).atZone(java.time.ZoneOffset.UTC).toLocalDate();
@@ -315,7 +318,17 @@ public class MarketDataService {
                 }
                 yield weekdays;
             }
-            default -> Math.max(0, (to - from) / 3_600L);
+            default -> (to - from) / intradaySeconds(interval);
+        };
+    }
+
+    private static long intradaySeconds(String interval) {
+        return switch (interval) {
+            case "1min" -> 60L;
+            case "5min" -> 300L;
+            case "15min" -> 900L;
+            case "30min" -> 1_800L;
+            default -> 3_600L;
         };
     }
 

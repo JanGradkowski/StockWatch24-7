@@ -72,6 +72,8 @@ public class PreparedDayJob {
     static final int MONTHLY_BARS = 240;
     static final int STALE_SESSIONS_BEFORE_WEEKLY = 10;
     static final int RETRY_DAYS = 30;
+    /** Refusals of a stock while others are served, after which the night goes on without it. */
+    static final int OWN_REFUSALS = 2;
     static final String OUT_OF_CREDITS = "Out of the night's credits";
     /** The outlook's market-relative vote compares with the S&P 500 (plan §1.6). */
     static final String BENCHMARK = "^GSPC";
@@ -106,6 +108,12 @@ public class PreparedDayJob {
     private final java.util.concurrent.atomic.AtomicInteger yahooCount = new java.util.concurrent.atomic.AtomicInteger();
     /** The screener's minute was used: this instance's slices wait until then. */
     private volatile Instant nextMinute = Instant.EPOCH;
+    /** When Yahoo Finance last answered, and the stocks it refused since the night opened. */
+    private volatile long yahooAnswered = System.nanoTime();
+    private final Map<Long, Refusals> refusals = new java.util.concurrent.ConcurrentHashMap<>();
+
+    /** {@code own}: refusals while other stocks were served, so they are about this stock. */
+    private record Refusals(int own, long at) { }
     private volatile Instant pauseLogged = Instant.EPOCH;
 
     public PreparedDayJob(JdbcTemplate jdbc, MarketDataService market, ScreenUniverseMembers members, ScreenRefreshBudget budget,
@@ -207,7 +215,9 @@ public class PreparedDayJob {
     @Scheduled(fixedDelayString = "${screener.refresh.dispatch-delay-ms:20000}", initialDelayString = "${screener.refresh.initial-delay-ms:60000}")
     public void dispatch() {
         if (!enabled || dispatcher == null || Instant.now().isBefore(nextMinute)) return;
-        Boolean pending = jdbc.queryForObject("select exists (select 1 from screen_member_facts where status = 'PENDING')", Boolean.class);
+        Boolean pending = jdbc.queryForObject("""
+                select exists (select 1 from screen_member_facts where status = 'PENDING' and (lease_until is null or lease_until < now()))
+                """, Boolean.class);
         if (Boolean.TRUE.equals(pending)) dispatcher.submit("universe-day", this::work);
     }
 
@@ -329,6 +339,7 @@ public class PreparedDayJob {
                 where m.universe_id = any (?) and s.next_attempt_on > ?
                 on conflict (stock_asset_id, interval, candle_timestamp) do nothing
                 """, timestamp, ids, today);
+        refusals.clear();
         log.info("Screener refresh for {} on {} ({} pass): {} members queued, {} stocks on screened lists, {} retried, {} waiting for"
                         + " their retry date. Daily limit {}, used today {} (screener {}), reserve {} ({}), headroom {}, allowed {}.",
                 tonight, day, finalPass ? "05:00" : "first", queued, screened, retried, waiting, allowance.dailyLimit(), allowance.usedToday(),
@@ -446,7 +457,7 @@ public class PreparedDayJob {
 
     // ------------------------------------------------------------------ slices
 
-    enum Stop { NONE, DEADLINE, NEXT_MINUTE, OUT_OF_CREDITS }
+    enum Stop { NONE, DEADLINE, NEXT_MINUTE, PROVIDER_REFUSED, OUT_OF_CREDITS }
 
     /** One slice. Returns how many members it finished. */
     public int work() {
@@ -489,8 +500,12 @@ public class PreparedDayJob {
             spent += result.spent();
             if (result.stop() != Stop.NONE) {
                 stop = result.stop();
-                release(member);
-                if (stop == Stop.NEXT_MINUTE) nextMinute = Instant.now().truncatedTo(ChronoUnit.MINUTES).plusSeconds(61);
+                if (stop != Stop.PROVIDER_REFUSED) {
+                    release(member);
+                } else if (!holdBack(member)) {
+                    handled++;
+                }
+                if (stop == Stop.NEXT_MINUTE || stop == Stop.PROVIDER_REFUSED) nextMinute = Instant.now().truncatedTo(ChronoUnit.MINUTES).plusSeconds(61);
                 break;
             }
             handled++;
@@ -526,6 +541,28 @@ public class PreparedDayJob {
                 update screen_member_facts set lease_owner = null, lease_until = null, attempts = greatest(0, attempts - 1)
                 where stock_asset_id = ? and interval = 'DAILY' and candle_timestamp = ? and lease_owner = ?
                 """, member.assetId(), timestamp(member.day()), owner);
+    }
+
+    /**
+     * Yahoo Finance refused this member's request: it waits ten minutes, so the others go first. When it keeps being
+     * refused while others are served, it is given up until the 05:00 pass; a Yahoo Finance that refuses everything
+     * gives up nobody. Returns whether the member is still queued.
+     */
+    private boolean holdBack(Claimed member) {
+        Refusals before = refusals.get(member.assetId());
+        int own = before == null ? 0 : before.own() + (yahooAnswered - before.at() > 0 ? 1 : 0);
+        if (own >= OWN_REFUSALS) {
+            refusals.remove(member.assetId());
+            log.warn("Screener refresh: Yahoo Finance keeps refusing {} while it serves others; the 05:00 pass retries it.", member.symbol());
+            fail(member, new IllegalStateException("Yahoo Finance refuses requests for " + member.symbol()));
+            return false;
+        }
+        refusals.put(member.assetId(), new Refusals(own, System.nanoTime()));
+        jdbc.update("""
+                update screen_member_facts set lease_owner = null, lease_until = now() + interval '10 minutes', attempts = greatest(0, attempts - 1)
+                where stock_asset_id = ? and interval = 'DAILY' and candle_timestamp = ? and lease_owner = ?
+                """, member.assetId(), timestamp(member.day()), owner);
+        return true;
     }
 
     private void fail(Claimed member, RuntimeException failure) {
@@ -728,7 +765,8 @@ public class PreparedDayJob {
      * fills in when Twelve Data can't serve it: the night's credits are used, or it has no data for the stock (decision
      * of 2026-12-20); {@code yahooBars} may ask it for less, since a whole Twelve Data download that only replaces
      * other sources' rows has no point there. A used Twelve Data minute waits for the next one: the day's credits are
-     * scarcer than the night's time. A Yahoo Finance that refuses requests stops the slice for a minute.
+     * scarcer than the night's time. A Yahoo Finance that refuses requests stops the slice for a minute, and the stock
+     * it refused lets the others go first.
      */
     private Fetched fetch(String symbol, String interval, int bars, int yahooBars, int creditsLeft, boolean fallback) {
         MarketDataService.CandleSyncResult result = null;
@@ -747,7 +785,7 @@ public class PreparedDayJob {
         if (!yahooFallback) return new Fetched(result, result, spent, outOfCredits ? Stop.OUT_OF_CREDITS : Stop.NONE);
         if (!fallback) return new Fetched(result, result, spent, Stop.NONE);
         MarketDataService.CandleSyncResult fallbackResult = fromYahoo(symbol, interval, yahooBars);
-        return fallbackResult == null ? new Fetched(result, result, spent, Stop.NEXT_MINUTE)
+        return fallbackResult == null ? new Fetched(result, result, spent, Stop.PROVIDER_REFUSED)
                 : new Fetched(fallbackResult, result, spent, Stop.NONE);
     }
 
@@ -767,7 +805,9 @@ public class PreparedDayJob {
         }
         yahooCount.incrementAndGet();
         try {
-            return market.refreshForScreensFromYahoo(symbol, interval, bars);
+            MarketDataService.CandleSyncResult answer = market.refreshForScreensFromYahoo(symbol, interval, bars);
+            yahooAnswered = System.nanoTime();
+            return answer;
         } catch (YahooFinanceService.ProviderUnavailableException unavailable) {
             log.warn("Screener refresh: Yahoo Finance refuses requests ({}); the night waits a minute.", unavailable.getMessage());
             return null;

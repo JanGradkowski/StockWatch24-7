@@ -1,0 +1,19 @@
+<!DOCTYPE html>
+<html lang="en" xmlns:th="http://www.thymeleaf.org">
+<body>
+<!--/* The shared stylesheet, in parts. Later parts override earlier ones, so every page loads all of them in this order,
+       after tokens.css and before design.css. */-->
+<th:block th:fragment="shared">
+  <link rel="stylesheet" th:href="@{/css/style/01-base.css}">
+  <link rel="stylesheet" th:href="@{/css/style/02-dashboard.css}">
+  <link rel="stylesheet" th:href="@{/css/style/03-signal-archive.css}">
+  <link rel="stylesheet" th:href="@{/css/style/04-signal-report.css}">
+  <link rel="stylesheet" th:href="@{/css/style/05-stock-chart.css}">
+  <link rel="stylesheet" th:href="@{/css/style/06-stock-alerts.css}">
+  <link rel="stylesheet" th:href="@{/css/style/07-settings.css}">
+  <link rel="stylesheet" th:href="@{/css/style/08-about.css}">
+  <link rel="stylesheet" th:href="@{/css/style/09-light-theme.css}">
+  <link rel="stylesheet" th:href="@{/css/style/10-refinements.css}">
+</th:block>
+</body>
+</html>

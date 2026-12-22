@@ -27,6 +27,7 @@ public class WatchlistImportService {
     @org.springframework.beans.factory.annotation.Autowired private WatchlistSignalSettingsService signalSettings;
     @org.springframework.beans.factory.annotation.Autowired private WatchlistMonitoringService monitoring;
     @org.springframework.beans.factory.annotation.Autowired(required=false) private TrackedInstrumentGuard guard;
+    @org.springframework.beans.factory.annotation.Autowired private org.springframework.transaction.PlatformTransactionManager transactionManager;
     /** Unlisted tickers each cost a provider lookup; catalog constituents and known listings do not. */
     private static final int MAXIMUM_UNKNOWN_SYMBOLS_PER_IMPORT=200;
     @Value("${insider-activity.maximum-follows-per-user:50}") private int insiderLimit;
@@ -129,8 +130,33 @@ public class WatchlistImportService {
             """,(r,n)->new Work(r.getLong(1),r.getLong(2),r.getLong(3),r.getString(4),r.getString(5)));
         return found.stream().findFirst();
     }
-    @Transactional
     public void process(Work work) {
+        prepare(work);
+        new org.springframework.transaction.support.TransactionTemplate(transactionManager).executeWithoutResult(status->apply(work));
+    }
+
+    /** Asks the providers what the item needs before its transaction locks the account (see TrackedInstrumentGuard.prepare). */
+    private void prepare(Work work) {
+        User user=users.findById(work.userId()).orElseThrow(); lists.requireOwned(user,work.listId());
+        if(db.queryForList("select status from watchlist_import_items where id=?",String.class,work.id()).stream().allMatch("DONE"::equals)) return;
+        var item=json.readValue(work.metadata(),WatchlistIndexCatalog.Instrument.class);
+        var settings=json.readValue(work.settings(),ImportRequest.class);
+        var asset=assets.findByTickerSymbolIgnoreCase(item.symbol()).orElse(null);
+        if(asset==null) {
+            // An instrument with metadata is stored from it, without a provider.
+            if(item.exchange()!=null) return;
+            asset=guard==null?market.refreshStockAssetMetadata(item.symbol()):guard.resolveListing(item.symbol());
+            if("UNKNOWN".equals(asset.getExchange())) {
+                // Not kept, so that a retry asks again.
+                db.update("delete from stock_assets where id=? and exchange='UNKNOWN'",asset.getId());
+                throw new UserInputException("Instrument metadata is unavailable. Try again later.");
+            }
+        }
+        boolean technical=lists.followsTechnicalSignals(work.listId()) || settings.selections()==null && settings.monitor();
+        if(technical && guard!=null) guard.requireMarketData(asset);
+    }
+
+    private void apply(Work work) {
         User user=users.findById(work.userId()).orElseThrow(); lists.lock(user); lists.requireOwned(user,work.listId());
         // Lock the item through commit. A retry after an expired lease cannot apply it twice.
         var states=db.queryForList("select status from watchlist_import_items where id=? for update",String.class,work.id());
@@ -139,16 +165,11 @@ public class WatchlistImportService {
         var settings=json.readValue(work.settings(),ImportRequest.class);
         var existing=assets.findByTickerSymbolIgnoreCase(item.symbol());
         if(existing.isEmpty()) {
-            if(item.exchange()==null) {
-                var resolved=guard==null?market.refreshStockAssetMetadata(item.symbol()):guard.resolveListing(item.symbol());
-                if("UNKNOWN".equals(resolved.getExchange())) throw new UserInputException("Instrument metadata is unavailable. Try again later.");
-            } else {
-                var created=market.upsertStockAsset(item.symbol(),item.name(),item.exchange(),item.currency(),InstrumentType.valueOf(item.type()));
-                // Reviewed index snapshots are known listings; probing each one would drain provider budgets.
-                if(created!=null && created.getMarketDataVerifiedAt()==null && catalog.instrument(item.symbol())!=null) {
-                    created.setMarketDataVerifiedAt(java.time.Instant.now());
-                    assets.save(created);
-                }
+            var created=market.upsertStockAsset(item.symbol(),item.name(),item.exchange(),item.currency(),InstrumentType.valueOf(item.type()));
+            // Reviewed index snapshots are known listings; probing each one would drain provider budgets.
+            if(created!=null && created.getMarketDataVerifiedAt()==null && catalog.instrument(item.symbol())!=null) {
+                created.setMarketDataVerifiedAt(java.time.Instant.now());
+                assets.save(created);
             }
             assets.flush();
         }
@@ -156,9 +177,9 @@ public class WatchlistImportService {
         lists.attach(user,item.symbol(),List.of(work.listId()),null);
         if(settings.applySettings() && signalSettings.configured(work.listId())) monitoring.applyDefaults(user,work.listId(),assets.findByTickerSymbolIgnoreCase(item.symbol()).orElseThrow().getId());
         if(settings.selections()==null && settings.monitor() && !alreadyMonitored) {
-            List<AlertRuleService.AlertRuleChange> changes=new ArrayList<>();
+            List<AlertViews.AlertRuleChange> changes=new ArrayList<>();
             for(String interval:settings.intervals()) for(String family:settings.families()) for(TradeSignal direction:List.of(TradeSignal.BUY,TradeSignal.SELL))
-                changes.add(new AlertRuleService.AlertRuleChange(TimeInterval.valueOf(interval),direction,AlertPatternFamily.valueOf(family),true));
+                changes.add(new AlertViews.AlertRuleChange(TimeInterval.valueOf(interval),direction,AlertPatternFamily.valueOf(family),true));
             alerts.applyAlertChanges(user,item.symbol(),changes);
             changes.forEach(change->signalSettings.record(user,item.symbol(),List.of(work.listId()),change.patternFamily().name(),change.interval().name(),change.signal().name(),true));
         }

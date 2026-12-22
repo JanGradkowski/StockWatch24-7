@@ -60,7 +60,7 @@ class NamedWatchlistIntegrationTest {
         User u=new User();u.setEmail("watchlist-"+UUID.randomUUID()+"@example.test");u.setPasswordHash("test-not-used");
         u.setFirstName("Watchlist");u.setLastName("Test");u.setVerified(true);return users.saveAndFlush(u);
     }
-    private AlertRuleService.AlertRuleChange buy() { return new AlertRuleService.AlertRuleChange(TimeInterval.DAILY,TradeSignal.BUY,AlertPatternFamily.CANDLESTICK,true); }
+    private AlertViews.AlertRuleChange buy() { return new AlertViews.AlertRuleChange(TimeInterval.DAILY,TradeSignal.BUY,AlertPatternFamily.CANDLESTICK,true); }
 
     private WatchlistSignalSettingsService.Selection choice(String type,String interval,String direction,boolean watch,boolean email) {
         return new WatchlistSignalSettingsService.Selection(type,interval,direction,watch,email);
@@ -106,7 +106,7 @@ class NamedWatchlistIntegrationTest {
         long foreignEvent=db.queryForObject("insert into alert_events(alert_rule_id,signal_candle_timestamp,sent_at,pattern,trade_signal) values (?,1,current_timestamp,'BULLISH_ENGULFING','BUY') returning id",Long.class,foreignRule);
         // Legacy activity uses matching follows; captured technical history survives unfollowing.
         db.update("delete from watchlist_notification_origins where user_id=? and kind='CONGRESS'",owner.getId());
-        follows.apply(owner,asset.getTickerSymbol(),List.of(new AlertRuleService.AlertRuleChange(TimeInterval.DAILY,TradeSignal.BUY,AlertPatternFamily.CANDLESTICK,false)),List.of(),null);
+        follows.apply(owner,asset.getTickerSymbol(),List.of(new AlertViews.AlertRuleChange(TimeInterval.DAILY,TradeSignal.BUY,AlertPatternFamily.CANDLESTICK,false)),List.of(),null);
         assertThat(lists.members(owner,selected,0,"all","").items().getFirst().unreadSignalCount()).isEqualTo(63);
         mvc.perform(post("/api/notifications/read-all").param("watchlistId",String.valueOf(selected)).with(csrf())
                 .with(user(owner.getEmail())).sessionAttr(AccountSession.SECURITY_VERSION,owner.getSecurityVersion()))
@@ -319,7 +319,7 @@ class NamedWatchlistIntegrationTest {
                 .param("sort","ticker").param("direction","asc").param("page","1").param("state","unread")
                 .with(user(owner.getEmail())).sessionAttr(AccountSession.SECURITY_VERSION,owner.getSecurityVersion()))
                 .andExpect(status().isOk()).andReturn();
-        var archive=(AlertRuleService.SignalArchivePage)result.getModelAndView().getModel().get("archive");
+        var archive=(AlertViews.SignalArchivePage)result.getModelAndView().getModel().get("archive");
         assertThat(archive.totalSignals()).isEqualTo(51);
         assertThat(archive.signals()).hasSize(1);
         String html=result.getResponse().getContentAsString();
@@ -533,6 +533,14 @@ class NamedWatchlistIntegrationTest {
         lists.update(owner,a,"Renamed","",false);lists.delete(owner,b);
         assertThat(lists.notificationOrigins(owner).get("TECHNICAL:"+event)).contains("Original name","Other list (deleted)").doesNotContain("Renamed");
         assertThat(lists.notificationOrigins(other)).isEmpty();
+    }
+    @Test void anAccountHasALimitedNumberOfLists() {
+        db.update("insert into watchlists(user_id,name,description) select ?,'List '||n,'' from generate_series(1,?) n",owner.getId(),WatchlistService.MAX_LISTS-1);
+        long last=lists.create(owner,"Last one","");
+        assertThatThrownBy(()->lists.create(owner,"One too many","")).isInstanceOf(ConflictException.class).hasMessageContaining("at most 100 watchlists");
+        assertThat(lists.create(other,"Someone else's","")).isPositive();
+        lists.delete(owner,last);
+        assertThat(lists.create(owner,"Fits again","")).isPositive();
     }
     @Test void importPreviewDeduplicatesAndBackgroundRetryIsIdempotent() {
         long id=lists.create(owner,"Import test","");

@@ -13,6 +13,7 @@ import java.util.*;
 /** Named lists organize shared per-account monitoring; they never create scan jobs. */
 @Service
 public class WatchlistService {
+    static final int MAX_LISTS=100;
     private static final String UNREAD_EVENTS = """
             select e.id from alert_events e join alert_rules r on r.id=e.alert_rule_id
               where r.user_id=w.user_id and r.stock_asset_id=m.stock_asset_id and e.read_at is null and e.deleted_at is null and %s
@@ -110,6 +111,8 @@ public class WatchlistService {
     @Transactional
     public long create(User user, String name, String description) {
         lock(user);
+        if(db.queryForObject("select count(*) from watchlists where user_id=?",Long.class,user.getId())>=MAX_LISTS)
+            throw new ConflictException("You can have at most "+MAX_LISTS+" watchlists. Delete one first.");
         return db.queryForObject("insert into watchlists(user_id,name,description) values (?,?,?) returning id",Long.class,
                 user.getId(),validText(name,100,true),validText(description,500,false));
     }
@@ -149,6 +152,28 @@ public class WatchlistService {
             stopIfUnassigned(user,asset.getId());
             if(events!=null) events.publishEvent(new WatchlistSignalSettingsService.MembershipChanged(user,asset.getId(),List.of()));
         });
+    }
+
+    /**
+     * What {@link #attach} may have to ask a provider, done before the caller opens its transaction (see
+     * {@link TrackedInstrumentGuard#prepare}): the listing, and its market data when it will be {@code monitored} or
+     * a chosen list follows its new members' technical signals.
+     */
+    public void prepareListing(User user,String symbol,List<Long> ids,boolean monitored) {
+        if(guard==null) return;
+        List<Long> chosen=ids==null?List.of():ids;
+        if(chosen.stream().anyMatch(Objects::isNull)) throw new UserInputException("Choose valid watchlists.");
+        chosen.forEach(id->requireOwned(user,id));
+        guard.prepare(symbol,monitored || chosen.stream().anyMatch(this::followsTechnicalSignals));
+    }
+
+    /** Whether a stock that joins the list gets technical signals or outlooks from the list's settings. */
+    boolean followsTechnicalSignals(long id) {
+        return Boolean.TRUE.equals(db.queryForObject("""
+                select exists(select 1 from watchlists w join watchlist_signal_settings s on s.watchlist_id=w.id
+                    where w.id=? and w.settings_configured and s.watched and s.signal_type not in ('CONGRESS','INSIDER')
+                    and not exists(select 1 from watchlist_disallowed_signals d where d.watchlist_id=w.id and d.signal_type=s.signal_type))
+                """,Boolean.class,id));
     }
 
     /** Called inside the same transaction as Apply changes. Selected lists are additive. */
@@ -208,7 +233,7 @@ public class WatchlistService {
         Object[] params={id,search,"%"+search+"%","%"+search+"%",filter,filter,filter};
         long count=db.queryForObject("select count(*) "+where,Long.class,params);
         List<Object> paged=new ArrayList<>(Arrays.asList(params)); paged.add(offset);
-        var tracked=new HashMap<String,AlertRuleService.TrackedCompanyView>();
+        var tracked=new HashMap<String,AlertViews.TrackedCompanyView>();
         String order="a.ticker_symbol";
         if(("gain".equals(sort) || "loss".equals(sort)) && completion!=null) {
             // The latest two completed daily closes, the same ones the price column shows.
@@ -263,8 +288,8 @@ public class WatchlistService {
     }
     public record ListView(long id,String name,String description,boolean pinned,long instruments,long monitored,long unread,List<String> allowedTypes) {}
     /** A list member; {@code quote} is its latest completed daily close from stored candles, or null without two. */
-    public record MemberView(String symbol,String companyName,String exchange,String currency,String instrumentType,AlertRuleService.TrackedCompanyView monitoring,List<WatchlistSignalSettingsService.Selection> signals,long unreadSignalCount,HomeStocksService.Quote quote) {
-        public MemberView(String symbol,String companyName,String exchange,String currency,String instrumentType,AlertRuleService.TrackedCompanyView monitoring) {
+    public record MemberView(String symbol,String companyName,String exchange,String currency,String instrumentType,AlertViews.TrackedCompanyView monitoring,List<WatchlistSignalSettingsService.Selection> signals,long unreadSignalCount,HomeStocksService.Quote quote) {
+        public MemberView(String symbol,String companyName,String exchange,String currency,String instrumentType,AlertViews.TrackedCompanyView monitoring) {
             this(symbol,companyName,exchange,currency,instrumentType,monitoring,List.of(),0,null);
         }
     }

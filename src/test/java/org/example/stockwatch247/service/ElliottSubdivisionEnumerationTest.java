@@ -8,9 +8,9 @@ import static org.assertj.core.api.Assertions.assertThat;
 class ElliottSubdivisionEnumerationTest {
     @Test void incrementalPivotTrajectoriesMatchIndependentPrefixScans() throws Exception {
         var detector = new ElliottWaveDetectionService();
-        var compute = ElliottWaveDetectionService.class.getDeclaredMethod("computePivots", List.class, double.class);
+        var compute = ElliottPivotFinder.class.getDeclaredMethod("computePivots", List.class, double.class);
         compute.setAccessible(true);
-        var scoped = ElliottWaveDetectionService.class.getDeclaredMethod("withSubdivisionMemo", java.util.function.Supplier.class);
+        var scoped = ElliottSubdivisionSearch.class.getDeclaredMethod("withSubdivisionMemo", java.util.function.Supplier.class);
         scoped.setAccessible(true);
         var random = new Random(300930);
         var candles = new ArrayList<org.example.stockwatch247.model.EnrichedCandle>();
@@ -40,21 +40,21 @@ class ElliottSubdivisionEnumerationTest {
 
     @Test void parentEndpointPruningPreservesCompleteReferenceGeometry() throws Exception {
         var detector = new ElliottWaveDetectionService();
-        Class<?> pivot = Class.forName(ElliottWaveDetectionService.class.getName()+"$Pivot");
-        Class<?> type = Class.forName(ElliottWaveDetectionService.class.getName()+"$PivotType");
+        Class<?> pivot = Class.forName(ElliottWaveRules.class.getName()+"$Pivot");
+        Class<?> type = Class.forName(ElliottWaveRules.class.getName()+"$PivotType");
         var constructor = pivot.getDeclaredConstructor(int.class,type,double.class); constructor.setAccessible(true);
         Object low = Arrays.stream(type.getEnumConstants()).filter(v -> v.toString().equals("LOW")).findFirst().orElseThrow();
         Object high = Arrays.stream(type.getEnumConstants()).filter(v -> v.toString().equals("HIGH")).findFirst().orElseThrow();
-        var extension = ElliottWaveDetectionService.class.getDeclaredMethod("parentExtensionCanComplete",List.class,pivot);
+        var extension = ElliottDevelopingSearch.class.getDeclaredMethod("parentExtensionCanComplete",List.class,pivot);
         extension.setAccessible(true);
         var random = new Random(300926);
         double[] base = {100,120,110,145,130,160,140,150,130};
         int impulses=0, corrections=0;
         for (boolean bullish : new boolean[]{true,false}) {
             String direction = bullish ? "Bullish" : "Bearish";
-            var impulse = ElliottWaveDetectionService.class.getDeclaredMethod("is"+direction+"ImpulseComplete",
+            var impulse = ElliottWaveRules.class.getDeclaredMethod("is"+direction+"ImpulseComplete",
                     pivot,pivot,pivot,pivot,pivot,pivot); impulse.setAccessible(true);
-            var correction = ElliottWaveDetectionService.class.getDeclaredMethod("is"+direction+"CorrectionComplete",List.class);
+            var correction = ElliottWaveRules.class.getDeclaredMethod("is"+direction+"CorrectionComplete",List.class);
             correction.setAccessible(true);
             for(int sample=0;sample<2000;sample++) {
                 var sequence=new ArrayList<Object>();
@@ -78,16 +78,16 @@ class ElliottSubdivisionEnumerationTest {
 
     @Test void earlyContainmentPruningMatchesExhaustiveEnumeration() throws Exception {
         var detector = new ElliottWaveDetectionService();
-        Class<?> pivot = Class.forName(ElliottWaveDetectionService.class.getName()+"$Pivot");
-        Class<?> type = Class.forName(ElliottWaveDetectionService.class.getName()+"$PivotType");
+        Class<?> pivot = Class.forName(ElliottWaveRules.class.getName()+"$Pivot");
+        Class<?> type = Class.forName(ElliottWaveRules.class.getName()+"$PivotType");
         var constructor = pivot.getDeclaredConstructor(int.class,type,double.class); constructor.setAccessible(true);
         Object low = Arrays.stream(type.getEnumConstants()).filter(v -> v.toString().equals("LOW")).findFirst().orElseThrow();
         Object high = Arrays.stream(type.getEnumConstants()).filter(v -> v.toString().equals("HIGH")).findFirst().orElseThrow();
-        var select = ElliottWaveDetectionService.class.getDeclaredMethod("selectDegreePivots",List.class,Array.newInstance(type,0).getClass(),pivot,pivot,int.class); select.setAccessible(true);
-        var coherent = ElliottWaveDetectionService.class.getDeclaredMethod("isScaleCoherentGrouping",List.class,List.class); coherent.setAccessible(true);
-        var motiveSelect = ElliottWaveDetectionService.class.getDeclaredMethod("selectDegreePivots",List.class,Array.newInstance(type,0).getClass(),pivot,pivot,int.class,boolean.class,boolean.class); motiveSelect.setAccessible(true);
-        var standard = ElliottWaveDetectionService.class.getDeclaredMethod("passesFractalMotiveHardRules",List.class,boolean.class); standard.setAccessible(true);
-        var diagonal = ElliottWaveDetectionService.class.getDeclaredMethod("isDiagonalSubdivision",List.class,boolean.class); diagonal.setAccessible(true);
+        var select = ElliottSubdivisionCandidates.class.getDeclaredMethod("selectDegreePivots",List.class,Array.newInstance(type,0).getClass(),pivot,pivot,int.class); select.setAccessible(true);
+        var coherent = ElliottSubdivisionCandidates.class.getDeclaredMethod("isScaleCoherentGrouping",List.class,List.class); coherent.setAccessible(true);
+        var motiveSelect = ElliottSubdivisionCandidates.class.getDeclaredMethod("selectDegreePivots",List.class,Array.newInstance(type,0).getClass(),pivot,pivot,int.class,boolean.class,boolean.class); motiveSelect.setAccessible(true);
+        var standard = ElliottSubdivisionCandidates.class.getDeclaredMethod("passesFractalMotiveHardRules",List.class,boolean.class); standard.setAccessible(true);
+        var diagonal = ElliottSubdivisionCandidates.class.getDeclaredMethod("isDiagonalSubdivision",List.class,boolean.class); diagonal.setAccessible(true);
         var random = new Random(240926);
         for (int sample=0;sample<200;sample++) for (int size : new int[]{2,4}) {
             boolean rising = sample % 2 == 0;

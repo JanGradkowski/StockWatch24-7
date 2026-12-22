@@ -38,6 +38,31 @@ class RateLimitFilterTest {
     }
 
     @Test
+    void everyWriteHasALimitAndReadsWithoutOneStayFree() throws Exception {
+        RequestRateLimiter limiter = mock(RequestRateLimiter.class);
+        RateLimitFilter filter = new RateLimitFilter(limiter);
+        assertThat(acceptedOf(filter, "POST", "/api/virtual-trades/AAPL", 40)).isEqualTo(30);
+        assertThat(acceptedOf(filter, "DELETE", "/api/watchlists/4/members/AAPL", 70)).isEqualTo(60);
+        assertThat(acceptedOf(filter, "PUT", "/api/chart-state/drawings/d1", 610)).isEqualTo(600);
+        assertThat(acceptedOf(filter, "PATCH", "/api/chart-alerts/7", 130)).isEqualTo(120);
+        assertThat(acceptedOf(filter, "GET", "/api/watchlists", 300)).isEqualTo(300);
+        assertThat(acceptedOf(filter, "GET", "/api/virtual-trades", 300)).isEqualTo(300);
+    }
+
+    private static int acceptedOf(RateLimitFilter filter, String method, String path, int requests) throws Exception {
+        int accepted = 0;
+        for (int index = 0; index < requests; index++) {
+            MockHttpServletRequest request = new MockHttpServletRequest(method, path);
+            request.setRemoteAddr("203.0.113.20");
+            MockHttpServletResponse response = new MockHttpServletResponse();
+            filter.doFilter(request, response, new MockFilterChain());
+            if (response.getStatus() == 200) accepted++;
+            else assertThat(response.getStatus()).isEqualTo(429);
+        }
+        return accepted;
+    }
+
+    @Test
     void floodFromOtherAddressesCannotLockOutABrowserThatSignedInBefore() throws Exception {
         RequestRateLimiter limiter = mock(RequestRateLimiter.class);
         when(limiter.tryAcquire(org.mockito.ArgumentMatchers.anyString(),

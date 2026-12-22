@@ -4,7 +4,9 @@ import org.example.stockwatch247.model.User;
 import org.example.stockwatch247.security.SecurityInputValidator;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionTemplate;
 
 import java.util.*;
 import static org.example.stockwatch247.service.WatchlistSignalSettingsService.*;
@@ -17,9 +19,12 @@ public class WatchlistBulkService {
     private final WatchlistMonitoringService monitoring;
     private final WatchlistAllowedSignals permissions;
     private final JdbcTemplate db;
+    private final TransactionTemplate transactions;
 
     public WatchlistBulkService(WatchlistService lists, WatchlistSignalSettingsService settings,
-            WatchlistMonitoringService monitoring, WatchlistAllowedSignals permissions, JdbcTemplate db) {
+            WatchlistMonitoringService monitoring, WatchlistAllowedSignals permissions, JdbcTemplate db,
+            PlatformTransactionManager transactionManager) {
+        this.transactions = new TransactionTemplate(transactionManager);
         this.lists = lists; this.settings = settings; this.monitoring = monitoring;
         this.permissions = permissions; this.db = db;
     }
@@ -54,11 +59,20 @@ public class WatchlistBulkService {
         return new View(selections, mixed, permissions.allowed(id), members.size() - equities);
     }
 
-    @Transactional
     public void apply(User user, long id, List<String> symbols, List<Selection> changes) {
+        validate(changes);
+        if (changes.stream().anyMatch(value -> value.watch() && !activity(value.type()))) {
+            // Members never followed before are checked for market data first: one provider request each.
+            var members = members(user, id, symbols);
+            changes.stream().filter(Selection::watch).forEach(value -> permissions.requireAllowed(id, value.type()));
+            members.keySet().forEach(symbol -> lists.prepareListing(user, symbol, List.of(), true));
+        }
+        transactions.executeWithoutResult(status -> store(user, id, symbols, changes));
+    }
+
+    private void store(User user, long id, List<String> symbols, List<Selection> changes) {
         lists.lock(user);
         var members = members(user, id, symbols);
-        validate(changes);
         changes.stream().filter(Selection::watch).forEach(value -> permissions.requireAllowed(id, value.type()));
         for (Member member : members.values()) {
             for (Selection value : changes) {

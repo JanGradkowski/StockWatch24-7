@@ -142,7 +142,7 @@ public class InsiderActivityService {
 
         if (following && needsBaseline && subscription != null) {
             try {
-                refreshAsset(asset, false);
+                refreshAsset(asset);
                 subscription.setBaselineCompletedAt(Instant.now());
                 subscription.setUpdatedAt(Instant.now());
                 subscriptionRepository.save(subscription);
@@ -165,7 +165,7 @@ public class InsiderActivityService {
                 refreshStateRepository.findById(asset.getId()).orElse(null);
         RefreshStatus refreshStatus;
         try {
-            refreshAsset(asset, true);
+            refreshAsset(asset);
             refreshStatus = RefreshStatus.REFRESHED;
         } catch (RuntimeException exception) {
             if (stateBefore == null || stateBefore.getLastSuccessAt() == null) {
@@ -225,7 +225,7 @@ public class InsiderActivityService {
         for (StockAsset asset : assets.values()) {
             try {
                 marketDataService.syncCandles(asset.getTickerSymbol(), "1d", null);
-                refreshAsset(asset, true);
+                refreshAsset(asset);
                 successfulChecks++;
             } catch (RuntimeException exception) {
                 failedChecks++;
@@ -257,7 +257,7 @@ public class InsiderActivityService {
             log.warn("Insider activity price refresh unavailable for {}; continuing disclosure check: {}",
                     asset.getTickerSymbol(), priceRefresh.failureMessage());
         }
-        refreshAsset(asset, true);
+        refreshAsset(asset);
         log.info("Insider activity check completed for {}.", asset.getTickerSymbol());
         return true;
     }
@@ -324,12 +324,17 @@ public class InsiderActivityService {
         return deliveryRepository.markAllUnreadForUser(user, Instant.now());
     }
 
-    private void refreshAsset(StockAsset asset, boolean notifyFollowers) {
+    /**
+     * Stores what the provider reports and tells the stock's followers about it, whoever caused the check: someone
+     * starting to follow the stock must not use up the filings the others are waiting for. Their own follow has no
+     * baseline yet, so they are not told about what was already there.
+     */
+    private void refreshAsset(StockAsset asset) {
         synchronized (assetLocks[Math.floorMod(asset.getId().hashCode(), assetLocks.length)]) {
             updateRefreshAttempt(asset.getId(), null);
             try {
                 LocalDate earliest = todayUtc().minusDays(historyDays - 1L);
-                List<InsiderTrade> inserted = new ArrayList<>();
+                List<InsiderTrade> reported = new ArrayList<>();
                 for (ProviderTrade providerTrade : provider.fetchTickerTrades(asset.getTickerSymbol())) {
                     if (!asset.getTickerSymbol().equalsIgnoreCase(providerTrade.ticker())
                             || providerTrade.transactionDate().isBefore(earliest)
@@ -337,15 +342,10 @@ public class InsiderActivityService {
                         continue;
                     }
                     org.example.stockwatch247.service.JobLeaseGuard.requireOwnership();
-                    StoredTrade stored = storeTrade(asset, providerTrade);
-                    if (stored.inserted()) {
-                        inserted.add(stored.trade());
-                    }
+                    reported.add(storeTrade(asset, providerTrade));
                 }
                 updateRefreshSuccess(asset.getId());
-                if (notifyFollowers) {
-                    inserted.forEach(trade -> createFollowerDeliveries(asset, trade));
-                }
+                createFollowerDeliveries(asset, reported);
                 completePendingBaselines(asset);
             } catch (RuntimeException exception) {
                 updateRefreshAttempt(asset.getId(), exception.getClass().getSimpleName());
@@ -354,14 +354,13 @@ public class InsiderActivityService {
         }
     }
 
-    private StoredTrade storeTrade(StockAsset asset, ProviderTrade source) {
+    private InsiderTrade storeTrade(StockAsset asset, ProviderTrade source) {
         String fingerprint = fingerprint(source);
         InsiderTrade trade = tradeRepository
                 .findByProviderAndProviderFingerprint(provider.providerName(), fingerprint)
                 .orElse(null);
-        boolean inserted = trade == null;
         Instant now = Instant.now();
-        if (inserted) {
+        if (trade == null) {
             trade = new InsiderTrade();
             trade.setStockAsset(asset);
             trade.setProvider(provider.providerName());
@@ -382,19 +381,34 @@ public class InsiderActivityService {
         trade.setSourceUrl(source.sourceUrl());
         trade.setLastSeenAt(now);
         try {
-            return new StoredTrade(tradeRepository.save(trade), inserted);
+            return tradeRepository.save(trade);
         } catch (DataIntegrityViolationException race) {
             return tradeRepository
                     .findByProviderAndProviderFingerprint(provider.providerName(), fingerprint)
-                    .map(existing -> new StoredTrade(existing, false))
                     .orElseThrow(() -> race);
         }
     }
 
-    private void createFollowerDeliveries(StockAsset asset, InsiderTrade trade) {
-        for (InsiderTradeSubscription subscription
-                : subscriptionRepository.findByStockAssetAndActiveTrue(asset)) {
+    /** How long after it was first seen a filing is still announced, when the check that found it could not do it. */
+    private static final java.time.Duration ANNOUNCE_WITHIN = java.time.Duration.ofDays(7);
+
+    /**
+     * Announces each filing first seen after a follower's baseline, once per follower. Going by when it was first seen,
+     * not by whether this check stored it, also covers a check that stopped between storing and announcing.
+     */
+    private void createFollowerDeliveries(StockAsset asset, List<InsiderTrade> reported) {
+        Instant oldest = Instant.now().minus(ANNOUNCE_WITHIN);
+        List<InsiderTrade> recent = reported.stream()
+                .filter(trade -> trade.getFirstSeenAt() != null && !trade.getFirstSeenAt().isBefore(oldest)).toList();
+        if (recent.isEmpty()) return;
+        List<InsiderTradeSubscription> followers = subscriptionRepository.findByStockAssetAndActiveTrue(asset);
+        for (InsiderTrade trade : recent) announce(trade, followers);
+    }
+
+    private void announce(InsiderTrade trade, List<InsiderTradeSubscription> followers) {
+        for (InsiderTradeSubscription subscription : followers) {
             if (subscription.getBaselineCompletedAt() == null
+                    || trade.getFirstSeenAt().isBefore(subscription.getBaselineCompletedAt())
                     || deliveryRepository.existsBySubscriptionAndTrade(subscription, trade)) {
                 continue;
             }
@@ -666,9 +680,6 @@ public class InsiderActivityService {
 
     private LocalDate todayUtc() {
         return LocalDate.now(ZoneOffset.UTC);
-    }
-
-    private record StoredTrade(InsiderTrade trade, boolean inserted) {
     }
 
     private record ReturnSnapshot(BigDecimal returnPercent, BigDecimal latestClose, LocalDate asOf) {

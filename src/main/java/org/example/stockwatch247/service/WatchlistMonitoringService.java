@@ -53,7 +53,7 @@ public class WatchlistMonitoringService {
         settings.active(user,assetId).forEach(value -> active.put(value.key(),value));
         settings.requested(user,assetId).forEach(value -> requested.put(value.key(),value));
         Set<String> keys=new HashSet<>(active.keySet()); keys.addAll(requested.keySet());
-        List<AlertRuleService.AlertRuleChange> patterns=new ArrayList<>();
+        List<AlertViews.AlertRuleChange> patterns=new ArrayList<>();
         for(String key:keys) {
             boolean enabled=requested.containsKey(key);
             if(active.containsKey(key)==enabled) continue;
@@ -62,7 +62,7 @@ public class WatchlistMonitoringService {
                 case "OUTLOOK" -> outlooks.setSubscription(user,asset.getTickerSymbol(),TimeInterval.valueOf(value.interval()),enabled);
                 case "CONGRESS" -> congress.setFollowing(user,asset.getTickerSymbol(),enabled);
                 case "INSIDER" -> insiders.setFollowing(user,asset.getTickerSymbol(),enabled);
-                default -> patterns.add(new AlertRuleService.AlertRuleChange(TimeInterval.valueOf(value.interval()),
+                default -> patterns.add(new AlertViews.AlertRuleChange(TimeInterval.valueOf(value.interval()),
                         TradeSignal.valueOf(value.direction()),AlertPatternFamily.valueOf(value.type()),enabled));
             }
         }

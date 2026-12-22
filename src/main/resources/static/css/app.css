@@ -341,7 +341,7 @@ html:root[data-theme] body.ui-refresh .app-navigation .app-sidebar.nav-fit-icons
     :root[data-theme].stock-workspace-side-by-side .ui-refresh .stock-workspace-tab[data-stock-workspace-tab="general"] { display: none; }
 }
 
-/* The side panel is about 440px wide, so its sections use their narrow-screen layouts (style.css applies those
+/* The side panel is about 440px wide, so its sections use their narrow-screen layouts (css/style applies those
    by screen width below 768px and 1024px; here they follow the panel instead). */
 @media (min-width: 1360px) {
     :root[data-theme].stock-workspace-side-by-side .ui-refresh .stock-page .alert-sections-layout { grid-template-columns: minmax(0, 1fr); }

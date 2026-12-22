@@ -131,7 +131,7 @@
 .ca-menu-choice:hover { background: var(--surface-raised); }
 
 /* Dialogs: one flat surface, a header with a close button, actions at the bottom right. */
-/* style.css resets every margin to 0, which pins a modal dialog to the top-left corner: margin: auto centres it again. */
+/* css/style resets every margin to 0, which pins a modal dialog to the top-left corner: margin: auto centres it again. */
 .ca-dialog { width: min(440px, calc(100vw - 32px)); max-height: min(860px, calc(100dvh - 48px)); margin: auto; padding: 0; }
 .ca-dialog > h2, .ca-dialog-head h2 { margin: 0; font-size: var(--fs-lg); font-weight: 700; }
 .ca-dialog.ca-confirm { padding: var(--space-6); }

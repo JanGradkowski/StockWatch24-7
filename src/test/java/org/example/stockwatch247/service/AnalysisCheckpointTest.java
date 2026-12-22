@@ -31,9 +31,9 @@ class AnalysisCheckpointTest {
 
     @Test void compactGrammarOptionsKeepTheSameBestGeometryAndEvidenceForEveryLabel() throws Exception {
         var detector=new ElliottWaveDetectionService();
-        var compact=ElliottWaveDetectionService.class.getDeclaredMethod("findStrictSubdivisions",List.class,String.class,double.class,double.class,boolean.class);
+        var compact=ElliottSubdivisionSearch.class.getDeclaredMethod("findStrictSubdivisions",List.class,String.class,double.class,double.class,boolean.class);
         compact.setAccessible(true);
-        var best=ElliottWaveDetectionService.class.getDeclaredMethod("findStrictSubdivisions",List.class,String.class,double.class,double.class,boolean.class,String.class);
+        var best=ElliottSubdivisionSearch.class.getDeclaredMethod("findStrictSubdivisions",List.class,String.class,double.class,double.class,boolean.class,String.class);
         best.setAccessible(true);
         var fixtures=new ElliottWaveDetectionServiceTest();
         int nonempty=0;

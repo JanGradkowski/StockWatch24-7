@@ -17,6 +17,7 @@ import java.util.List;
 @Component
 public class VirtualTradePlanExits {
     private static final Logger log = LoggerFactory.getLogger(VirtualTradePlanExits.class);
+    private static final int PAGE = 500;
     private final JdbcTemplate jdbc;
     private final VirtualTradeService trades;
     private final boolean enabled;
@@ -32,19 +33,24 @@ public class VirtualTradePlanExits {
             initialDelayString = "${virtual-trades.plan-exits.initial-delay-ms:120000}")
     public int closeReachedPlans() {
         if (!enabled) return 0;
-        List<Long> open = jdbc.queryForList("""
-                select id from virtual_trades
-                where status = 'TRACKING' and deleted_at is null and (stop_price is not null or target_price is not null)
-                order by id limit 500
-                """, Long.class);
         int closed = 0;
-        for (Long id : open) {
-            try {
-                if (trades.closeAtPlanLevel(id)) closed++;
-            } catch (RuntimeException failure) {
-                log.warn("Demo trade {} plan check deferred: {}", id, failure.getClass().getSimpleName());
+        long after = 0;
+        List<Long> open;
+        do {
+            open = jdbc.queryForList("""
+                    select id from virtual_trades
+                    where id > ? and status = 'TRACKING' and deleted_at is null and (stop_price is not null or target_price is not null)
+                    order by id limit ?
+                    """, Long.class, after, PAGE);
+            for (Long id : open) {
+                after = id;
+                try {
+                    if (trades.closeAtPlanLevel(id)) closed++;
+                } catch (RuntimeException failure) {
+                    log.warn("Demo trade {} plan check deferred: {}", id, failure.getClass().getSimpleName());
+                }
             }
-        }
+        } while (open.size() == PAGE);
         if (closed > 0) log.info("Closed {} demo trades at their stop or target", closed);
         return closed;
     }

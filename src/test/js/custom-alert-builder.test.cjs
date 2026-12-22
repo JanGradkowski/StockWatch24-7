@@ -538,11 +538,11 @@ const SCREEN_RULE = { version: 1, match: 'ALL', groups: [{ id: 'g1', match: 'ALL
   subject: { kind: 'PRICE', field: 'CLOSE' }, operator: 'ABOVE', compare: { kind: 'VALUE', value: 105 } }] }] };
 const RUN_ID = '6f0c2b8e-1d2a-4c3b-9e8f-0a1b2c3d4e5f';
 
-async function screenBuilder({ search = '?from=screen', draft = null, alertId = null } = {}) {
-  const top = '<div data-ca-draft hidden><p data-ca-draft-text></p><button type="button" data-ca-draft-restore>Restore</button>'
+async function screenBuilder({ search = '?from=screen', draft = null, alertId = null, draftAccount = 5, blank = false } = {}) {
+  const top = '<span id="accountThemeSync" data-account="5" hidden></span><div data-ca-draft hidden><p data-ca-draft-text></p><button type="button" data-ca-draft-restore>Restore</button>'
     + '<button type="button" data-ca-draft-discard>Discard</button></div>'
     + '<div data-ca-screen-note hidden><p>The rule comes from your screen.</p><a href="/screener" data-ca-screen-back>Back to the screen</a></div>';
-  const start = alertId ? ` data-alert-id="${alertId}"` : ' data-start-watchlist="7"';
+  const start = alertId ? ` data-alert-id="${alertId}"` : blank ? '' : ' data-start-watchlist="7"';
   const dom = new JSDOM(PAGE.replace(' data-start-template="TEMPLATE"', start).replace('<form', `${top}<form`),
     { runScripts: 'outside-only', url: `https://stockwatch.test/custom-alerts/${alertId ? `${alertId}/edit` : 'new'}${search}` });
   const window = dom.window;
@@ -550,7 +550,7 @@ async function screenBuilder({ search = '?from=screen', draft = null, alertId = 
   window.Element.prototype.scrollIntoView = () => {};
   if (draft) window.sessionStorage.setItem('stockwatch.screen.draft', JSON.stringify(draft));
   // A rule left by a tab that closed without saving: a blank builder would offer it.
-  window.localStorage.setItem('stockwatch.customAlertDraft', JSON.stringify({ savedAt: Date.now(),
+  window.localStorage.setItem(`stockwatch.customAlertDraft.${draftAccount}`, JSON.stringify({ savedAt: Date.now(),
     alert: { name: 'Left behind', definition: SCREEN_RULE }, testSymbol: '' }));
   const announced = [];
   window.document.addEventListener('stockwatch:assistant-draft-applied', () => announced.push('assistant'));
@@ -610,7 +610,7 @@ const ALL_TIME_TOP = { version: 1, match: 'ALL', groups: [{ id: 'g1', match: 'AL
 async function ruleOnlyBuilder({ search = '?for=screen&from=screen', draft = null, forScreen = true } = {}) {
   const footer = '<p data-ca-footer-summary></p>' + (forScreen ? '<button type="button" data-ca-screen-run>Screen with this rule</button>' : '');
   const find = forScreen ? '' : '<p><a href="/screener?from=builder" target="_blank" rel="noopener" data-ca-find-stocks>Find stocks that match now</a></p>';
-  const top = '<div data-ca-draft hidden><p data-ca-draft-text></p><button type="button" data-ca-draft-restore>Restore</button>'
+  const top = '<span id="accountThemeSync" data-account="5" hidden></span><div data-ca-draft hidden><p data-ca-draft-text></p><button type="button" data-ca-draft-restore>Restore</button>'
     + '<button type="button" data-ca-draft-discard>Discard</button></div>'
     + '<div data-ca-screen-note hidden><p>The rule comes from your screen.</p><a href="/screener" data-ca-screen-back>Back to the screen</a></div>';
   const page = PAGE.replace(' data-start-template="TEMPLATE"', forScreen ? ' data-for-screen="on"' : '')
@@ -622,7 +622,7 @@ async function ruleOnlyBuilder({ search = '?for=screen&from=screen', draft = nul
   window.CSS = { escape: value => String(value).replace(/["\\]/g, '\\$&') };
   window.Element.prototype.scrollIntoView = () => {};
   if (draft) window.sessionStorage.setItem('stockwatch.screen.draft', JSON.stringify(draft));
-  window.localStorage.setItem('stockwatch.customAlertDraft', JSON.stringify({ savedAt: Date.now(),
+  window.localStorage.setItem('stockwatch.customAlertDraft.5', JSON.stringify({ savedAt: Date.now(),
     alert: { name: 'Left behind', definition: SCREEN_RULE }, testSymbol: '' }));
   const requests = [];
   window.fetch = async (url, options = {}) => {
@@ -669,7 +669,7 @@ test('for a screen, the builder edits the rule only and hands it back to the scr
   assert.equal(rule.name, 'Oversold bounce');
   assert.deepEqual(rule.definition.groups[0].conditions.map(condition => condition.operator), ['ABOVE']);
   assert.ok(Date.now() - rule.savedAt < 5_000);
-  assert.equal(page.window.localStorage.getItem('stockwatch.customAlertDraft') !== null, true, 'the other tab\'s alert draft is left alone');
+  assert.equal(page.window.localStorage.getItem('stockwatch.customAlertDraft.5') !== null, true, 'the other tab\'s alert draft is left alone');
   page.dom.window.close();
 
   // With outlooks prepared the outlook is offered; an all-time top can't be screened and says so.
@@ -711,4 +711,15 @@ test('"Find stocks that match now" leaves an alert\'s rule for the screener tab 
   assert.equal(blocked.defaultPrevented, true);
   assert.match(top.status(), /Screens can't use all-time highs and lows/);
   top.dom.window.close();
+});
+
+test('a blank builder offers the unsaved rule of the account signed in, and nobody else\'s', async () => {
+  const own = await screenBuilder({ search: '', blank: true });
+  assert.equal(own.banner().hidden, false);
+  assert.match(own.banner().textContent, /Left behind/);
+  own.dom.window.close();
+
+  const other = await screenBuilder({ search: '', blank: true, draftAccount: 6 });
+  assert.equal(other.banner().hidden, true);
+  other.dom.window.close();
 });

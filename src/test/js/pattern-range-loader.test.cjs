@@ -5,7 +5,7 @@ const PatternRangeLoader = require('../../main/resources/static/js/pattern-range
 test('visible range follows candle dates even when long overlays shift logical indexes', () => {
   const fs = require('node:fs');
   const vm = require('node:vm');
-  const source = fs.readFileSync('src/main/resources/static/js/stock-workspace.js', 'utf8');
+  const source = require('./stock-scripts.cjs').text;
   const candles = Array.from({length: 200}, (_, index) => {
     const timestamp = 1700000000 + index * 86400;
     return {timestamp, time: new Date(timestamp * 1000).toISOString().slice(0, 10)};

@@ -83,11 +83,11 @@ class SamePointSignalsIntegrationTest {
         assertThat(all.ids()).containsExactlyInAnyOrder(alternate.getId(), shark.getId(), correction.getId());
         var page = archives.getSignalArchive(user, "date", "desc", 0, new SignalArchiveFilter("all", ""));
         var koRow = page.signals().stream().filter(entry -> entry.signal().id().equals(alternate.getId())).findFirst().orElseThrow();
-        assertThat(koRow.samePoint()).extracting(AlertRuleService.LatestSignalView::id).containsExactly(abcd.getId());
+        assertThat(koRow.samePoint()).extracting(AlertViews.LatestSignalView::id).containsExactly(abcd.getId());
         assertThat(page.signals().stream().filter(entry -> entry.signal().id().equals(shark.getId())).findFirst().orElseThrow()
                 .samePoint()).isEmpty();
         assertThat(archives.getSamePointSignals(user, correction.getId()))
-                .extracting(AlertRuleService.LatestSignalView::id).containsExactly(waveTwo.getId());
+                .extracting(AlertViews.LatestSignalView::id).containsExactly(waveTwo.getId());
 
         // Each tab shows a point when one of its signals fits, led by that one.
         assertThat(query.page(user.getId(), null, "date", false, 0, 50, new SignalArchiveFilter("active", "")).ids())

@@ -62,6 +62,15 @@ public class VirtualTradeService {
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     void setAlertEvents(org.example.stockwatch247.repository.AlertEventRepository alertEvents) { this.alertEvents = alertEvents; }
 
+    /** Opening and closing ask providers for a price and an outlook, so their transactions start only afterwards. */
+    private org.springframework.transaction.support.TransactionOperations transactions =
+            org.springframework.transaction.support.TransactionOperations.withoutTransaction();
+
+    @org.springframework.beans.factory.annotation.Autowired
+    void setTransactionManager(org.springframework.transaction.PlatformTransactionManager manager) {
+        this.transactions = new org.springframework.transaction.support.TransactionTemplate(manager);
+    }
+
     public VirtualTradeService(VirtualTradeRepository tradeRepository,
                                StockAssetRepository stockAssetRepository,
                                CandleRepository candleRepository,
@@ -76,13 +85,10 @@ public class VirtualTradeService {
         this.objectMapper = objectMapper;
     }
 
-    @Transactional
     public TradeView create(User user, String symbol, CreateCommand command) {
         String requestId = requireRequestId(command.clientRequestId());
-        var duplicate = tradeRepository.findByUserAndClientRequestId(user, requestId);
-        if (duplicate.isPresent()) {
-            return toTradeView(duplicate.get(), cachedQuote(duplicate.get().getStockAsset().getTickerSymbol()));
-        }
+        TradeView repeated = transactions.execute(status -> alreadyCreated(user, requestId));
+        if (repeated != null) return repeated;
         VirtualTradeSide side = requireSide(command.side());
         Interval interval = Interval.parse(command.interval());
         StockAsset asset = stockAssetRepository.findByTickerSymbolIgnoreCase(symbol)
@@ -94,6 +100,20 @@ public class VirtualTradeService {
         if (!outlook.available() || outlook.candleTimestamp() == null) {
             throw new ConflictException("Completed technical data is not available for this demo trade.");
         }
+        return transactions.execute(status -> {
+            // The same request may have been stored while the price was fetched.
+            TradeView stored = alreadyCreated(user, requestId);
+            return stored != null ? stored : store(user, asset, side, interval, command, requestId, quote, outlook);
+        });
+    }
+
+    private TradeView alreadyCreated(User user, String requestId) {
+        return tradeRepository.findByUserAndClientRequestId(user, requestId)
+                .map(trade -> toTradeView(trade, cachedQuote(trade.getStockAsset().getTickerSymbol()))).orElse(null);
+    }
+
+    private TradeView store(User user, StockAsset asset, VirtualTradeSide side, Interval interval, CreateCommand command,
+                            String requestId, Quote quote, TechnicalOutlookService.OutlookView outlook) {
         BigDecimal quantity = optionalPositive(command.quantity(), "Quantity");
         BigDecimal notional = optionalPositive(command.notionalValue(), "Virtual investment");
         if (quantity != null && notional != null) {
@@ -135,15 +155,23 @@ public class VirtualTradeService {
         return toTradeView(tradeRepository.saveAndFlush(trade), quote);
     }
 
-    @Transactional
     public TradeView close(User user, Long tradeId) {
+        VirtualTrade open = owned(user, tradeId);
+        if (open.getStatus() == VirtualTradeStatus.CLOSED) {
+            return toTradeView(open, exitQuote(open));
+        }
+        Quote quote = liveQuote(open.getStockAsset().getTickerSymbol());
+        TechnicalOutlookService.OutlookView outlook = outlookService.getOutlook(
+                user, open.getStockAsset().getTickerSymbol(), interval(open.getAnalysisInterval()));
+        return transactions.execute(status -> close(user, tradeId, quote, outlook));
+    }
+
+    private TradeView close(User user, Long tradeId, Quote quote, TechnicalOutlookService.OutlookView outlook) {
         VirtualTrade trade = ownedForUpdate(user, tradeId);
         if (trade.getStatus() == VirtualTradeStatus.CLOSED) {
+            // Its stop or target was reached while the price was fetched.
             return toTradeView(trade, exitQuote(trade));
         }
-        Quote quote = liveQuote(trade.getStockAsset().getTickerSymbol());
-        TechnicalOutlookService.OutlookView outlook = outlookService.getOutlook(
-                user, trade.getStockAsset().getTickerSymbol(), interval(trade.getAnalysisInterval()));
         Instant now = Instant.now();
         trade.setStatus(VirtualTradeStatus.CLOSED);
         trade.setExitReason("MANUAL");
@@ -379,6 +407,7 @@ public class VirtualTradeService {
         for (Candle candle : candles) {
             PlanExit exit = planExit(trade.getSide(), trade.getStopPrice(), trade.getTargetPrice(), candle);
             if (exit == null) continue;
+            if (!onDailyPriceBasis(trade.getStockAsset().getTickerSymbol(), apiInterval, candle)) return false;
             Instant now = clock.instant();
             trade.setStatus(VirtualTradeStatus.CLOSED);
             trade.setExitReason(exit.reason());
@@ -398,6 +427,26 @@ public class VirtualTradeService {
         }
         return false;
     }
+
+    /**
+     * After a split a trade moves to the new prices with the daily candles, while the weekly and monthly candles are
+     * rescaled by their own refresh, before or after. A longer candle that closed far from its last day is still on the
+     * other price basis: it says nothing about the trade's levels, and the next check looks again.
+     */
+    private boolean onDailyPriceBasis(String symbol, String apiInterval, Candle candle) {
+        if ("1d".equals(apiInterval) || candle.getClosePrice() == null) return true;
+        LocalDate start = LocalDate.ofInstant(Instant.ofEpochSecond(candle.getTimestamp()), ZoneOffset.UTC);
+        LocalDate end = "1mo".equals(apiInterval) ? start.plusMonths(1) : start.plusWeeks(1);
+        List<Candle> days = candleRepository.findBySymbolAndTimeIntervalAndTimestampGreaterThanAndTimestampLessThanOrderByTimestampAsc(
+                symbol, "1d", candle.getTimestamp() - 1, end.atStartOfDay(ZoneOffset.UTC).toEpochSecond(),
+                org.springframework.data.domain.PageRequest.of(0, 31));
+        if (days == null || days.isEmpty() || days.getLast().getClosePrice() == null) return true;
+        double ratio = candle.getClosePrice() / days.getLast().getClosePrice();
+        return ratio > 1 - PRICE_BASIS_TOLERANCE && ratio < 1 + PRICE_BASIS_TOLERANCE;
+    }
+
+    /** The smallest split ratio recognised is 5:4; a missing last day of the period moves the close by far less. */
+    private static final double PRICE_BASIS_TOLERANCE = 0.15;
 
     /** Entry prices taken while the market was shut: the close of the session before the trade. */
     static final java.util.Set<String> CLOSED_MARKET_SOURCES =

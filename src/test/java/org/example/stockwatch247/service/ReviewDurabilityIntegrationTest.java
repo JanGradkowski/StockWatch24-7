@@ -344,6 +344,54 @@ class ReviewDurabilityIntegrationTest {
         }
     }
 
+    @Test void anUnreadableHeldEmailBlocksNeitherItsOwnersSummaryNorAnyoneElses() {
+        @SuppressWarnings("unchecked") ObjectProvider<JavaMailSender> provider = mock(ObjectProvider.class);
+        when(provider.getIfAvailable()).thenReturn(mock(JavaMailSender.class));
+        var outbox = new EmailOutboxService(jdbc, crypto, mapper, provider, manager);
+        String tag = UUID.randomUUID().toString();
+        List<Long> accounts = new java.util.ArrayList<>();
+        try {
+            for (int index = 0; index < 2; index++) {
+                accounts.add(jdbc.queryForObject("insert into users(email,password_hash,first_name,last_name,alert_email_digest) values (?,'unused','Digest','Test',true) returning id",
+                        Long.class, tag + index + "@example.test"));
+            }
+            long broken = accounts.get(0), healthy = accounts.get(1);
+            outbox.hold(email(tag + 0, "Unreadable", "Body"), broken, null, null, tag + ":unreadable", "INITIAL");
+            outbox.hold(email(tag + 0, "Readable", "Body"), broken, null, null, tag + ":readable", "INITIAL");
+            outbox.hold(email(tag + 1, "Healthy", "Body"), healthy, null, null, tag + ":healthy", "INITIAL");
+            jdbc.update("update email_digest_items set ciphertext='AAAA' where deduplication_key=?", tag + ":unreadable");
+            // The unreadable one is the oldest, so its account is the first one due.
+            jdbc.update("update email_digest_items set created_at=current_timestamp - interval '20 minutes' where user_id=?", broken);
+            jdbc.update("update email_digest_items set created_at=current_timestamp - interval '11 minutes' where user_id=?", healthy);
+
+            outbox.flushDigests();
+
+            String queued = "select count(*) from email_outbox where deduplication_key like ?";
+            assertThat(jdbc.queryForObject(queued, Integer.class, "digest:" + broken + ":%")).isEqualTo(1);
+            assertThat(jdbc.queryForObject(queued, Integer.class, "digest:" + healthy + ":%")).isEqualTo(1);
+            assertThat(jdbc.queryForList("select deduplication_key from email_digest_items where user_id in (?,?)", String.class, broken, healthy))
+                    .containsExactly(tag + ":unreadable");
+
+            // The next alert is still collected into a summary of its own, and that one goes out too.
+            outbox.hold(email(tag + 0, "Later", "Body"), broken, null, null, tag + ":later", "INITIAL");
+            outbox.flushDigests();
+            assertThat(jdbc.queryForObject(queued, Integer.class, "digest:" + broken + ":%")).as("still waiting for its check to go quiet").isEqualTo(1);
+            jdbc.update("update email_digest_items set created_at=current_timestamp - interval '11 minutes' where deduplication_key=?", tag + ":later");
+            jdbc.update("update email_digest_items set retry_at=current_timestamp where deduplication_key=?", tag + ":unreadable");
+            outbox.flushDigests();
+            assertThat(jdbc.queryForObject(queued, Integer.class, "digest:" + broken + ":%")).isEqualTo(2);
+
+            jdbc.update("update email_digest_items set created_at=current_timestamp - interval '8 days' where user_id=?", broken);
+            outbox.expireAndPurge();
+            assertThat(jdbc.queryForObject("select count(*) from email_digest_items where user_id=?", Integer.class, broken)).isZero();
+        } finally {
+            for (Long account : accounts) {
+                jdbc.update("delete from email_outbox where deduplication_key like ?", "digest:" + account + ":%");
+                jdbc.update("delete from users where id=?", account);
+            }
+        }
+    }
+
     private static SimpleMailMessage email(String tag, String subject, String text) {
         var message = new SimpleMailMessage();
         message.setFrom("alerts@example.test"); message.setTo(tag + "@example.test"); message.setSubject(subject); message.setText(text);

@@ -154,6 +154,16 @@ public class TrackedInstrumentGuard {
         }
     }
 
+    /**
+     * The provider requests a follow may need: finding the listing and, when it will be {@code monitored}, checking that
+     * it has market data. Call it before opening the transaction that stores the follow: that one then finds everything
+     * in the database, so it never holds the account's lock and a connection while a provider answers.
+     */
+    public StockAsset prepare(String symbol, boolean monitored) {
+        StockAsset asset = resolveListing(org.example.stockwatch247.security.SecurityInputValidator.requireMarketSymbol(symbol));
+        return monitored ? requireMarketData(asset) : asset;
+    }
+
     /** Serializes quota decisions so concurrent requests cannot race past either cap. */
     public void enforceCapacity(User user, StockAsset asset) {
         jdbcTemplate.queryForObject(

@@ -217,15 +217,22 @@ public class EmailOutboxService {
     public int flushDigests() {
         if (!workerEnabled) return 0;
         List<Long> due = jdbc.queryForList("""
-            select i.user_id from email_digest_items i join users u on u.id = i.user_id group by i.user_id
+            select i.user_id from email_digest_items i join users u on u.id = i.user_id
+            where i.retry_at is null or i.retry_at <= current_timestamp group by i.user_id
             having max(i.created_at) <= current_timestamp - (? * interval '1 second')
                 or min(i.created_at) <= current_timestamp - (? * interval '1 second')
                 or bool_or(not u.alert_email_digest)
-            limit 100
+            order by min(i.created_at) limit 100
             """, Long.class, digestQuietSeconds, digestMaxWaitSeconds);
         int queued = 0;
         for (Long userId : due) {
-            if (Boolean.TRUE.equals(transactions.execute(status -> flushDigest(userId)))) queued++;
+            try {
+                if (Boolean.TRUE.equals(transactions.execute(status -> flushDigest(userId)))) queued++;
+            } catch (RuntimeException failure) {
+                // One account's summary must not hold up the others'.
+                if (InfrastructureRecovery.isDatabaseUnavailable(failure)) throw failure;
+                log.warn("Alert summary deferred: userId={}", userId, failure);
+            }
         }
         return queued;
     }
@@ -233,27 +240,41 @@ public class EmailOutboxService {
     private boolean flushDigest(long userId) {
         List<HeldItem> items = jdbc.query("""
             select id, deduplication_key, alert_event_id, outlook_notification_id, receipt, ciphertext, iv
-            from email_digest_items where user_id = ? order by id for update skip locked limit 200
+            from email_digest_items where user_id = ? and (retry_at is null or retry_at <= current_timestamp)
+            order by id for update skip locked limit 200
             """, (rs, row) -> new HeldItem(rs.getLong(1), rs.getString(2), rs.getObject(3, Long.class),
                 rs.getObject(4, Long.class), rs.getString(5), rs.getString(6), rs.getString(7)), userId);
         if (items.isEmpty()) return false;
         List<Payload> payloads = new java.util.ArrayList<>();
         List<DigestReceipt> receipts = new java.util.ArrayList<>();
+        List<Long> done = new java.util.ArrayList<>();
         for (HeldItem item : items) {
             // The list settings may have changed while the email waited, as they may for a queued email.
             if (watchlistEmails != null && (item.eventId() != null && !watchlistEmails.allowsQueuedEvent(item.eventId())
-                    || item.outlookId() != null && !watchlistEmails.allowsQueuedOutlook(item.outlookId()))) continue;
-            payloads.add(mapper.readValue(crypto.decrypt(item.ciphertext(), item.iv(), "email-digest:" + item.key()), Payload.class));
+                    || item.outlookId() != null && !watchlistEmails.allowsQueuedOutlook(item.outlookId()))) {
+                done.add(item.id());
+                continue;
+            }
+            try {
+                payloads.add(mapper.readValue(crypto.decrypt(item.ciphertext(), item.iv(), "email-digest:" + item.key()), Payload.class));
+            } catch (RuntimeException unreadable) {
+                // Kept for as long as a queued email would be: a wrong encryption key can still be put right.
+                log.warn("Held alert email cannot be read; the summary goes out without it: userId={} itemId={}", userId, item.id(), unreadable);
+                jdbc.update("update email_digest_items set retry_at = current_timestamp + interval '1 hour' where id = ?", item.id());
+                continue;
+            }
             receipts.add(new DigestReceipt(item.eventId(), item.outlookId(), item.receipt()));
+            done.add(item.id());
         }
+        if (done.isEmpty()) return false;
         jdbc.update(connection -> {
             var statement = connection.prepareStatement("delete from email_digest_items where id = any(?)");
-            statement.setArray(1, connection.createArrayOf("bigint", items.stream().map(HeldItem::id).toArray(Long[]::new)));
+            statement.setArray(1, connection.createArrayOf("bigint", done.toArray(Long[]::new)));
             return statement;
         });
         if (payloads.isEmpty()) return false;
         enqueueNotification(digestMessage(userId, payloads), null, null, Duration.ofDays(7),
-                "digest:" + userId + ":" + items.getFirst().id(), "DIGEST", mapper.writeValueAsString(receipts));
+                "digest:" + userId + ":" + done.getFirst(), "DIGEST", mapper.writeValueAsString(receipts));
         return true;
     }
 
@@ -399,6 +420,7 @@ public class EmailOutboxService {
                 and (lease_until is null or lease_until <= current_timestamp)
                 """);
             jdbc.update("delete from email_outbox where coalesce(delivered_at, expired_at) < current_timestamp - interval '30 days'");
+            jdbc.update("delete from email_digest_items where retry_at is not null and created_at < current_timestamp - interval '7 days'");
         } catch (RuntimeException failure) {
             log.warn("Email outbox cleanup deferred to the next run: {}", failure.getClass().getSimpleName());
         }

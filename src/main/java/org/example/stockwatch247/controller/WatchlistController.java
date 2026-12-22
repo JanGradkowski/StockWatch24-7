@@ -53,7 +53,9 @@ public class WatchlistController {
     public List<Long> memberships(Principal principal,@PathVariable String symbol) { return lists.memberships(user(principal),symbol); }
     @PostMapping("/api/watchlists/memberships/{symbol}") @ResponseBody
     public void attach(Principal principal,@PathVariable String symbol,@RequestBody Selection request) {
-        lists.attach(user(principal),symbol,request.watchlistIds(),request.newWatchlistName());
+        User user=user(principal);
+        lists.prepareListing(user,symbol,request.watchlistIds(),false);
+        lists.attach(user,symbol,request.watchlistIds(),request.newWatchlistName());
     }
     @GetMapping("/api/watchlists/{id}/members") @ResponseBody
     public WatchlistService.MemberPage members(Principal principal,@PathVariable long id,

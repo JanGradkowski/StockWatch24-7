@@ -2054,7 +2054,8 @@
             window.clearTimeout(this.saveTimer);
             this.saveTimer = null;
             const payload = JSON.stringify(this.snapshot());
-            writeLocal(`stockwatch:chart-layout:v1:${this.scope}`, JSON.parse(payload));
+            const key = this.localLayoutKey();
+            if (key) writeLocal(key, JSON.parse(payload));
             try {
                 // Browsers cap keepalive bodies at 64 KB; a bigger layout is still kept in this browser.
                 const response = await fetch(`/api/chart-state/layouts/${this.scope}`, {method: 'PUT', credentials: 'same-origin',
@@ -2077,8 +2078,15 @@
                 const response = await fetch(`/api/chart-state/layouts/${this.scope}`, {credentials: 'same-origin'});
                 if (response.ok && response.status !== 204) layout = (await response.json()).payload;
             } catch (error) { /* fall back to this browser */ }
-            if (!layout) layout = readLocal(`stockwatch:chart-layout:v1:${this.scope}`, null);
+            const key = this.localLayoutKey();
+            if (!layout && key) layout = readLocal(key, null);
             this.applyLayout(layout);
+        }
+
+        /** This browser's copy of the layout names the account, so it is never another person's; null without one. */
+        localLayoutKey() {
+            const account = document.getElementById('accountThemeSync')?.dataset.account;
+            return account ? `stockwatch:chart-layout:v1:account-${account}:${this.scope}` : null;
         }
 
         applyLayout(layout) {
