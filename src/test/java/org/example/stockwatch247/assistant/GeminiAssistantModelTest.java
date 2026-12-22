@@ -22,6 +22,7 @@ import java.util.List;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.springframework.test.web.client.ExpectedCount.once;
+import static org.springframework.test.web.client.ExpectedCount.times;
 import static org.springframework.test.web.client.match.MockRestRequestMatchers.header;
 import static org.springframework.test.web.client.match.MockRestRequestMatchers.method;
 import static org.springframework.test.web.client.match.MockRestRequestMatchers.requestTo;
@@ -34,6 +35,7 @@ class GeminiAssistantModelTest {
     private static final ObjectMapper JSON = JsonMapper.builder().build();
     private static final String MAIN = "https://gemini.test/v1beta/models/gemini-3.6-flash:generateContent";
     private static final String FALLBACK = "https://gemini.test/v1beta/models/gemini-3.8-flash:generateContent";
+    private static final String SECOND_FALLBACK = "https://gemini.test/v1beta/models/gemini-3.5-flash-lite:generateContent";
     private static final String ANSWER = """
             {"candidates": [{"content": {"parts": [{"text": "thinking about it", "thought": true},
               {"text": "{\\"reply\\": \\"Hello\\"}"}]}, "finishReason": "STOP"}],
@@ -58,7 +60,7 @@ class GeminiAssistantModelTest {
 
     private GeminiAssistantModel model(String fallback) {
         return new GeminiAssistantModel(http, JSON, "https://gemini.test/v1beta/", " secret-key ", "gemini-3.6-flash", fallback,
-                "low", 4096, Duration.ZERO, clock);
+                "low", 4096, Duration.ofSeconds(50), Duration.ofSeconds(20), Duration.ZERO, clock);
     }
 
     private static AssistantModel.Request question() {
@@ -100,7 +102,7 @@ class GeminiAssistantModelTest {
     }
 
     @Test
-    void withoutAFallbackHighDemandIsTriedOnceMore() {
+    void withoutAFallbackHighDemandIsTriedAgain() {
         server.expect(once(), requestTo(MAIN)).andRespond(withStatus(HttpStatus.SERVICE_UNAVAILABLE));
         server.expect(once(), requestTo(MAIN)).andRespond(withSuccess(ANSWER, MediaType.APPLICATION_JSON));
         assertThat(model("").generate(question()).text()).contains("Hello");
@@ -155,11 +157,100 @@ class GeminiAssistantModelTest {
     }
 
     @Test
-    void aModelThatDoesNotAnswerInTimeIsBusyAndTheFallbackIsNotAsked() {
+    void aSilentModelHandsTheQuestionToTheFallbackAndIsNotAskedAgain() {
         server.expect(once(), requestTo(MAIN)).andRespond(withException(new SocketTimeoutException("Read timed out")));
+        server.expect(once(), requestTo(FALLBACK)).andRespond(withStatus(HttpStatus.SERVICE_UNAVAILABLE));
+        server.expect(once(), requestTo(FALLBACK)).andRespond(withSuccess(ANSWER, MediaType.APPLICATION_JSON));
+        assertThat(model("gemini-3.8-flash").generate(question()).model()).isEqualTo("gemini-3.8-flash");
+        server.verify();
+    }
+
+    @Test
+    void whenEveryModelStaysSilentTheAssistantIsBusy() {
+        server.expect(once(), requestTo(MAIN)).andRespond(withException(new SocketTimeoutException("Read timed out")));
+        server.expect(once(), requestTo(FALLBACK)).andRespond(withException(new SocketTimeoutException("Read timed out")));
         assertThatThrownBy(() -> model("gemini-3.8-flash").generate(question()))
                 .isInstanceOfSatisfying(AssistantModel.UnavailableException.class,
                         failure -> assertThat(failure.busy() && !failure.daily()).isTrue());
+        server.verify();
+    }
+
+    @Test
+    void everyFallbackIsAskedInOrderAndThenAllOfThemAgain() {
+        for (String url : List.of(MAIN, FALLBACK, SECOND_FALLBACK, MAIN, FALLBACK)) {
+            server.expect(once(), requestTo(url)).andRespond(withStatus(HttpStatus.SERVICE_UNAVAILABLE));
+        }
+        server.expect(once(), requestTo(SECOND_FALLBACK)).andRespond(withSuccess(ANSWER, MediaType.APPLICATION_JSON));
+        assertThat(model(" gemini-3.8-flash, ../other,gemini-3.6-flash, gemini-3.5-flash-lite ").generate(question()).model())
+                .isEqualTo("gemini-3.5-flash-lite");
+        server.verify();
+    }
+
+    @Test
+    void highDemandThatDoesNotPassIsBusyAfterAFewRounds() {
+        server.expect(times(GeminiAssistantModel.ROUNDS), requestTo(MAIN)).andRespond(withStatus(HttpStatus.SERVICE_UNAVAILABLE));
+        assertThatThrownBy(() -> model("").generate(question())).isInstanceOfSatisfying(AssistantModel.UnavailableException.class,
+                failure -> assertThat(failure.busy() && !failure.daily()).isTrue());
+        server.verify();
+    }
+
+    @Test
+    void noModelIsAskedOnceAnAnswerCouldComeTooLate() {
+        // 50 s for an answer and up to 20 s for one try: nothing starts after 30 s.
+        server.expect(once(), requestTo(MAIN)).andRespond(request -> {
+            clock.now = clock.now.plusSeconds(31);
+            return withStatus(HttpStatus.SERVICE_UNAVAILABLE).createResponse(request);
+        });
+        assertThatThrownBy(() -> model("gemini-3.8-flash").generate(question()))
+                .isInstanceOfSatisfying(AssistantModel.UnavailableException.class, failure -> assertThat(failure.busy()).isTrue());
+        server.verify();
+    }
+
+    @Test
+    void anOverloadedModelIsAskedLastForAWhile() {
+        GeminiAssistantModel model = model("gemini-3.8-flash");
+        server.expect(once(), requestTo(MAIN)).andRespond(withStatus(HttpStatus.SERVICE_UNAVAILABLE));
+        server.expect(times(2), requestTo(FALLBACK)).andRespond(withSuccess(ANSWER, MediaType.APPLICATION_JSON));
+        model.generate(question());
+        assertThat(model.generate(question()).model()).as("the next question does not wait for it").isEqualTo("gemini-3.8-flash");
+        server.verify();
+
+        server.reset();
+        server.expect(once(), requestTo(FALLBACK)).andRespond(withStatus(HttpStatus.SERVICE_UNAVAILABLE));
+        server.expect(once(), requestTo(MAIN)).andRespond(withSuccess(ANSWER, MediaType.APPLICATION_JSON));
+        assertThat(model.generate(question()).model()).as("asked last, not left out").isEqualTo("gemini-3.6-flash");
+        server.verify();
+
+        server.reset();
+        clock.now = NOW.plus(GeminiAssistantModel.ASKED_LAST).plusSeconds(1);
+        server.expect(once(), requestTo(MAIN)).andRespond(withSuccess(ANSWER, MediaType.APPLICATION_JSON));
+        assertThat(model.generate(question()).model()).isEqualTo("gemini-3.6-flash");
+        server.verify();
+    }
+
+    @Test
+    void aModelGoogleNoLongerHasHandsTheQuestionToTheFallback() {
+        server.expect(once(), requestTo(MAIN)).andRespond(withStatus(HttpStatus.NOT_FOUND).body("{\"error\": {\"code\": 404}}"));
+        server.expect(once(), requestTo(FALLBACK)).andRespond(withSuccess(ANSWER, MediaType.APPLICATION_JSON));
+        assertThat(model("gemini-3.8-flash").generate(question()).model()).isEqualTo("gemini-3.8-flash");
+        server.verify();
+    }
+
+    @Test
+    void aPerMinuteLimitRestsAsLongAsGoogleSays() {
+        GeminiAssistantModel model = model("");
+        server.expect(once(), requestTo(MAIN)).andRespond(withStatus(HttpStatus.TOO_MANY_REQUESTS).body("""
+                {"error": {"code": 429, "details": [{"violations": [{"quotaId": "GenerateContentInputTokensPerModelPerMinute-FreeTier"}]},
+                 {"@type": "type.googleapis.com/google.rpc.RetryInfo", "retryDelay": "20s"}]}}"""));
+        assertThatThrownBy(() -> model.generate(question())).isInstanceOf(AssistantModel.UnavailableException.class);
+        clock.now = NOW.plusSeconds(19);
+        assertThatThrownBy(() -> model.generate(question())).as("not asked while it rests").isInstanceOf(AssistantModel.UnavailableException.class);
+        server.verify();
+
+        server.reset();
+        clock.now = NOW.plusSeconds(22);
+        server.expect(once(), requestTo(MAIN)).andRespond(withSuccess(ANSWER, MediaType.APPLICATION_JSON));
+        assertThat(model.generate(question()).text()).contains("Hello");
         server.verify();
     }
 
@@ -192,11 +283,14 @@ class GeminiAssistantModelTest {
     @Test
     void withoutAKeyOrModelItIsNotConfigured() {
         assertThat(model("").configured()).isTrue();
-        assertThat(new GeminiAssistantModel(http, JSON, "https://gemini.test", "", "gemini-3.6-flash", "", "LOW", 4096, Duration.ZERO, clock)
+        assertThat(new GeminiAssistantModel(http, JSON, "https://gemini.test", "", "gemini-3.6-flash", "", "LOW", 4096,
+                Duration.ofSeconds(50), Duration.ofSeconds(20), Duration.ZERO, clock)
                 .configured()).isFalse();
-        assertThat(new GeminiAssistantModel(http, JSON, "https://gemini.test", "key", "", "", "LOW", 4096, Duration.ZERO, clock)
+        assertThat(new GeminiAssistantModel(http, JSON, "https://gemini.test", "key", "", "", "LOW", 4096,
+                Duration.ofSeconds(50), Duration.ofSeconds(20), Duration.ZERO, clock)
                 .configured()).isFalse();
-        assertThat(new GeminiAssistantModel(http, JSON, "https://gemini.test", "key", "../other", "", "LOW", 4096, Duration.ZERO, clock)
+        assertThat(new GeminiAssistantModel(http, JSON, "https://gemini.test", "key", "../other", "", "LOW", 4096,
+                Duration.ofSeconds(50), Duration.ofSeconds(20), Duration.ZERO, clock)
                 .configured()).isFalse();
     }
 

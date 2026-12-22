@@ -24,12 +24,17 @@ import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.ZoneId;
-import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.HashSet;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ThreadLocalRandom;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 /**
  * Google's Gemini API ({@code models/{model}:generateContent}). The key travels in the {@code x-goog-api-key}
@@ -38,19 +43,24 @@ import java.util.concurrent.ConcurrentHashMap;
  * <p>Gemini 3.6 Flash and newer ignore sampling settings (temperature, top-p), so none are sent; how much the model
  * thinks is set with {@code thinkingLevel} instead. Thought parts are skipped when the answer is read.</p>
  *
- * <p>Quotas are counted per model, and a new model is often overloaded. So a fallback model can stand in: when the
- * main model answers "high demand" (503), has used its quota (429) or cannot be reached, the fallback is asked. A model
- * out of quota rests (a minute, or until Google's daily reset at midnight Pacific time) instead of being asked again.</p>
- *
- * <p>An overloaded model often answers slowly instead of with a 503. One that connects but has not answered when the
- * timeout ends is therefore busy too, but the fallback is not asked then: the wait is used up, and the fallback shares
- * Google's load, so it would double the wait for what is most likely another "busy".</p>
+ * <p>Quotas are counted per model, and so is load: when Google turns questions to one model away, another often answers
+ * in a second. So the question goes from model to model until one answers or the time for an answer runs out. "High
+ * demand" (503) usually passes within seconds, so after a round in which a model said so, the models are asked again
+ * after a short, growing pause. A model that connects but stays silent is given up after the attempt timeout and not
+ * asked again for this question. One that was overloaded or silent is asked last for a while, so the next question
+ * does not wait for it first. A model out of quota rests (as long as Google says, or until its daily reset at midnight
+ * Pacific time) and is not asked at all.</p>
  */
 @Component
 public class GeminiAssistantModel implements AssistantModel {
     private static final Logger log = LoggerFactory.getLogger(GeminiAssistantModel.class);
     private static final Set<String> THINKING_LEVELS = Set.of("LOW", "MEDIUM", "HIGH");
     private static final ZoneId QUOTA_ZONE = ZoneId.of("America/Los_Angeles");
+    /** The models are asked at most this many times over; Google recommends a few retries with growing pauses. */
+    static final int ROUNDS = 4;
+    /** How long an overloaded or silent model is asked last. */
+    static final Duration ASKED_LAST = Duration.ofMinutes(15);
+    private static final Pattern RETRY_DELAY = Pattern.compile("\"retryDelay\"\\s*:\\s*\"(\\d{1,5})");
 
     private final RestTemplate http;
     private final ObjectMapper json;
@@ -59,10 +69,17 @@ public class GeminiAssistantModel implements AssistantModel {
     private final List<String> models;
     private final String thinkingLevel;
     private final int maxOutputTokens;
+    /** Time for one answer, over all models and tries. */
+    private final Duration budget;
+    /** How long one model may stay silent. */
+    private final Duration attemptTimeout;
     private final Duration retryDelay;
     private final Clock clock;
     /** Models out of quota, and until when; {@code daily} marks a used-up daily quota. */
     private final Map<String, Rest> resting = new ConcurrentHashMap<>();
+
+    /** Models that were overloaded or silent, and until when they are asked last. */
+    private final Map<String, Instant> struggling = new ConcurrentHashMap<>();
 
     private record Rest(Instant until, boolean daily) { }
 
@@ -71,37 +88,51 @@ public class GeminiAssistantModel implements AssistantModel {
                                 @Value("${assistant.gemini.base-url:https://generativelanguage.googleapis.com/v1beta}") String baseUrl,
                                 @Value("${assistant.gemini.api-key:}") String apiKey,
                                 @Value("${assistant.gemini.model:}") String model,
-                                @Value("${assistant.gemini.fallback-model:}") String fallbackModel,
+                                @Value("${assistant.gemini.fallback-models:}") String fallbackModels,
                                 @Value("${assistant.gemini.thinking-level:LOW}") String thinkingLevel,
                                 @Value("${assistant.gemini.max-output-tokens:4096}") int maxOutputTokens,
-                                @Value("${assistant.timeout-seconds:50}") long timeoutSeconds) {
-        this(restTemplate(timeoutSeconds), json, baseUrl, apiKey, model, fallbackModel, thinkingLevel, maxOutputTokens,
-                Duration.ofSeconds(2), Clock.systemUTC());
+                                @Value("${assistant.timeout-seconds:50}") long timeoutSeconds,
+                                @Value("${assistant.attempt-timeout-seconds:15}") long attemptTimeoutSeconds) {
+        this(restTemplate(attemptSeconds(timeoutSeconds, attemptTimeoutSeconds)), json, baseUrl, apiKey, model, fallbackModels,
+                thinkingLevel, maxOutputTokens, Duration.ofSeconds(budgetSeconds(timeoutSeconds)),
+                Duration.ofSeconds(attemptSeconds(timeoutSeconds, attemptTimeoutSeconds)), Duration.ofSeconds(1), Clock.systemUTC());
     }
 
-    GeminiAssistantModel(RestTemplate http, ObjectMapper json, String baseUrl, String apiKey, String model, String fallbackModel,
-                         String thinkingLevel, int maxOutputTokens, Duration retryDelay, Clock clock) {
+    GeminiAssistantModel(RestTemplate http, ObjectMapper json, String baseUrl, String apiKey, String model, String fallbackModels,
+                         String thinkingLevel, int maxOutputTokens, Duration budget, Duration attemptTimeout, Duration retryDelay,
+                         Clock clock) {
         this.http = http;
         this.json = json;
         this.baseUrl = baseUrl.endsWith("/") ? baseUrl.substring(0, baseUrl.length() - 1) : baseUrl;
         this.apiKey = apiKey == null ? "" : apiKey.trim();
-        List<String> names = new ArrayList<>();
-        String primary = model == null ? "" : model.trim();
-        names.add(primary);
-        String fallback = fallbackModel == null ? "" : fallbackModel.trim();
-        if (validName(fallback) && !fallback.equals(primary)) names.add(fallback);
+        Set<String> names = new LinkedHashSet<>();
+        names.add(model == null ? "" : model.trim());
+        for (String fallback : (fallbackModels == null ? "" : fallbackModels).split(",")) {
+            if (validName(fallback.trim())) names.add(fallback.trim());
+        }
         this.models = List.copyOf(names);
         String level = thinkingLevel == null ? "" : thinkingLevel.trim().toUpperCase(Locale.ROOT);
         this.thinkingLevel = THINKING_LEVELS.contains(level) ? level : null;
         this.maxOutputTokens = Math.clamp(maxOutputTokens, 256, 65_536);
+        this.budget = budget;
+        this.attemptTimeout = attemptTimeout;
         this.retryDelay = retryDelay;
         this.clock = clock;
     }
 
-    private static RestTemplate restTemplate(long timeoutSeconds) {
+    private static long budgetSeconds(long timeoutSeconds) {
+        return Math.clamp(timeoutSeconds, 5, 120);
+    }
+
+    /** One model never gets more than the whole time for an answer. */
+    private static long attemptSeconds(long timeoutSeconds, long attemptTimeoutSeconds) {
+        return Math.clamp(attemptTimeoutSeconds, 5, budgetSeconds(timeoutSeconds));
+    }
+
+    private static RestTemplate restTemplate(long readTimeoutSeconds) {
         SimpleClientHttpRequestFactory factory = new SimpleClientHttpRequestFactory();
         factory.setConnectTimeout(Duration.ofSeconds(10));
-        factory.setReadTimeout(Duration.ofSeconds(Math.clamp(timeoutSeconds, 5, 120)));
+        factory.setReadTimeout(Duration.ofSeconds(readTimeoutSeconds));
         return new RestTemplate(factory);
     }
 
@@ -115,10 +146,10 @@ public class GeminiAssistantModel implements AssistantModel {
     }
 
     /**
-     * Why one model did not answer. SLOW: connected, but no answer before the timeout. REFUSED is a problem with the
-     * request itself, which another model would share.
+     * Why one model did not answer. SLOW: connected, but no answer before the timeout. UNKNOWN: Google has no model of
+     * this name (any more). REFUSED is a problem with the request itself or the key, which another model would share.
      */
-    private enum Failure { OVERLOADED, SLOW, UNREACHABLE, QUOTA, REFUSED }
+    private enum Failure { OVERLOADED, SLOW, UNREACHABLE, QUOTA, UNKNOWN, REFUSED }
 
     private static final class Attempt extends RuntimeException {
         final Failure failure;
@@ -133,34 +164,55 @@ public class GeminiAssistantModel implements AssistantModel {
     public Reply generate(Request request) {
         if (!configured()) throw new UnavailableException("Gemini is not configured", false, null);
         String body = json.writeValueAsString(body(request));
+        // A try may take the whole attempt timeout, so none starts later than this.
+        Instant lastStart = clock.instant().plus(budget).minus(attemptTimeout);
+        Set<String> givenUp = new HashSet<>();
         boolean busy = false;
         Attempt last = null;
         asking:
-        for (String model : models) {
-            if (resting(model) != null) {
-                busy = true;
-                continue;
-            }
-            // With no fallback, one more try after a short pause: "high demand" usually passes within seconds.
-            int tries = models.size() == 1 ? 2 : 1;
-            for (int attempt = 1; attempt <= tries; attempt++) {
+        for (int round = 0; round < ROUNDS; round++) {
+            if (round > 0) pause(round);
+            boolean overloaded = false;
+            for (String model : strugglingLast()) {
+                if (givenUp.contains(model)) continue;
+                if (resting(model) != null) {
+                    busy = true;
+                    continue;
+                }
+                if (last != null && clock.instant().isAfter(lastStart)) break asking;
                 try {
-                    return reply(model, call(model, body));
+                    Reply reply = reply(model, call(model, body));
+                    struggling.remove(model);
+                    return reply;
                 } catch (Attempt failed) {
                     last = failed;
                     switch (failed.failure) {
                         case REFUSED -> throw new UnavailableException(failed.getMessage(), false, failed);
-                        case QUOTA, OVERLOADED, SLOW -> busy = true;
-                        default -> { }
+                        case QUOTA -> busy = true;
+                        case OVERLOADED -> {
+                            busy = true;
+                            overloaded = true;
+                            struggling.put(model, clock.instant().plus(ASKED_LAST));
+                        }
+                        case SLOW -> {
+                            busy = true;
+                            givenUp.add(model);
+                            struggling.put(model, clock.instant().plus(ASKED_LAST));
+                        }
+                        case UNREACHABLE, UNKNOWN -> givenUp.add(model);
                     }
-                    if (failed.failure == Failure.SLOW) break asking;
-                    if (failed.failure != Failure.OVERLOADED) break;
-                    if (attempt < tries) pause();
                 }
             }
+            if (!overloaded) break;
         }
         boolean daily = models.stream().map(this::resting).allMatch(rest -> rest != null && rest.daily());
         throw new UnavailableException(last == null ? "Every Gemini model is resting" : last.getMessage(), busy, daily, last);
+    }
+
+    /** The models in their configured order, those that were overloaded or silent a moment ago at the end. */
+    private List<String> strugglingLast() {
+        Instant now = clock.instant();
+        return models.stream().sorted(Comparator.comparing(model -> struggling.getOrDefault(model, now).isAfter(now))).toList();
     }
 
     /** The model's rest if it is out of quota now, otherwise null. */
@@ -181,15 +233,17 @@ public class GeminiAssistantModel implements AssistantModel {
             int status = failure.getStatusCode().value();
             String detail = failure.getResponseBodyAsString();
             // The body explains a refused request; it never contains the key, which is only sent in a header.
-            log.warn("Gemini {} answered {}: {}", model, status, abbreviate(detail, 400));
+            // A quota refusal names the limit it met only after some 400 characters, hence the length.
+            log.warn("Gemini {} answered {}: {}", model, status, abbreviate(detail, 1_500));
             if (status == 429) {
                 boolean daily = detail.toLowerCase(Locale.ROOT).replace(" ", "").contains("perday");
                 Instant until = daily ? clock.instant().atZone(QUOTA_ZONE).toLocalDate().plusDays(1).atStartOfDay(QUOTA_ZONE).toInstant()
-                        : clock.instant().plusSeconds(60);
+                        : clock.instant().plus(retryDelay(detail));
                 resting.put(model, new Rest(until, daily));
                 throw new Attempt(Failure.QUOTA, "Gemini " + model + " is out of quota", failure);
             }
-            throw new Attempt(status >= 500 ? Failure.OVERLOADED : Failure.REFUSED, "Gemini " + model + " answered " + status, failure);
+            Failure kind = status >= 500 ? Failure.OVERLOADED : status == 404 ? Failure.UNKNOWN : Failure.REFUSED;
+            throw new Attempt(kind, "Gemini " + model + " answered " + status, failure);
         } catch (RestClientException failure) {
             if (answerTimedOut(failure)) {
                 log.warn("Gemini {} did not answer before the timeout, so it counts as busy: {}", model, failure.getMessage());
@@ -211,9 +265,17 @@ public class GeminiAssistantModel implements AssistantModel {
         return false;
     }
 
-    private void pause() {
+    /** How long Google asks to wait after a per-minute limit; a minute when it does not say. */
+    private static Duration retryDelay(String detail) {
+        Matcher delay = RETRY_DELAY.matcher(detail);
+        return Duration.ofSeconds(delay.find() ? Math.clamp(Long.parseLong(delay.group(1)) + 1, 1, 3_600) : 60);
+    }
+
+    /** 1, 2, then 4 times the retry delay, and up to half as much again so that waiting questions spread out. */
+    private void pause(int round) {
+        long millis = retryDelay.toMillis() << (round - 1);
         try {
-            Thread.sleep(retryDelay.toMillis());
+            Thread.sleep(millis + ThreadLocalRandom.current().nextLong(millis / 2 + 1));
         } catch (InterruptedException interrupted) {
             Thread.currentThread().interrupt();
         }

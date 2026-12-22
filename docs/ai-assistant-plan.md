@@ -335,11 +335,18 @@ Where the build differs from the plan above:
   The answers are grounded in the prompt and every rule is validated, so the older model is enough. Gemini 3.6 Flash
   and newer ignore temperature, so none is sent; thinking is set with `thinkingConfig.thinkingLevel` (`LOW` by
   default, `GEMINI_THINKING_LEVEL`).
-- **Fallback model.** On the free tier Google allows each model only **20 requests a day per project** (reset at
-  midnight Pacific time). So `GEMINI_FALLBACK_MODEL` (default `gemini-3.8-flash`, with its own 20-a-day quota) is
-  asked when the main model is overloaded, unreachable or out of quota. A model out of quota rests for a minute or until the daily reset; when
-  every model has used its day, the panel says the assistant is resting until tomorrow. Without a fallback, "high
-  demand" is retried once after two seconds.
+- **Fallback models.** On the free tier Google counts quotas per model and project (about **20 requests a day** for the
+  larger Flash models, reset at midnight Pacific time), and load per model too. So `GEMINI_FALLBACK_MODELS` (default
+  `gemini-3.5-flash-lite,gemini-3.1-flash-lite`) are asked in turn when the main model is overloaded, silent for
+  `ASSISTANT_ATTEMPT_TIMEOUT_SECONDS` (15), unreachable, unknown to Google or out of quota. After a round in which a
+  model said "high demand", the models are asked again after 1, 2 and 4 seconds, within `ASSISTANT_TIMEOUT_SECONDS`
+  (50) for one answer. An overloaded or silent model is asked last for 15 minutes. A model out of quota rests as long
+  as Google says, or until the daily reset; when every model has used its day, the panel says so.
+  Until 2026-12-22 the only fallback was `gemini-3.8-flash`, and a silent model ended the question. That day
+  `gemini-3.6-flash` answered every request with 503 and `gemini-3.8-flash` stayed silent for a minute, so every
+  question ended in "busy". Of the evaluation's harder questions `gemini-3.5-flash-lite` answered 8 of 10 in 3-12 s
+  (it said 503 to half the requests, but usually answered the next try) and `gemini-3.1-flash-lite` 6 of 6 in 2-4 s,
+  all correctly.
 - **Switched on by default.** `ASSISTANT_ENABLED` defaults to true, and the panel appears only once `GEMINI_API_KEY`
   is set. In production a key also requires `GEMINI_MODEL` and forbids `ASSISTANT_LOG_MESSAGES`.
 - **Limits.** Both the per-account and the whole-site limits use `RequestRateLimiter` (the `rate_limit_windows`
