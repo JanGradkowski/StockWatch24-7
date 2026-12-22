@@ -36,7 +36,7 @@ function workspace() {
     fetch() {return new Promise(resolve => pending.push(data => resolve({ok:true, json: async () => data})));}
   };
   vm.createContext(context);
-  const source = fs.readFileSync('src/main/resources/static/js/stock-workspace.js', 'utf8');
+  const source = require('./stock-scripts.cjs').text;
   for (const name of ['renderChartOverlayChips', 'showHistoricalCandlestickViewPicker',
     'enableHistoricalCandlestickOverlay', 'disableHistoricalCandlestickOverlay',
     'updateHistoricalCandlestickOverlayToggle', 'refreshHistoricalCandlestickOverlay',

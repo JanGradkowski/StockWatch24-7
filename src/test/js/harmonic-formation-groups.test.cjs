@@ -43,7 +43,7 @@ function workspace() {
     tradeSignalDisplayLabel: signal => signal, formatHistoricalElliottPeriod: () => '24 Jun 2026',
     formatSignedPercent: value => `${value}%`};
   vm.createContext(context);
-  const source = fs.readFileSync('src/main/resources/static/js/stock-workspace.js', 'utf8');
+  const source = require('./stock-scripts.cjs').text;
   for (const name of ['harmonicFormationGroups', 'compareHarmonicFormations', 'renderHarmonicFormationGroup',
     'harmonicEndpointText', 'renderHarmonicFormation', 'rebuildHarmonicHitTargets', 'showHarmonicFormationCard',
     'moveHarmonicFormationCard', 'renderActiveHarmonicFormationCard', 'harmonicPatternName', 'harmonicDisplayName']) {

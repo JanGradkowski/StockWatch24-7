@@ -5,7 +5,7 @@ const vm = require('node:vm');
 const { JSDOM } = require('jsdom');
 const { StockWatchI18n } = require('./i18n-stub.cjs');
 const pickerSource = fs.readFileSync('src/main/resources/static/js/watchlist-picker.js', 'utf8');
-const stockSource = fs.readFileSync('src/main/resources/static/js/stock-workspace.js', 'utf8');
+const stockSource = require('./stock-scripts.cjs').text;
 
 function setup(lists = [], memberships = []) {
   const dom = new JSDOM('<body><button id="apply">Apply changes</button></body>', { runScripts: 'outside-only', url: 'https://stockwatch.test/stock/AAPL' });

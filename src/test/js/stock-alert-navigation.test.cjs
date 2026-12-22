@@ -4,7 +4,7 @@ const fs = require('node:fs');
 const { JSDOM } = require('jsdom');
 const { StockWatchI18n } = require('./i18n-stub.cjs');
 
-const stock = fs.readFileSync('src/main/resources/static/js/stock-workspace.js', 'utf8');
+const stock = require('./stock-scripts.cjs').text;
 const picker = fs.readFileSync('src/main/resources/static/js/watchlist-picker.js', 'utf8');
 const template = fs.readFileSync('src/main/resources/templates/stock.html', 'utf8');
 const settle = () => new Promise(resolve => setImmediate(resolve));
@@ -41,7 +41,7 @@ function setup(t) {
     var persistedAlertState = new Map(), encodedTicker = 'AAPL', i18n = window.StockWatchI18n;
     function secureJsonHeaders() { return {}; }
     ${stock.slice(stock.indexOf('  function outlookFollowInputs()'), stock.indexOf('  async function loadOutlookFollowState()'))}
-    ${stock.slice(stock.indexOf('  function alertInputs()'), stock.indexOf('  const STOCK_WORKSPACE_SECTIONS'))}
+    ${stock.slice(stock.indexOf('  function alertInputs()'), stock.indexOf('// The stock page: its state'))}
     hydrateAlertDraft({});
     hydrateOutlookFollowState({});
     setAlertInputsDisabled(false);
