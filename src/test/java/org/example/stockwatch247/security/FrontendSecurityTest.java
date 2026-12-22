@@ -55,7 +55,11 @@ class FrontendSecurityTest {
     }
 
     private String stylesheets() throws IOException {
-        return Files.readString(Path.of("src/main/resources/static/css/style.css"));
+        StringBuilder text = new StringBuilder();
+        try (var parts = Files.list(Path.of("src/main/resources/static/css/style"))) {
+            for (Path part : parts.sorted().toList()) text.append(Files.readString(part));
+        }
+        return text.toString();
     }
 
 
@@ -447,7 +451,7 @@ class FrontendSecurityTest {
             String source = Files.readString(
                     Path.of("src/main/resources/templates", template));
             assertTrue(source.contains("th:src=\"@{/js/theme.js}\""), template);
-            assertTrue(source.indexOf("/js/theme.js") < source.indexOf("/css/style.css"), template);
+            assertTrue(source.indexOf("/js/theme.js") < source.indexOf("fragments/styles :: shared"), template);
         }
 
         String theme = english(Files.readString(

@@ -9,7 +9,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 
 const CSS_DIR = 'src/main/resources/static/css';
-const sheets = fs.readdirSync(CSS_DIR).filter(file => file.endsWith('.css'))
+const sheets = fs.readdirSync(CSS_DIR, { recursive: true }).filter(file => file.endsWith('.css'))
   .map(file => ({ file, text: fs.readFileSync(path.join(CSS_DIR, file), 'utf8') }));
 
 // Blanks comments and quoted strings (keeping their length, so offsets and line numbers stay right).

@@ -1,5 +1,5 @@
 /* StockWatch design tokens: the single source for type, colour, spacing, radius and elevation.
-   Loaded before style.css and design.css on every page; components reference these variables
+   Loaded before css/style and design.css on every page; components reference these variables
    instead of literal values. */
 
 /* Geist for the interface, Geist Mono for figures (prices, tickers, scores), both self-hosted (OFL). */
