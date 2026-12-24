@@ -292,6 +292,34 @@ class ChartControllerElliottWaveTest {
         verify(yahooFinanceService).refreshStockAssetMetadata("MARA");
     }
 
+    @Test
+    void aSearchResultOnAnotherMarketDoesNotRelabelTheUsStock() {
+        TwelveDataService twelveDataService = mock(TwelveDataService.class);
+        StockAssetRepository assets = mock(StockAssetRepository.class);
+        StockAsset stored = new StockAsset();
+        stored.setTickerSymbol("MNST");
+        stored.setCompanyName("Monster Beverage Corporation");
+        stored.setExchange("NASDAQ");
+        stored.setCurrency("USD");
+        stored.setMicCode("XNGS");
+        stored.setInstrumentType(InstrumentType.EQUITY);
+        when(assets.findByTickerSymbolIgnoreCase("MNST")).thenReturn(java.util.Optional.of(stored));
+        when(twelveDataService.refreshStockAssetMetadata("MNST", null)).thenReturn(stored);
+        ChartController controller = new ChartController(
+                mock(CandleRepository.class), mock(LivePricingService.class), mock(MarketDataService.class),
+                assets, twelveDataService, mock(YahooFinanceService.class),
+                new TechnicalIndicatorEnrichmentService(), new ElliottWaveDetectionService());
+
+        assertThat(controller.getStockMetadata("MNST", "XWBO"))
+                .containsEntry("micCode", "XNGS")
+                .containsEntry("currency", "USD");
+        verify(twelveDataService).refreshStockAssetMetadata("MNST", null);
+
+        stored.setMetadataRefreshedAt(java.time.Instant.now());
+        controller.getStockMetadata("MNST", "XWBO");
+        org.mockito.Mockito.verifyNoMoreInteractions(twelveDataService);
+    }
+
     private List<Candle> candles(String symbol, String interval) {
         List<Anchor> anchors = List.of(
                 new Anchor(1, 112.0), new Anchor(6, 100.0), new Anchor(14, 121.0),

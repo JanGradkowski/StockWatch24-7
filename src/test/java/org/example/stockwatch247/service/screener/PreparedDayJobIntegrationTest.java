@@ -537,6 +537,49 @@ class PreparedDayJobIntegrationTest {
     }
 
     @Test
+    void aMemberStoredAsAnotherMarketsListingIsNeitherDownloadedNorChanged() {
+        String foreign = member(0);
+        String seatAbroad = member(1);
+        jdbc.update("""
+                insert into stock_assets (ticker_symbol, company_name, exchange, mic_code, country, currency, instrument_type)
+                values (?, 'Vienna Listing', 'VSE', 'XWBO', 'Austria', 'EUR', 'EQUITY'),
+                       (?, 'Seat Abroad', 'NasdaqGS', 'XNMS', 'Switzerland', 'USD', 'EQUITY')
+                """, foreign, seatAbroad);
+        jdbc.update("""
+                insert into candles (symbol, time_interval, timestamp, open_price, high_price, low_price, close_price, volume, source, updated_at)
+                values (?, '1d', ?, 10, 11, 9, 10, 5, 'YAHOO_FINANCE', current_timestamp)
+                """, foreign, timestamp(day));
+
+        assertThat(job.open(false)).isEqualTo(PreparedDayJob.Outcome.OPENED);
+        workUntilDone();
+        assertThat(facts(foreign, day)).containsEntry("status", "SKIPPED").containsEntry("last_error", PreparedDayJob.FOREIGN_LISTING)
+                .containsEntry("close", null).containsEntry("outlook_classification", null);
+        assertThat(facts(seatAbroad, day)).containsEntry("status", "FRESH");
+        assertThat(dayRow()).as("the day is whole without it").containsEntry("status", "READY").containsEntry("members", 30)
+                .containsEntry("fresh", 29).containsEntry("not_checked", 1);
+
+        // The 05:00 pass looks at it again, in case its row was corrected meanwhile.
+        assertThat(job.open(true)).isEqualTo(PreparedDayJob.Outcome.OPENED);
+        workUntilDone();
+        assertThat(facts(foreign, day)).containsEntry("status", "SKIPPED");
+        verify(twelveData, never()).getTimeSeries(eq(foreign), anyString(), anyInt());
+        verify(yahoo, never()).getTimeSeries(eq(foreign), anyString(), anyInt());
+
+        assertThat(universes.indexMembers("dow")).hasSize(30)
+                .filteredOn(member -> member.listing() != ScreenUniverses.Listing.US)
+                .singleElement().satisfies(member -> {
+                    assertThat(member.symbol()).isEqualTo(foreign);
+                    assertThat(member.listing()).isEqualTo(ScreenUniverses.Listing.NOT_US);
+                });
+        assertThat(jdbc.queryForMap("select company_name, exchange, mic_code, currency from stock_assets where ticker_symbol = ?", foreign))
+                .containsEntry("company_name", "Vienna Listing").containsEntry("exchange", "VSE").containsEntry("mic_code", "XWBO")
+                .containsEntry("currency", "EUR");
+        assertThat(jdbc.queryForObject("select count(*) from candles where symbol = ?", Integer.class, foreign)).isEqualTo(1);
+        assertThat(jdbc.queryForObject("select count(*) from analysis_requests where stock_asset_id = (select id from stock_assets where ticker_symbol = ?)",
+                Integer.class, foreign)).isZero();
+    }
+
+    @Test
     void outlooksDropTheMarketVoteWithoutTheBenchmarksDay() {
         // A plan that doesn't serve the index, and no rows of it stored: the vote can't be counted (plan §1.6, N7).
         when(twelveData.getTimeSeries(eq(PreparedDayJob.BENCHMARK), anyString(), anyInt())).thenThrow(new IllegalStateException("**symbol** not available"));

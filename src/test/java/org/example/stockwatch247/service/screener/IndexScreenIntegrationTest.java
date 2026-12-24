@@ -289,6 +289,28 @@ class IndexScreenIntegrationTest {
     }
 
     @Test
+    void aMemberStoredAsAnotherMarketsListingIsNotCheckedOnItsCandles() throws Exception {
+        User user = account();
+        StockAsset checked = member(DAY);
+        StockAsset foreign = member(DAY);
+        // The ticker's row is the Vienna listing, so its candles on the prepared day are in euros (MNST and RTX on 2026-12-24).
+        jdbc.update("update stock_assets set exchange = 'VSE', mic_code = 'XWBO', country = 'Austria', currency = 'EUR' where id = ?",
+                foreign.getId());
+        outlook(foreign, DAY, "STRONG BUY outlook", 9);
+        prepared(DAY, "READY", 2);
+
+        Response done = finish(user, send(user, post("/api/screens/runs"), request("dow", rule(EVERY_STOCK))));
+
+        assertThat(done.body().path("status").asString()).isEqualTo("DONE");
+        assertThat(done.body().path("notChecked").path("total").asInt()).isEqualTo(1);
+        assertThat(done.body().path("checked").asInt()).isEqualTo(1);
+        assertThat(done.body().path("rows")).singleElement()
+                .satisfies(row -> assertThat(row.path("symbol").asString()).isEqualTo(checked.getTickerSymbol()));
+        assertThat(done.body().path("notChecked").path("byReason").path("NOT_US").asInt()).isEqualTo(1);
+        verifyNoInteractions(twelveData, yahoo);
+    }
+
+    @Test
     void whileANewerDayIsPreparedValueScreensReadTheReadyDayAndPatternScreensWait() throws Exception {
         User user = account();
         LocalDate next = DAY.plusDays(3);

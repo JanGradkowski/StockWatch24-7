@@ -368,12 +368,18 @@ No delete path is added (Still open).
 | NOT_PREPARED | Snapshot or outlook missing for `dataDay`, not queueable; or the member is ahead of `dataDay` (pattern rules) | "Not prepared for screens yet" / "Has newer data than this screen's day" |
 | UNAVAILABLE | A condition came back `unavailable` | "Could not be checked" |
 | MISSING | No candles | "No data yet" |
-| NOT_US / LISTING_UNVERIFIED | Watchlists: venue outside the US / not known yet | "Outside the US" / "Listing not verified yet" |
+| NOT_US / LISTING_UNVERIFIED | Watchlists: venue outside the US / not known yet. Indexes: the ticker is stored as another market's listing (since 2026-12-24) | "Outside the US" / "Listing not verified yet" |
 
 - Not checked is never shown as "no match"; the header says "58 of 60 checked".
 - System universes trust the reviewed snapshot (exchange NYSE, NASDAQ or US; USD), as imports do
   (`WatchlistImportService.java:146–151`), since imports create assets with a null MIC. Watchlists use one batched query
   instead of `UsListings.isUsListed` per symbol.
+- **Since 2026-12-24** a member whose ticker is stored as another market's listing (another currency or venue code: MNST
+  and RTX were Vienna listings in euros) is `NOT_US`, and the night downloads nothing for it. Candles are stored by
+  ticker, so its prices are not the index stock's. The night doesn't change the stored row, since alerts may follow it.
+  Migration V121 turned MNST and RTX into the US stocks and deleted their euro candles (alerts and past signals stay).
+  Opening a foreign search result no longer relabels a US stock's row (`UsListings.venueToLookUp`), and Vienna results
+  open under their own ticker (`MNST.VI`).
 - Symbols in Twelve Data's `unavailableListings` (`TwelveDataService.java:390`, checked before the budget) are skipped;
   members STALE for more than 10 sessions are retried weekly.
 

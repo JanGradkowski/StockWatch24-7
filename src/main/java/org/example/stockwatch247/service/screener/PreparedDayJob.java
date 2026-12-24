@@ -8,6 +8,7 @@ import org.example.stockwatch247.service.MarketDataProviderRequestBudget;
 import org.example.stockwatch247.service.MarketDataService;
 import org.example.stockwatch247.service.YahooFinanceService;
 import org.example.stockwatch247.service.TechnicalOutlookService;
+import org.example.stockwatch247.service.UsListings;
 import org.example.stockwatch247.service.customalert.ElliottHistoryStore;
 import org.example.stockwatch247.service.customalert.SharedAnalysisStore;
 import org.slf4j.Logger;
@@ -51,11 +52,11 @@ import java.util.UUID;
  *     each member gets a PENDING row for D. The 05:00 pass also retries the night's failures. A server that was off at
  *     both times opens the missed night when it starts ({@link #catchUp()}).</li>
  *     <li><b>Slices</b> (the {@code universe-day} queue, 20 seconds, any instance): claim PENDING members with a lease.
- *     A member already on D whose window came from Twelve Data needs nothing; others get one download. A slice pauses
- *     while alert checks run, goes on from Yahoo Finance at the end of the credits checks leave
- *     ({@link ScreenRefreshBudget}; with the fallback off it stops there), and returns when the screener's minute is
- *     used or Yahoo Finance refuses requests: the next dispatch after the minute goes on. Only the Yahoo Finance
- *     pacing (2 seconds between its requests) sleeps.</li>
+ *     A member already on D whose window came from Twelve Data needs nothing; others get one download, except a ticker
+ *     stored as another market's listing, which is skipped. A slice pauses while alert checks run, goes on from Yahoo
+ *     Finance at the end of the credits checks leave ({@link ScreenRefreshBudget}; with the fallback off it stops
+ *     there), and returns when the screener's minute is used or Yahoo Finance refuses requests: the next dispatch after
+ *     the minute goes on. Only the Yahoo Finance pacing (2 seconds between its requests) sleeps.</li>
  *     <li><b>Closing</b>: a slice that leaves no PENDING member closes the day READY. Without the fallback, the 05:00
  *     pass skips members its credits cannot reach and ends the day PARTIAL.</li>
  * </ol>
@@ -79,6 +80,7 @@ public class PreparedDayJob {
     /** Refusals of a stock while others are served, after which the night goes on without it. */
     static final int OWN_REFUSALS = 2;
     static final String OUT_OF_CREDITS = "Out of the night's credits";
+    static final String FOREIGN_LISTING = "The ticker is stored as a listing outside the US";
     /** The outlook's market-relative vote compares with the S&P 500 (plan §1.6). */
     static final String BENCHMARK = "^GSPC";
     /** Daily rows the market comparison reads ({@code TechnicalOutlookService.MARKET_HISTORY_CANDLES}). */
@@ -664,7 +666,8 @@ public class PreparedDayJob {
         return handled;
     }
 
-    record Claimed(long assetId, String symbol, LocalDate day) { }
+    /** {@code foreign}: the ticker's stored row is another market's listing ({@link UsListings#isForeignListing}). */
+    record Claimed(long assetId, String symbol, LocalDate day, boolean foreign) { }
 
     private Optional<Claimed> claim() {
         return jdbc.query("""
@@ -679,9 +682,10 @@ public class PreparedDayJob {
                                          and u.universe_id <> 'screened-lists'),
                              stock_asset_id
                     limit 1 for update skip locked)
-                returning f.stock_asset_id, upper(a.ticker_symbol), f.candle_timestamp
+                returning f.stock_asset_id, upper(a.ticker_symbol), f.candle_timestamp, a.currency, a.mic_code
                 """, result -> result.next()
-                ? Optional.of(new Claimed(result.getLong(1), result.getString(2), ScreenDataDay.dayOf(result.getLong(3))))
+                ? Optional.of(new Claimed(result.getLong(1), result.getString(2), ScreenDataDay.dayOf(result.getLong(3)),
+                        UsListings.isForeignListing(result.getString(4), result.getString(5))))
                 : Optional.<Claimed>empty(), owner);
     }
 
@@ -735,6 +739,10 @@ public class PreparedDayJob {
      * (decision of 2026-12-20), and the monthly whole download keeps trying to replace them.
      */
     Result prepare(Claimed member, int creditsLeft) {
+        if (member.foreign()) {
+            skipForeign(member);
+            return new Result(0, Stop.NONE);
+        }
         LocalDate day = member.day();
         LocalDate today = requests.today();
         Map<String, Object> state = state(member.assetId());
@@ -774,6 +782,18 @@ public class PreparedDayJob {
         if (status == Status.FRESH && weekly) spent += longer(Longer.WEEKLY, member, window, state, creditsLeft - spent);
         if (status == Status.FRESH && monthly) spent += longer(Longer.MONTHLY, member, window, state, creditsLeft - spent);
         return new Result(spent, Stop.NONE);
+    }
+
+    /**
+     * The snapshot lists the US stock, but the ticker's stored row is another market's listing: both providers would answer
+     * with that market's prices. Nothing is downloaded or changed, since alerts and watchlists may follow the stored one.
+     */
+    private void skipForeign(Claimed member) {
+        log.warn("Screener refresh: {} is stored as a listing outside the US, so the index stock is not prepared.", member.symbol());
+        jdbc.update("""
+                update screen_member_facts set status = 'SKIPPED', last_error = ?, lease_owner = null, lease_until = null
+                where stock_asset_id = ? and interval = 'DAILY' and candle_timestamp = ?
+                """, FOREIGN_LISTING, member.assetId(), timestamp(member.day()));
     }
 
     private Map<String, Object> state(long assetId) {

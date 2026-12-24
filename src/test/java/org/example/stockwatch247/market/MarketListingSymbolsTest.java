@@ -10,6 +10,8 @@ class MarketListingSymbolsTest {
         assertThat(MarketListingSymbols.canonical("RY","XNYS")).isEqualTo("RY");
         assertThat(MarketListingSymbols.canonical("ASML","XAMS")).isEqualTo("ASML.AS");
         assertThat(MarketListingSymbols.canonical("ASML","XNAS")).isEqualTo("ASML");
+        assertThat(MarketListingSymbols.canonical("MNST","XWBO")).isEqualTo("MNST.VI");
+        assertThat(MarketListingSymbols.canonical("MNST","XNGS")).isEqualTo("MNST");
     }
     @Test void indexAliasesAndAlreadyQualifiedListingsRemainStable() {
         assertThat(MarketListingSymbols.canonical("SPX",null)).isEqualTo("^GSPC");

@@ -45,6 +45,11 @@ public class YahooFinanceService {
     private static final List<String> COMMON_EUROPEAN_SUFFIXES = List.of(
             ".WA", ".DE", ".BR", ".PA", ".AS", ".L", ".MI", ".MC", ".SW",
             ".VI", ".CO", ".ST", ".HE", ".OL", ".LS", ".F");
+    /**
+     * US tickers whose dot separates the share class, which Yahoo writes as a dash (BRK-B). Named one by one: any other
+     * dot starts an exchange suffix (SAP.DE).
+     */
+    private static final Set<String> DOTTED_SHARE_CLASSES = Set.of("BRK.A", "BRK.B", "BF.B");
 
     private final RestTemplate restTemplate;
     private final ObjectMapper objectMapper;
@@ -473,8 +478,7 @@ public class YahooFinanceService {
 
     private Set<String> initialCandidates(String symbol, Optional<StockAsset> asset) {
         LinkedHashSet<String> candidates = new LinkedHashSet<>();
-        // Berkshire's class separator is a dash on Yahoo, not an exchange suffix.
-        if (symbol.equals("BRK.A") || symbol.equals("BRK.B")) candidates.add(symbol.replace('.', '-'));
+        if (DOTTED_SHARE_CLASSES.contains(symbol)) candidates.add(symbol.replace('.', '-'));
         if (!hasExchangeSuffix(symbol) && asset.map(this::hasUsListingIdentity).orElse(false)) {
             candidates.add(symbol);
         }
