@@ -18,6 +18,7 @@ import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.test.context.bean.override.convention.TestBean;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 import org.springframework.transaction.annotation.Transactional;
@@ -28,13 +29,15 @@ import java.time.ZoneOffset;
 import java.util.List;
 import java.util.Map;
 import java.util.Random;
-import java.util.UUID;
 import java.util.function.Function;
 import java.util.stream.Collectors;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.within;
+import static org.mockito.AdditionalAnswers.delegatesTo;
 import static org.mockito.Mockito.clearInvocations;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.mockingDetails;
 import static org.mockito.Mockito.verifyNoInteractions;
 
 /**
@@ -65,19 +68,42 @@ class ScreenEvaluatorIntegrationTest {
     @Autowired private JdbcTemplate jdbc;
     @jakarta.persistence.PersistenceContext private jakarta.persistence.EntityManager entityManager;
 
+    /** How many stocks this test has made; JUnit starts every test with a new instance. */
+    private int stocks;
+
     @MockitoBean private TwelveDataService twelveData;
     @MockitoBean private YahooFinanceService yahoo;
     @MockitoSpyBean private HistoricalCandlestickService candlesticks;
-    @MockitoSpyBean private ElliottWaveDetectionService elliott;
-    @MockitoSpyBean private HarmonicPatternDetectionService harmonics;
+    @TestBean private ElliottWaveDetectionService elliott;
+    @TestBean private HarmonicPatternDetectionService harmonics;
+
+    static ElliottWaveDetectionService elliott() {
+        return recordingCallsTo(ElliottWaveDetectionService.class, new ElliottWaveDetectionService());
+    }
+
+    static HarmonicPatternDetectionService harmonics() {
+        return recordingCallsTo(HarmonicPatternDetectionService.class, new HarmonicPatternDetectionService());
+    }
+
+    /**
+     * A detector that records what the app asks of it. A spy would also record, and keep, every call the detector makes
+     * to its own helpers: 1.5 million for one candlestick scan of a stock, which filled the heap.
+     */
+    private static <T> T recordingCallsTo(Class<T> type, T detector) {
+        return mock(type, delegatesTo(detector));
+    }
 
     private ScreenRules.ScreenRule rule(String conditions) {
         return ScreenRules.parse(ScreenRulesTest.rule(conditions), catalog);
     }
 
-    /** A stock whose {@code count} weekday candles end on {@code last}, on a seeded random walk. */
+    /** The next stock of a test, whose {@code count} weekday candles end on {@code last}: the same ones on every run. */
     private StockAsset stock(int count, LocalDate last, String source) {
-        String symbol = "ZSC" + UUID.randomUUID().toString().replace("-", "").substring(0, 5).toUpperCase();
+        return stock("ZSC%05d".formatted(++stocks), count, last, source);
+    }
+
+    /** A stock whose {@code count} weekday candles end on {@code last}, on a random walk seeded with its symbol. */
+    private StockAsset stock(String symbol, int count, LocalDate last, String source) {
         jdbc.update("insert into stock_assets (ticker_symbol, company_name, exchange, currency, instrument_type) values (?, ?, 'NASDAQ', 'USD', 'EQUITY')",
                 symbol, symbol + " Inc.");
         List<LocalDate> days = new java.util.ArrayList<>();
@@ -239,10 +265,14 @@ class ScreenEvaluatorIntegrationTest {
 
     @Test
     void patternScansComeFromTheSharedStoreWithoutADetectorOrAProvider() {
-        StockAsset first = stock(1_250, DAY, "TWELVE_DATA");
+        // The series CI ran out of memory on (2026-12-24), when a spy recorded every call inside the detector.
+        StockAsset first = stock("ZSC0CFCA", 1_250, DAY, "TWELVE_DATA");
         StockAsset second = stock(1_250, DAY, "TWELVE_DATA");
         StockAsset ahead = stock(1_251, DAY.plusDays(3), "TWELVE_DATA");
         ScreenRules.ScreenRule patterns = rule(PATTERN_RULE_FAMILIES);
+
+        // Other tests of this class share the detectors; Spring only resets the mocks it made itself.
+        clearInvocations(elliott, harmonics);
 
         // Nothing stored yet: the families are not prepared, and nothing is computed to fill them.
         ScreenEvaluator.RunResult cold = screens.run(patterns, Universe.INDEX, DAY, List.of(first, second), null);
@@ -260,6 +290,9 @@ class ScreenEvaluatorIntegrationTest {
             data.evaluatesLatestOnly(true);
             data.warmSharedStore();
         }
+        // Counted, not listed: a failure must not print them.
+        assertThat(mockingDetails(elliott).getInvocations().size()).as("recorded Elliott detector calls").isBetween(1, 2_000);
+        assertThat(mockingDetails(harmonics).getInvocations().size()).as("recorded harmonic detector calls").isBetween(1, 2_000);
         clearInvocations(candlesticks, elliott, harmonics);
 
         ScreenEvaluator.RunResult warm = screens.run(patterns, Universe.INDEX, DAY, List.of(first, second, ahead), null);
