@@ -20,6 +20,12 @@ import java.util.Set;
 public class UsListings {
     /** US exchanges: Nasdaq (all tiers), NYSE, NYSE American, NYSE Arca, Cboe BZX and IEX. OTC venues are not listed. */
     public static final Set<String> US_EXCHANGES = Set.of("XNAS", "XNCM", "XNMS", "XNGS", "XNYS", "XASE", "ARCX", "BATS", "IEXG");
+    /**
+     * Exchange names a US listing carries when it has no venue code: imports create assets from reviewed index snapshots
+     * with the exchange only, so a null venue code is normal for them.
+     */
+    public static final Set<String> US_EXCHANGE_NAMES = Set.of("NASDAQ", "NASDAQGS", "NASDAQGM", "NASDAQCM", "NYSE", "NYSE ARCA",
+            "NYSEARCA", "NYSE AMERICAN", "NYSE MKT", "AMEX", "BATS", "CBOE", "CBOE BZX", "IEX", "US");
 
     private final StockAssetRepository assets;
 
