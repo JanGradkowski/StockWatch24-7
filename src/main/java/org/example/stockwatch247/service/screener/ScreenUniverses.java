@@ -22,7 +22,6 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
-import java.util.Set;
 import java.util.stream.Collectors;
 
 /**
@@ -35,12 +34,6 @@ public class ScreenUniverses {
     public static final int MAX_MEMBERS = 600;
     /** The US index universes, in the order the picker shows them. */
     public static final List<String> INDEXES = List.of("sp500", "nasdaq100", "dow");
-    /**
-     * Exchange names a listing carries when it has no venue code: imports create assets from reviewed index snapshots
-     * with the exchange only, so a null venue code is normal for them.
-     */
-    private static final Set<String> US_EXCHANGE_NAMES = Set.of("NASDAQ", "NASDAQGS", "NASDAQGM", "NASDAQCM", "NYSE", "NYSE ARCA",
-            "NYSEARCA", "NYSE AMERICAN", "NYSE MKT", "AMEX", "BATS", "CBOE", "CBOE BZX", "IEX", "US");
 
     private final JdbcTemplate jdbc;
     private final WatchlistIndexCatalog indexes;
@@ -126,7 +119,7 @@ public class ScreenUniverses {
         }
         String venue = exchange == null ? "" : exchange.strip().toUpperCase(Locale.ROOT);
         if (venue.isEmpty() || "UNKNOWN".equals(venue)) return Listing.UNVERIFIED;
-        return US_EXCHANGE_NAMES.contains(venue) ? Listing.US : Listing.NOT_US;
+        return UsListings.US_EXCHANGE_NAMES.contains(venue) ? Listing.US : Listing.NOT_US;
     }
 
     /** Each symbol's newest completed daily candle day; symbols without candles are left out. */
