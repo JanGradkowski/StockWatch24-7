@@ -1,0 +1,17 @@
+<!DOCTYPE html>
+<html lang="en" xmlns:th="http://www.thymeleaf.org">
+<body>
+<!--/* How a group of finished signals ended: one bar in three parts with its counts in words under it. The bar only repeats the words, so screen
+       readers skip it. The content security policy forbids style attributes, so the parts are SVG rectangles with plain width attributes. */-->
+<div th:fragment="ended(tally)" class="sr-ended">
+  <svg class="sr-bar" viewBox="0 0 100 10" preserveAspectRatio="none" aria-hidden="true" focusable="false">
+    <rect th:each="part : ${view.bar(tally)}" y="0" height="10" th:attr="x=${part.x()},width=${part.width()},class=${part.kind()}"/>
+  </svg>
+  <ul class="sr-counts">
+    <li class="is-target" th:text="#{signalResults.count.target(${tally.target()})}">12 hit target</li>
+    <li class="is-stopped" th:text="#{signalResults.count.stopped(${tally.stopped()})}">9 stopped out</li>
+    <li class="is-time" th:text="#{signalResults.count.time(${tally.time()})}">3 out of time</li>
+  </ul>
+</div>
+</body>
+</html>

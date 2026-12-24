@@ -410,7 +410,7 @@ public class AuthController {
     @GetMapping("/alerts/signals/{alertEventId}")
     public String signalDetailPage(@PathVariable Long alertEventId, Model model, Principal principal,
                                    @RequestParam(defaultValue = "") String returnTo) {
-        if (returnTo.length() <= 1024 && returnTo.matches("^/(signals|alerts/[0-9]+)(\\?[^\\r\\n#]*)?$")) {
+        if (returnTo.length() <= 1024 && returnTo.matches("^/(signals(/results)?|alerts/[0-9]+)(\\?[^\\r\\n#]*)?$")) {
             model.addAttribute("archiveReturnUrl", returnTo);
         }
         User currentUser = org.example.stockwatch247.security.CurrentAccount.find(userRepository, principal.getName()).orElse(null);

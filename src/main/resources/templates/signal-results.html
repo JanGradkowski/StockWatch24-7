@@ -1,0 +1,250 @@
+<!DOCTYPE html>
+<html lang="en" th:lang="${#locale.language}" xmlns:th="http://www.thymeleaf.org" th:attr="data-account-theme=${accountTheme},data-learning-mode=${learningMode == true ? 'on' : null}">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title th:text="#{signalResults.pageTitle}">Signal results &mdash; StockWatch 24/7</title>
+  <script th:src="@{/i18n/messages.js(lang=${#locale.language},v=${T(org.example.stockwatch247.i18n.I18nScriptController).VERSION})}"></script><script th:src="@{/js/theme.js}"></script><th:block th:replace="~{fragments/pwa :: head}"></th:block>
+  <link rel="stylesheet" th:href="@{/css/tokens.css}"><th:block th:replace="~{fragments/styles :: shared}"></th:block>
+  <link rel="stylesheet" th:href="@{/css/design.css}">
+  <link rel="stylesheet" th:href="@{/css/custom-alerts.css}">
+  <link rel="stylesheet" th:href="@{/css/signal-lists.css}">
+  <link rel="stylesheet" th:href="@{/css/refresh.css}">
+  <link rel="stylesheet" th:href="@{/css/app.css}">
+  <link rel="stylesheet" th:href="@{/css/signal-results.css}">
+  <script th:src="@{/js/design-ui.js}" defer></script>
+  <script th:src="@{/js/custom-alert-text.js}" defer></script>
+  <script th:src="@{/js/signal-results.js}" defer></script>
+</head>
+<body class="ui-refresh">
+
+<div th:replace="~{fragments/navbar :: navbar}"></div>
+
+<main class="page-container ca-page sa-page sr-page" th:with="total=${report.total()},single=${filter.pattern() != null},patternName=${filter.pattern() != null ? view.name(filter.pattern()) : null}">
+  <nav class="signal-breadcrumb" aria-label="Breadcrumb" th:aria-label="#{common.breadcrumb}">
+    <a th:href="@{/home}" th:text="#{sidebar.home}">Home</a>
+    <span aria-hidden="true">/</span>
+    <a th:href="@{/signals}" th:text="#{signals.all}">All signals</a>
+    <span aria-hidden="true">/</span>
+    <a th:if="${single}" th:href="${view.report()}" th:text="#{signalResults.title}">Signal results</a>
+    <span th:if="${single}" aria-hidden="true">/</span>
+    <span aria-current="page" th:text="${single ? patternName : #messages.msg('signalResults.title')}">Signal results</span>
+  </nav>
+
+  <header class="ca-alert-header">
+    <div class="ca-alert-title">
+      <h1 th:text="${single ? #messages.msg('signalResults.patternTitle', patternName) : #messages.msg('signalResults.title')}">Signal results</h1>
+      <p class="ca-alert-meta">
+        <span th:text="${single ? #messages.msg('signalResults.patternLead') : #messages.msg('signalResults.lead')}">How your past signals ended, added up by pattern.</span>
+        <button type="button" class="ca-link-button sa-guide-toggle" data-sr-guide-toggle aria-expanded="false" aria-controls="sr-guide" th:text="#{signalResults.howLink}">How this is counted</button>
+      </p>
+    </div>
+    <div class="ca-alert-actions"><span class="ca-ask-slot" data-ca-ask-slot></span></div>
+  </header>
+
+  <section id="sr-guide" class="sa-guide sr-guide" th:aria-label="#{signalResults.howLink}" aria-label="How this is counted" hidden>
+    <ul>
+      <li th:text="#{signalResults.guide.follow}">Each signal is followed until its plan ends.</li>
+      <li th:text="#{signalResults.guide.result}">The result is the change from entry to exit.</li>
+      <li th:text="#{signalResults.guide.wait}">A signal counts once its time limit has passed.</li>
+      <li th:text="#{signalResults.guide.plans}">Qualified trades and projections.</li>
+      <li th:text="#{signalResults.guide.median}">The median is the middle result.</li>
+      <li th:text="#{signalResults.guide.market(${marketName})}">The index over the same days.</li>
+      <li th:text="#{signalResults.guide.luck}">Patterns are ordered by number of signals.</li>
+    </ul>
+  </section>
+
+  <div class="sr-tools">
+    <nav th:unless="${single}" class="ca-segmented" th:aria-label="#{signalResults.familyAria}" aria-label="Pattern family">
+      <a th:href="${view.all()}" th:attr="aria-current=${filter.family() == null ? 'page' : null}" th:text="#{signalResults.family.all}">All</a>
+      <a th:each="key : ${ {'candlestick', 'elliott', 'harmonic'} }" th:href="${view.family(key)}"
+         th:attr="aria-current=${filter.family() != null and filter.family().key() == key ? 'page' : null}" th:text="#{${'signalResults.family.' + key}}">Candlestick</a>
+    </nav>
+    <a th:if="${single}" class="btn-secondary ca-btn-sm sr-back" th:href="${view.report()}"><svg viewBox="0 0 24 24" class="ca-icon" aria-hidden="true"><path d="M15 6l-6 6 6 6"/></svg><span th:text="#{signalResults.allPatterns}">All patterns</span></a>
+    <button type="button" class="btn-secondary sr-filters-toggle" data-sr-filters-toggle th:attr="aria-expanded=${filter.narrowed() ? 'true' : 'false'}" aria-controls="sr-filters">
+      <span th:text="#{signalResults.filtersToggle}">Filters</span><svg viewBox="0 0 24 24" class="ca-icon" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg></button>
+    <form id="sr-filters" class="sr-filters" th:classappend="${filter.narrowed()} ? ' is-open'" method="get" th:action="@{/signals/results}" data-sr-filters th:aria-label="#{signalResults.filtersAria}" aria-label="Filters">
+      <input th:if="${single}" type="hidden" name="pattern" th:value="${filter.pattern()}">
+      <input th:if="${!single and filter.family() != null}" type="hidden" name="family" th:value="${filter.family().key()}">
+      <input th:if="${filter.early()}" type="hidden" name="early" value="1">
+      <select name="interval" th:aria-label="#{signalResults.filter.interval}" aria-label="Interval">
+        <option value="" th:text="#{signalResults.filter.anyInterval}">All intervals</option>
+        <option th:each="span : ${ {'DAILY', 'WEEKLY', 'MONTHLY'} }" th:value="${#strings.toLowerCase(span)}" th:selected="${filter.interval() == span}" th:text="#{${'common.interval.' + span}}">Daily</option>
+      </select>
+      <select name="side" th:aria-label="#{signalResults.filter.side}" aria-label="Buy or sell">
+        <option value="" th:text="#{signalResults.filter.anySide}">Buy and sell</option>
+        <option value="buy" th:selected="${filter.buy() == true}" th:text="#{signalResults.filter.buy}">Buy signals</option>
+        <option value="sell" th:selected="${filter.buy() == false}" th:text="#{signalResults.filter.sell}">Sell signals</option>
+      </select>
+      <select name="plan" th:aria-label="#{signalResults.filter.plan}" aria-label="Trade plan">
+        <option value="" th:text="#{signalResults.filter.anyPlan}">All trade plans</option>
+        <option value="qualified" th:selected="${filter.qualified() == true}" th:text="#{signalResults.row.qualified}">Qualified trades</option>
+        <option value="projection" th:selected="${filter.qualified() == false}" th:text="#{signalResults.row.projection}">Projections</option>
+      </select>
+      <span class="sr-dates">
+        <label><span th:text="#{signalResults.filter.from}">Entered from</span> <input type="date" name="from" th:value="${filter.from()}"></label>
+        <label><span th:text="#{signalResults.filter.to}">to</span> <input type="date" name="to" th:value="${filter.to()}"></label>
+      </span>
+      <button type="submit" class="btn-secondary ca-btn-sm" th:text="#{signalResults.filter.show}">Show</button>
+      <a th:if="${filter.narrowed()}" class="ca-text-button" th:href="${view.cleared()}" th:text="#{technicalWatchlist.clearFilters}">Clear filters</a>
+    </form>
+  </div>
+
+  <div class="ca-triggers-empty" th:unless="${total.any()}" role="status">
+    <strong th:text="${filter.narrowed() ? #messages.msg('signalResults.empty.filtered') : #messages.msg('signalResults.empty.title')}">No finished signals yet</strong>
+    <p th:text="${filter.narrowed() ? #messages.msg('signalResults.empty.filteredText') : #messages.msg('signalResults.empty.text')}">A signal shows up here once its trade has ended.</p>
+  </div>
+
+  <section class="ca-kpis sr-kpis" th:if="${total.any()}" th:aria-label="#{signalResults.kpiAria}" aria-label="All these signals together">
+    <div class="ca-kpi">
+      <span class="ca-kpi-label" th:text="#{signalResults.kpi.finished}">Finished signals</span>
+      <strong class="ca-kpi-value" th:text="${#numbers.formatInteger(total.finished(), 1, 'DEFAULT')}">120</strong>
+      <span class="ca-kpi-note"><span th:text="${#messages.msg(#tr.pluralKey('signalResults.kpi.stocks', total.stocks()), total.stocks())}">20 stocks</span>,
+        <span th:text="${total.first() == total.last() ? #messages.msg('signalResults.kpi.day', view.date(total.first())) : #messages.msg('signalResults.kpi.period', view.date(total.first()), view.date(total.last()))}">entered 1 Jan 2026 – 30 Jun 2026</span></span>
+    </div>
+    <div class="ca-kpi">
+      <span class="ca-kpi-label" th:text="#{signalResults.kpi.target}">Reached target</span>
+      <strong class="ca-kpi-value" th:text="${total.enough() ? total.targetPercent() + '%' : total.target()}">50%</strong>
+      <span class="ca-kpi-note" th:text="#{signalResults.kpi.of(${total.target()}, ${total.finished()})}">60 of 120</span>
+    </div>
+    <div class="ca-kpi">
+      <span class="ca-kpi-label" th:text="#{signalResults.kpi.stopped}">Stopped out</span>
+      <strong class="ca-kpi-value" th:text="${total.enough() ? total.stoppedPercent() + '%' : total.stopped()}">30%</strong>
+      <span class="ca-kpi-note" th:text="#{signalResults.kpi.of(${total.stopped()}, ${total.finished()})}">36 of 120</span>
+    </div>
+    <div class="ca-kpi">
+      <span class="ca-kpi-label" th:text="#{signalResults.kpi.average}">Average result</span>
+      <th:block th:if="${total.enough()}">
+        <strong class="ca-kpi-value" th:classappend="${' ' + view.tone(total)}" th:text="${view.change(total.average())}">+1.0%</strong>
+        <span class="ca-kpi-note" th:text="#{signalResults.kpi.median(${view.change(total.median())})}">median +0.5%</span>
+        <span class="ca-kpi-note" th:if="${total.market() != null}" th:text="#{signalResults.kpi.market(${marketName}, ${view.change(total.market().index())})}">S&amp;P 500, same days: +0.2%</span>
+      </th:block>
+      <th:block th:unless="${total.enough()}">
+        <strong class="ca-kpi-value is-pending" th:text="#{signalResults.kpi.tooFew}">Too few yet</strong>
+        <span class="ca-kpi-note" th:text="#{signalResults.kpi.tooFewNote(10)}">Percentages and averages start at 10 finished signals.</span>
+      </th:block>
+    </div>
+  </section>
+
+  <p class="sr-note" th:with="waiting=${report.left('EARLY').signals()}" th:if="${filter.early() ? earlyCounted > 0 : report.left('EARLY').signals() > 0}">
+    <th:block th:unless="${filter.early()}">
+      <span th:text="${#messages.msg(#tr.pluralKey('signalResults.early.waiting', waiting), waiting)}">10 more signals have ended, but their time limit has not passed yet.</span>
+      <a th:href="${view.early(true)}" class="ca-link-button" th:text="#{signalResults.early.count}">Count them now</a>
+    </th:block>
+    <th:block th:if="${filter.early()}">
+      <span th:text="${#messages.msg(#tr.pluralKey('signalResults.early.counted', earlyCounted), earlyCounted)}">This includes 10 signals whose time limit has not passed yet.</span>
+      <a th:href="${view.early(false)}" class="ca-link-button" th:text="#{signalResults.early.leaveOut}">Leave them out</a>
+    </th:block>
+  </p>
+
+  <div class="ca-table-wrap" th:if="${total.any()}">
+    <table class="sr-table" th:classappend="${single} ? ' is-single'">
+      <caption class="visually-hidden" th:text="#{signalResults.table.caption}">How past signals ended, by pattern</caption>
+      <thead>
+        <tr>
+          <th scope="col" class="sr-col-name" th:text="${single ? #messages.msg('signalResults.filter.plan') : #messages.msg('signalResults.table.pattern')}">Pattern</th>
+          <th scope="col" class="sr-col-ended" th:text="#{signalResults.table.ended}">How they ended</th>
+          <th scope="col" class="sr-col-count" th:text="#{signalResults.table.signals}">Signals</th>
+          <th scope="col" class="sr-col-average" th:text="#{signalResults.table.average}">Average result</th>
+          <th th:unless="${single}" scope="col" class="sr-col-open"><span class="visually-hidden" th:text="#{signals.open}">Open</span></th>
+        </tr>
+      </thead>
+      <!--/* Together, then qualified trades beside projections: the two behave very differently. */-->
+      <tbody>
+        <th:block th:each="line : ${ {'all', 'qualified', 'projection'} }" th:with="tally=${line == 'all' ? total : (line == 'qualified' ? report.qualified() : report.projections())}">
+          <tr th:if="${tally.any() and (line == 'all' or filter.qualified() == null)}" class="sr-row" th:classappend="${line == 'all'} ? ' is-all'">
+            <th scope="row" class="sr-col-name"><span class="sr-name" th:text="#{${'signalResults.row.' + (filter.qualified() == null ? line : (filter.qualified() ? 'qualified' : 'projection'))}}">All signals</span></th>
+            <td class="sr-col-ended"><div th:replace="~{fragments/signal-results :: ended(${tally})}"></div></td>
+            <td class="sr-col-count"><span class="sr-count-number" th:text="${tally.finished()}">120</span><span class="sr-count-words" th:text="${#messages.msg(#tr.pluralKey('signalResults.row.count', tally.finished()), tally.finished())}">120 signals</span></td>
+            <td class="sr-col-average">
+              <th:block th:if="${tally.enough()}"><span class="ca-change" th:classappend="${' ' + view.tone(tally)}" th:text="${view.change(tally.average())}">+1.0%</span>
+                <small th:text="#{signalResults.kpi.median(${view.change(tally.median())})}">median +0.5%</small>
+                <small th:if="${tally.market() != null}" th:text="#{signalResults.row.market(${marketName}, ${view.change(tally.market().index())})}">S&amp;P 500: +0.2%</small></th:block>
+              <small th:unless="${tally.enough()}" th:text="#{signalResults.row.noAverage}">Too few for an average</small>
+            </td>
+            <td th:unless="${single}" class="sr-col-open"></td>
+          </tr>
+        </th:block>
+      </tbody>
+      <tbody th:unless="${single}">
+        <tr class="sr-heading"><th scope="rowgroup" colspan="5" th:text="#{signalResults.table.byPattern}">By pattern</th></tr>
+        <tr class="sr-row is-link" th:each="row : ${report.rows()}" data-sr-row>
+          <th scope="row" class="sr-col-name">
+            <a class="sr-name" data-sr-link th:href="${view.pattern(row)}" th:aria-label="#{signalResults.row.openAria(${view.name(row)})}" th:text="${view.name(row)}">Bullish Engulfing</a>
+            <small><span th:text="#{${'signalResults.family.' + row.family().key()}}">Candlestick</span> · <span th:text="#{signalResults.row.qualifiedCount(${row.tally().qualified()})}">5 qualified</span></small>
+            <small th:if="${row.tally().few()}" class="sr-few" th:text="#{signalResults.row.earlyResult}">Few signals, early result</small>
+          </th>
+          <td class="sr-col-ended"><div th:replace="~{fragments/signal-results :: ended(${row.tally()})}"></div></td>
+          <td class="sr-col-count"><span class="sr-count-number" th:text="${row.tally().finished()}">40</span><span class="sr-count-words" th:text="${#messages.msg(#tr.pluralKey('signalResults.row.count', row.tally().finished()), row.tally().finished())}">40 signals</span></td>
+          <td class="sr-col-average"><span class="ca-change" th:classappend="${' ' + view.tone(row.tally())}" th:text="${view.change(row.tally().average())}">+1.5%</span>
+            <small th:text="#{signalResults.kpi.median(${view.change(row.tally().median())})}">median +0.5%</small></td>
+          <td class="sr-col-open"><svg viewBox="0 0 24 24" class="ca-icon" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg></td>
+        </tr>
+        <tr class="sr-none" th:if="${#lists.isEmpty(report.rows())}"><td colspan="5" th:text="#{signalResults.noRows(10)}">No pattern has 10 finished signals with these filters yet.</td></tr>
+      </tbody>
+    </table>
+  </div>
+
+  <p class="sr-small" th:if="${!single and !#lists.isEmpty(report.small())}" th:with="n=${#lists.size(report.small())}">
+    <span th:text="${#messages.msg(#tr.pluralKey('signalResults.small.lead', n), n, 10)}">2 patterns have fewer than 10 finished signals, too few for a row:</span>
+    <th:block th:each="row, it : ${report.small()}"><a th:href="${view.pattern(row)}" th:text="${view.name(row)}">Doji</a><span th:text="${' (' + row.tally().finished() + ')' + (it.last ? '.' : ',')}"> (5),</span> </th:block>
+    <span th:text="#{signalResults.small.tail}">They are part of the figures above.</span>
+  </p>
+
+  <section class="ca-triggers sa-list sr-list" th:if="${single and total.any()}" aria-labelledby="sr-list-title">
+    <div class="ca-triggers-head"><h2 id="sr-list-title" th:text="#{signalResults.list.title}">The signals behind these figures</h2></div>
+    <div class="ca-table-wrap">
+      <table class="ca-triggers-table sr-signals">
+        <caption class="visually-hidden" th:text="#{signalResults.list.caption(${listPage}, ${listPages})}">Finished signals, page 1 of 1</caption>
+        <thead>
+          <tr>
+            <th scope="col" class="sr-signal-stock" th:text="#{signals.column.ticker}">Ticker</th>
+            <th scope="col" class="sr-signal-kind" th:text="#{signalResults.list.signal}">Signal</th>
+            <th scope="col" class="sr-signal-dates" th:text="#{signalResults.list.dates}">Entry – exit</th>
+            <th scope="col" class="sr-signal-ended" th:text="#{signalResults.list.ended}">How it ended</th>
+            <th scope="col" class="sr-signal-result" th:text="#{signalResults.list.result}">Result</th>
+            <th scope="col" class="ca-col-open"><span class="visually-hidden" th:text="#{signals.open}">Open</span></th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr class="sr-signal" th:each="signal : ${listed}" data-sr-row
+              th:with="side=${signal.buy() ? #messages.msg('signalResults.list.buy') : #messages.msg('signalResults.list.sell')}">
+            <td class="sr-signal-stock"><a class="ca-trigger-link" data-sr-link th:href="@{/alerts/signals/{id}(id=${signal.id()},returnTo=${listUrl})}"
+                th:aria-label="#{signalResults.list.openAria(${signal.symbol()}, ${side}, ${view.date(signal.started())})}" th:text="${signal.symbol()}">AAPL</a><span class="sa-company" th:text="${signal.company()}">Apple Inc.</span></td>
+            <td class="sr-signal-kind"><span class="sa-direction" th:classappend="${signal.buy() ? ' is-buy' : ' is-sell'}" th:text="${side}">Buy</span> · <span th:text="#{${'common.interval.' + signal.interval()}}">Daily</span>
+              <small th:text="${signal.qualified() ? #messages.msg('signalResults.list.qualified') : #messages.msg('signalResults.list.projection')}">Qualified trade</small></td>
+            <td class="sr-signal-dates"><span th:text="${view.date(signal.started())}">5 Jan 2026</span> – <span th:text="${view.date(signal.ended())}">12 Jan 2026</span></td>
+            <td class="sr-signal-ended"><span class="sr-end" th:classappend="${signal.ending().name() == 'TARGET' ? ' is-target' : (signal.ending().name() == 'STOPPED' ? ' is-stopped' : ' is-time')}" th:text="#{${'signalResults.ending.' + signal.ending()}}">Reached target</span></td>
+            <td class="sr-signal-result"><span class="ca-change" th:classappend="${' ' + view.tone(signal.result())}" th:text="${view.change(signal.result())}">+2.0%</span></td>
+            <td class="ca-col-open"><svg viewBox="0 0 24 24" class="ca-icon" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg></td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+    <nav th:if="${listPages > 1}" class="sa-pager" th:aria-label="#{signalResults.list.pagesAria}" aria-label="Pages of signals">
+      <a th:if="${previousUrl != null}" class="ca-pager-step" th:href="${previousUrl}" rel="prev" th:aria-label="#{signals.previousPage}" th:title="#{signals.previousPage}"><svg viewBox="0 0 24 24" class="ca-icon" aria-hidden="true"><path d="M15 6l-6 6 6 6"/></svg></a>
+      <span th:unless="${previousUrl != null}" class="ca-pager-step is-disabled" aria-hidden="true"><svg viewBox="0 0 24 24" class="ca-icon"><path d="M15 6l-6 6 6 6"/></svg></span>
+      <span class="ca-pager-place" th:text="#{common.pageOf(${listPage}, ${listPages})}">Page 1 of 3</span>
+      <a th:if="${nextUrl != null}" class="ca-pager-step" th:href="${nextUrl}" rel="next" th:aria-label="#{signals.nextPage}" th:title="#{signals.nextPage}"><svg viewBox="0 0 24 24" class="ca-icon" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg></a>
+      <span th:unless="${nextUrl != null}" class="ca-pager-step is-disabled" aria-hidden="true"><svg viewBox="0 0 24 24" class="ca-icon"><path d="M9 6l6 6-6 6"/></svg></span>
+    </nav>
+  </section>
+
+  <details class="sr-counted" th:if="${anySignals}" th:with="counted=${total.finished()},all=${total.finished() + report.leftOut()}">
+    <summary><svg viewBox="0 0 24 24" class="ca-icon" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg><span th:text="#{signalResults.counted.summary(${counted}, ${all})}">What is counted: 120 of 200 signals</span></summary>
+    <p th:text="${report.leftOut() == 0 ? #messages.msg('signalResults.counted.none') : #messages.msg('signalResults.counted.lead')}">Of the signals that match these filters, the page leaves out:</p>
+    <dl class="sr-groups" th:if="${report.leftOut() > 0}">
+      <div th:each="group : ${ {'OLDER_RULES', 'NO_PLAN', 'OPEN', 'EARLY', 'NOT_ENTERED', 'REVISED', 'DUPLICATE', 'UNUSABLE', 'DELETED'} }" th:with="left=${report.left(group)}" th:if="${report.left(group).signals() > 0}">
+        <dt><span class="sr-group-count" th:text="${left.signals()}">80</span> <span th:text="#{${'signalResults.group.' + group}}">Older trade rules</span></dt>
+        <dd><span th:text="#{${'signalResults.group.' + group + '.text'}}">These plans entered at a price nobody could still trade at.</span>
+          <span class="sr-group-average" th:if="${(group == 'DELETED' or group == 'REVISED') and left.finished() > 0}" th:text="#{signalResults.counted.finished(${left.finished()}, ${view.change(left.average())})}">20 of them had finished, average +0.5%</span></dd>
+      </div>
+    </dl>
+    <p th:if="${total.market() != null and total.market().signals() < counted}" th:text="#{signalResults.counted.market(${marketName}, ${total.market().signals()}, ${counted})}">The S&amp;P 500 comparison covers 100 of the 120 counted signals.</p>
+    <p th:if="${report.foundLate() > 0}" th:text="${#messages.msg(#tr.pluralKey('signalResults.counted.late', report.foundLate()), report.foundLate())}">2 counted Elliott signals were recorded only after they had ended.</p>
+  </details>
+
+  <p class="ca-disclaimer" th:text="#{signalResults.disclaimer}">Results are modelled on completed candles before costs, tax and dividends.</p>
+</main>
+</body>
+</html>
