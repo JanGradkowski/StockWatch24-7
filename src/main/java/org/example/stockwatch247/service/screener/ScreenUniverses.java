@@ -236,13 +236,18 @@ public class ScreenUniverses {
         return index;
     }
 
-    /** An index's members as the nightly job last rebuilt them, symbol order; all are US listings (reviewed snapshots). */
+    /**
+     * An index's members as the nightly job last rebuilt them, symbol order. The reviewed snapshot says they are US stocks,
+     * but a ticker's stored row, and so its candles, can be another market's listing (RTX in Vienna, in euros). Such a
+     * member is not checked: its prices aren't the index stock's.
+     */
     public List<Member> indexMembers(String id) {
         return jdbc.query("""
-                select a.id, a.ticker_symbol, a.company_name
+                select a.id, a.ticker_symbol, a.company_name, a.currency, a.mic_code
                 from screen_universe_members m join stock_assets a on a.id = m.stock_asset_id
                 where m.universe_id = ? order by a.ticker_symbol
-                """, (row, index) -> new Member(row.getLong(1), row.getString(2).toUpperCase(Locale.ROOT), row.getString(3), Listing.US), id);
+                """, (row, index) -> new Member(row.getLong(1), row.getString(2).toUpperCase(Locale.ROOT), row.getString(3),
+                UsListings.isForeignListing(row.getString(4), row.getString(5)) ? Listing.NOT_US : Listing.US), id);
     }
 
     /**

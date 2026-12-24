@@ -69,4 +69,15 @@ class UsListingsTest {
                 .isInstanceOf(UserInputException.class)
                 .hasMessage("Only US-listed stocks and ETFs can be shared for now.");
     }
+
+    @Test
+    void aForeignListingIsKnownByItsCurrencyOrVenueCodeOnly() {
+        assertThat(UsListings.isForeignListing("EUR", "XWBO")).isTrue();
+        assertThat(UsListings.isForeignListing("EUR", null)).isTrue();
+        assertThat(UsListings.isForeignListing("USD", "XLON")).isTrue();
+        assertThat(UsListings.isForeignListing(" usd ", " xnys ")).isFalse();
+        // An index import stores neither a venue code nor a country, and older rows can lack the currency.
+        assertThat(UsListings.isForeignListing("USD", null)).isFalse();
+        assertThat(UsListings.isForeignListing(null, " ")).isFalse();
+    }
 }

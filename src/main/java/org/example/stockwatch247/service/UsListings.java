@@ -27,6 +27,19 @@ public class UsListings {
     public static final Set<String> US_EXCHANGE_NAMES = Set.of("NASDAQ", "NASDAQGS", "NASDAQGM", "NASDAQCM", "NYSE", "NYSE ARCA",
             "NYSEARCA", "NYSE AMERICAN", "NYSE MKT", "AMEX", "BATS", "CBOE", "CBOE BZX", "IEX", "US");
 
+    /**
+     * Whether stored metadata places a listing outside the US exchanges: another currency, or another venue's code. This is
+     * for tickers known to be US ones, such as index members, whose stored row may be another market's listing under the
+     * same ticker (RTX in Vienna). Missing details, unfamiliar exchange names ("United States") and the country don't
+     * count: US stocks can have them, and a Nasdaq stock's stored country can be wrong (SPCX said Switzerland). False is
+     * no proof of a US listing: for that, see {@link #isUsListed}.
+     */
+    public static boolean isForeignListing(String currency, String micCode) {
+        String money = currency == null ? "" : currency.strip();
+        String mic = micCode == null ? "" : micCode.strip().toUpperCase(Locale.ROOT);
+        return !money.isEmpty() && !"USD".equalsIgnoreCase(money) || !mic.isEmpty() && !US_EXCHANGES.contains(mic);
+    }
+
     private final StockAssetRepository assets;
 
     public UsListings(StockAssetRepository assets) {

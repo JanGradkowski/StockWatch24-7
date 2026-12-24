@@ -7,6 +7,7 @@ import org.example.stockwatch247.model.enums.MarketDataProvider;
 import org.example.stockwatch247.repository.StockAssetRepository;
 import org.junit.jupiter.api.Test;
 import org.springframework.http.MediaType;
+import org.springframework.test.web.client.ExpectedCount;
 import org.springframework.test.web.client.MockRestServiceServer;
 import org.springframework.web.client.RestTemplate;
 
@@ -138,6 +139,51 @@ class YahooFinanceServiceTest {
             var service = new YahooFinanceService(rest,new ObjectMapper(),repository,"https://query1.finance.yahoo.com",true);
             assertThat(service.getTimeSeries(symbol,"1d",10)).hasSize(1);
             assertThat(asset.getTickerSymbol()).isEqualTo(symbol);
+            server.verify();
+        }
+    }
+
+    @Test
+    void brownFormansClassSharesUseYahoosDashAndTheSnapshotsNameMatches() throws Exception {
+        // As the index import stores it: the snapshot's name (with an en dash) and exchange, no venue code or country.
+        var member = new WatchlistIndexCatalog(new ObjectMapper()).instrument("BF.B");
+        assertThat(member.name()).isEqualTo("Brown\u2013Forman");
+        var asset = new StockAsset(); asset.setTickerSymbol("BF.B"); asset.setCompanyName(member.name());
+        asset.setExchange(member.exchange()); asset.setCurrency(member.currency());
+        asset.setInstrumentType(InstrumentType.EQUITY);
+        var repository = mock(StockAssetRepository.class);
+        when(repository.findByTickerSymbolIgnoreCase("BF.B")).thenReturn(Optional.of(asset));
+        when(repository.save(any())).thenAnswer(invocation -> invocation.getArgument(0));
+        var rest = new RestTemplate();
+        var server = MockRestServiceServer.bindTo(rest).build();
+        server.expect(ExpectedCount.twice(), requestTo(containsString("/v8/finance/chart/BF-B?"))).andRespond(withSuccess("""
+                {"chart":{"result":[{"meta":{"symbol":"BF-B","currency":"USD","longName":"Brown-Forman Corporation",
+                  "exchangeName":"NYQ","fullExchangeName":"NYSE","instrumentType":"EQUITY","regularMarketPrice":104,
+                  "chartPreviousClose":100,"exchangeTimezoneName":"America/New_York","dataGranularity":"1d"},
+                  "timestamp":[1790002800],"indicators":{"quote":[{"open":[100],"high":[105],"low":[99],"close":[104],"volume":[1000]}]}}],"error":null}}
+                """, MediaType.APPLICATION_JSON));
+        var service = new YahooFinanceService(rest, new ObjectMapper(), repository, "https://query1.finance.yahoo.com", true);
+
+        assertThat(service.getTimeSeries("BF.B", "1d", 10)).singleElement()
+                .satisfies(bar -> assertThat(bar.providerSymbol()).isEqualTo("BF-B"));
+        assertThat(service.getQuote("BF.B")).isPresent();
+        assertThat(asset.getTickerSymbol()).isEqualTo("BF.B");
+        server.verify();
+    }
+
+    @Test
+    void aDotInAnyOtherTickerStaysAnExchangeSuffix() {
+        // "ABC.B" could be a class share too, but only reviewed tickers are translated.
+        for (String symbol : List.of("SAP.DE", "ABC.B")) {
+            var rest = new RestTemplate();
+            var server = MockRestServiceServer.bindTo(rest).build();
+            server.expect(requestTo(containsString("/v8/finance/chart/" + symbol + "?")))
+                    .andRespond(org.springframework.test.web.client.response.MockRestResponseCreators.withStatus(
+                            org.springframework.http.HttpStatus.TOO_MANY_REQUESTS));
+            var service = new YahooFinanceService(rest, new ObjectMapper(), mock(StockAssetRepository.class),
+                    "https://query1.finance.yahoo.com", true);
+            assertThatThrownBy(() -> service.getTimeSeries(symbol, "1d", 10))
+                    .isInstanceOf(YahooFinanceService.ProviderUnavailableException.class);
             server.verify();
         }
     }
