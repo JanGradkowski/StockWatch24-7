@@ -179,6 +179,13 @@ public class YahooFinanceService {
         this.candleRepository = candleRepository;
     }
 
+    private WatchlistIndexCatalog indexCatalog;
+
+    @Autowired
+    void configureIndexCatalog(WatchlistIndexCatalog indexCatalog) {
+        this.indexCatalog = indexCatalog;
+    }
+
     /**
      * Search and exchange-suffix guesses are discovery tools for a new ticker. Once candles are stored
      * under an unconfirmed identity, only the listing that produced them may extend the series.
@@ -673,7 +680,12 @@ public class YahooFinanceService {
                 meta.path("longName").asText(""),
                 meta.path("shortName").asText("")
         );
+        // A reviewed index member's exact ticker needs no name match, but its currency and type are still checked.
+        boolean reviewedMembersOwnTicker = normalizeSymbol(providerSymbol)
+                .equals(normalizeSymbol(asset.getTickerSymbol()))
+                && isReviewedUsIndexMember(asset);
         if (!authoritativeExactUsSymbol
+                && !reviewedMembersOwnTicker
                 && !returnedName.isBlank()
                 && !sameCompany(asset.getCompanyName(), returnedName)
                 && !sameCompany(asset.getCompanyName(), meta.path("shortName").asText(""))) {
@@ -766,6 +778,27 @@ public class YahooFinanceService {
         return country.equals("US")
                 || country.equals("USA")
                 || country.contains("UNITED STATES");
+    }
+
+    /**
+     * A US index member without a venue code or country, as an import or the screener creates it from the reviewed index
+     * snapshot. The snapshot says which company owns the ticker, and its short names ("Coca-Cola", "Wabtec") often differ
+     * from Yahoo's, so comparing names would reject the right listing. Any other asset without a venue code keeps the
+     * name check: its ticker may belong to another company now.
+     */
+    private boolean isReviewedUsIndexMember(StockAsset asset) {
+        if (indexCatalog == null || !normalizeSymbol(asset.getMicCode()).isEmpty()
+                || !normalizeSymbol(asset.getCountry()).isEmpty()
+                || !isUsDollarListing(asset.getExchange(), asset.getCurrency())) {
+            return false;
+        }
+        String ticker = normalizeSymbol(asset.getTickerSymbol());
+        WatchlistIndexCatalog.Instrument member = hasExchangeSuffix(ticker) ? null : indexCatalog.instrument(ticker);
+        return member != null && isUsDollarListing(member.exchange(), member.currency());
+    }
+
+    private boolean isUsDollarListing(String exchange, String currency) {
+        return UsListings.US_EXCHANGE_NAMES.contains(normalizeSymbol(exchange)) && "USD".equals(normalizeSymbol(currency));
     }
 
     private boolean hasMeaningfulCompanyName(String companyName, String symbol) {

@@ -540,6 +540,22 @@ public class MarketDataService {
         }
     }
 
+    /**
+     * The newest daily candle before {@code before} that Yahoo Finance has now, or empty when it can't be asked. Nothing
+     * is stored: while the US market is open, Yahoo Finance can leave the previous day empty (seen on 2026-12-23), and
+     * stored rows from Twelve Data would hide that.
+     */
+    public java.util.OptionalLong newestYahooDay(String rawSymbol, long before) {
+        String symbol = SecurityInputValidator.requireMarketSymbol(rawSymbol);
+        try {
+            return yahooFinanceService.getTimeSeries(symbol, "1d", 10).stream().mapToLong(MarketDataBar::timestamp)
+                    .filter(timestamp -> timestamp < before).max();
+        } catch (RuntimeException failure) {
+            log.info("Yahoo Finance could not say which day it has for {}: {}", symbol, failureMessage(failure));
+            return java.util.OptionalLong.empty();
+        }
+    }
+
     /** One more bar than a screen reads (1,199), so a re-download replaces the whole window. */
     public static final int SCREEN_REFRESH_MAX_BARS = 1_200;
     /** Hourly rows behind an Elliott key: Twelve Data's most per request. */

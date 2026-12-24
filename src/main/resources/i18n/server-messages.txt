@@ -2489,11 +2489,11 @@ pl: Wybierz listę obserwowanych do skanowania.
 en: Choose a watchlist or an index to screen.
 pl: Wybierz listę obserwowanych albo indeks do skanowania.
 
-en: This index is being prepared for the first time tonight. Try again tomorrow.
-pl: Ten indeks jest dziś w nocy przygotowywany po raz pierwszy. Spróbuj jutro.
+en: This index is being prepared for the first time. Try again later.
+pl: Ten indeks jest przygotowywany po raz pierwszy. Spróbuj później.
 
-en: Pattern and outlook screens on this index open again when tonight's data is ready.
-pl: Skany formacji i ocen na tym indeksie wrócą, gdy dzisiejsze nocne dane będą gotowe.
+en: Pattern and outlook screens on this index open again when the new data is ready.
+pl: Skany formacji i ocen na tym indeksie wrócą, gdy nowe dane będą gotowe.
 
 en: Screens run on lists of up to {0} stocks; this one has {1}.
 pl: Skany działają na listach liczących do {0} spółek; ta ma {1}.

@@ -20,14 +20,17 @@ import org.springframework.context.event.EventListener;
 import org.springframework.jdbc.core.ConnectionCallback;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.scheduling.annotation.Scheduled;
+import org.springframework.scheduling.support.CronExpression;
 import org.springframework.stereotype.Service;
 
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.time.DayOfWeek;
+import java.time.Duration;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.ZoneOffset;
+import java.time.ZonedDateTime;
 import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.Comparator;
@@ -45,7 +48,8 @@ import java.util.UUID;
  * <ol>
  *     <li><b>Opening</b> (00:15 and 05:00 UTC, Tuesday to Saturday, one instance): membership from the snapshot; a probe
  *     of three Dow members finds the day D the provider has (a holiday probes no newer day and costs three credits);
- *     each member gets a PENDING row for D. The 05:00 pass also retries the night's failures.</li>
+ *     each member gets a PENDING row for D. The 05:00 pass also retries the night's failures. A server that was off at
+ *     both times opens the missed night when it starts ({@link #catchUp()}).</li>
  *     <li><b>Slices</b> (the {@code universe-day} queue, 20 seconds, any instance): claim PENDING members with a lease.
  *     A member already on D whose window came from Twelve Data needs nothing; others get one download. A slice pauses
  *     while alert checks run, goes on from Yahoo Finance at the end of the credits checks leave
@@ -80,6 +84,13 @@ public class PreparedDayJob {
     /** Daily rows the market comparison reads ({@code TechnicalOutlookService.MARKET_HISTORY_CANDLES}). */
     static final int BENCHMARK_ROWS = 420;
     private static final long OPEN_LOCK = 7_510_116L;
+    /** A catch-up that reaches no provider (a computer still connecting) tries again this much later, this many times... */
+    static final Duration CATCH_UP_RETRY = Duration.ofMinutes(10);
+    static final int CATCH_UP_TRIES = 6;
+    /** ...and then this much later, as it does while the providers don't have the missed day. */
+    static final Duration CATCH_UP_WAIT = Duration.ofHours(1);
+    /** How far back a missed opening is looked for: more than any gap between two openings. */
+    private static final Duration DUE_LOOKBACK = Duration.ofDays(14);
 
     private final JdbcTemplate jdbc;
     private final MarketDataService market;
@@ -111,6 +122,16 @@ public class PreparedDayJob {
     /** When Yahoo Finance last answered, and the stocks it refused since the night opened. */
     private volatile long yahooAnswered = System.nanoTime();
     private final Map<Long, Refusals> refusals = new java.util.concurrent.ConcurrentHashMap<>();
+    private boolean catchUpEnabled;
+    /** The two openings' schedules; null when switched off ("-"). */
+    private CronExpression firstPass;
+    private CronExpression finalPass;
+    /** The night missed before this start is prepared, or left to the next scheduled opening. */
+    private volatile boolean caughtUp;
+    private volatile Instant nextCatchUp = Instant.EPOCH;
+    private int catchUpTries;
+    /** A day the catch-up opened from Yahoo Finance alone, which didn't have the missed one yet. */
+    private volatile LocalDate yahooOnlyDay;
 
     /** {@code own}: refusals while other stocks were served, so they are about this stock. */
     private record Refusals(int own, long at) { }
@@ -181,6 +202,27 @@ public class PreparedDayJob {
         this.yahooIntervalNanos = java.util.concurrent.TimeUnit.MILLISECONDS.toNanos(Math.max(0, intervalMillis));
     }
 
+    /**
+     * Decision of 2026-12-23: a night missed while the server was off is prepared when it starts. Unless set, it follows
+     * {@code alerts.schedule.enabled}: a server started without its schedules has missed nothing.
+     */
+    @Autowired
+    void configureCatchUp(@Value("${screener.refresh.catch-up.enabled:${alerts.schedule.enabled:true}}") boolean enabled,
+                          @Value("${screener.refresh.cron:0 15 0 * * TUE-SAT}") String cron,
+                          @Value("${screener.refresh.retry-cron:0 0 5 * * TUE-SAT}") String retryCron) {
+        this.catchUpEnabled = enabled;
+        this.firstPass = schedule(cron);
+        this.finalPass = schedule(retryCron);
+        this.caughtUp = false;
+        this.nextCatchUp = Instant.EPOCH;
+        this.catchUpTries = 0;
+        this.yahooOnlyDay = null;
+    }
+
+    private static CronExpression schedule(String cron) {
+        return cron == null || Scheduled.CRON_DISABLED.equals(cron.strip()) ? null : CronExpression.parse(cron);
+    }
+
     /** The universes a night prepares: the configured indexes, then the screened lists when they are on. */
     private List<String> tonightsUniverses() {
         if (!screenedLists) return universes;
@@ -204,12 +246,114 @@ public class PreparedDayJob {
 
     @Scheduled(cron = "${screener.refresh.cron:0 15 0 * * TUE-SAT}", zone = "UTC")
     public void nightly() {
+        caughtUp = true;
         open(false);
     }
 
     @Scheduled(cron = "${screener.refresh.retry-cron:0 0 5 * * TUE-SAT}", zone = "UTC")
     public void retry() {
+        caughtUp = true;
         open(true);
+    }
+
+    /**
+     * Prepares the night this server missed while it was off. It looks before the first slice (60 s), as both use the
+     * {@code universe-day} queue; when a slice has the queue, it looks again a minute later. The next scheduled opening
+     * ends it.
+     */
+    @Scheduled(fixedDelayString = "${screener.refresh.catch-up.delay-ms:60000}", initialDelayString = "${screener.refresh.catch-up.initial-delay-ms:40000}")
+    public void catchUp() {
+        if (!enabled || !catchUpEnabled || caughtUp || dispatcher == null || Instant.now().isBefore(nextCatchUp)) return;
+        dispatcher.submit("universe-day", () -> catchUp(Instant.now()));
+    }
+
+    /** An opening that was due: its trading day (the last weekday before it) and whether it was the 05:00 pass. */
+    record Due(Instant at, LocalDate day, boolean finalPass) { }
+
+    void catchUp(Instant now) {
+        if (caughtUp || now.isBefore(nextCatchUp)) return;
+        Due due = lastDue(now).orElse(null);
+        if (due == null || opened(due.day())) {
+            // Members an interrupted night left PENDING need no opening: the slices go on with them.
+            caughtUp = true;
+            return;
+        }
+        // Set before the work, so an opening that throws waits its turn like one that reaches no provider.
+        catchUpTries++;
+        nextCatchUp = now.plus(catchUpTries <= CATCH_UP_TRIES ? CATCH_UP_RETRY : CATCH_UP_WAIT);
+        LocalDate yahooDay = null;
+        if (needsYahoo()) {
+            yahooDay = yahooDay().orElse(null);
+            if (yahooDay == null) {
+                log.info("Screener refresh: the night of {} was missed, and Yahoo Finance can't be reached; trying again later.", due.day());
+                return;
+            }
+        }
+        if (yahooDay != null && yahooDay.isBefore(due.day())) {
+            // Opened for the missed day, the stocks Twelve Data's credits don't cover would all miss it. The newest day
+            // Yahoo Finance has can be prepared whole; the missed one follows when it's there (after a holiday, never).
+            nextCatchUp = now.plus(CATCH_UP_WAIT);
+            if (yahooDay.equals(yahooOnlyDay)) return;
+            log.info("Screener refresh: the night of {} (due {}) was missed, and Yahoo Finance has no candles for it now; preparing {}"
+                    + " and looking for the newer day every {} minutes.", due.day(), due.at(), yahooDay, CATCH_UP_WAIT.toMinutes());
+            open(due.finalPass(), yahooDay);
+            return;
+        }
+        log.info("Screener refresh: the night of {} (due {}) was missed; preparing it now.", due.day(), due.at());
+        Outcome outcome = open(due.finalPass());
+        // The next look ends the catch-up when the missed day is open. When the probe found an older one (a holiday, or
+        // probe stocks refreshed minutes ago, before the provider had the day), it asks again.
+        if (outcome != Outcome.PROVIDER_UNREACHABLE && outcome != Outcome.BUSY) nextCatchUp = now.plus(CATCH_UP_WAIT);
+    }
+
+    /** Whether the credits left can't cover every index stock's day, week and month, so Yahoo Finance fills in. */
+    private boolean needsYahoo() {
+        return yahooFallback && budget.measure().allowed() < 3L * members.snapshotSize(universes);
+    }
+
+    /** The newest completed day Yahoo Finance has for at least two probe stocks, whatever is stored. */
+    private Optional<LocalDate> yahooDay() {
+        long completedBefore = completion.firstIncompleteCandleTimestamp(TimeInterval.DAILY);
+        List<LocalDate> newest = new ArrayList<>();
+        for (String symbol : PROBE) {
+            if (!paceYahoo()) return Optional.empty();
+            market.newestYahooDay(symbol, completedBefore).ifPresent(timestamp -> newest.add(ScreenDataDay.dayOf(timestamp)));
+        }
+        return twoReach(newest);
+    }
+
+    /** The newest opening due by {@code now}; empty when neither is scheduled. */
+    Optional<Due> lastDue(Instant now) {
+        Instant first = lastRun(firstPass, now);
+        Instant last = lastRun(finalPass, now);
+        if (first == null && last == null) return Optional.empty();
+        boolean isFinal = first == null || last != null && !last.isBefore(first);
+        Instant at = isFinal ? last : first;
+        LocalDate day = ScreenDataDay.dayOf(completion.firstIncompleteCandleTimestamp(TimeInterval.DAILY, at)).minusDays(1);
+        while (day.getDayOfWeek() == DayOfWeek.SATURDAY || day.getDayOfWeek() == DayOfWeek.SUNDAY) day = day.minusDays(1);
+        return Optional.of(new Due(at, day, isFinal));
+    }
+
+    private static Instant lastRun(CronExpression schedule, Instant now) {
+        if (schedule == null) return null;
+        Instant latest = null;
+        ZonedDateTime next = schedule.next(now.minus(DUE_LOOKBACK).atZone(ZoneOffset.UTC));
+        while (next != null && !next.toInstant().isAfter(now)) {
+            latest = next.toInstant();
+            next = schedule.next(next);
+        }
+        return latest;
+    }
+
+    /**
+     * Every configured index has {@code day} or a newer one, finished or not. The code has no holiday calendar, so after
+     * an exchange holiday this is false and the opening's probe finds nothing newer.
+     */
+    private boolean opened(LocalDate day) {
+        Integer opened = jdbc.queryForObject("""
+                select count(distinct universe_id) from screen_prepared_days where universe_id = any (?) and trading_day >= ?
+                """, Integer.class, universes.toArray(String[]::new), day);
+        return opened != null && opened == universes.size();
     }
 
     @Scheduled(fixedDelayString = "${screener.refresh.dispatch-delay-ms:20000}", initialDelayString = "${screener.refresh.initial-delay-ms:60000}")
@@ -260,13 +404,19 @@ public class PreparedDayJob {
 
     /** Opens the night's work; the 05:00 pass ({@code finalPass}) also retries members that failed. */
     public Outcome open(boolean finalPass) {
+        return open(finalPass, null);
+    }
+
+    /** With {@code yahooDay}, the night of that day, from Yahoo Finance alone; otherwise the probe finds the day. */
+    private Outcome open(boolean finalPass, LocalDate yahooDay) {
         if (!enabled) return Outcome.OFF;
         Outcome[] outcome = {Outcome.BUSY};
-        locked(() -> outcome[0] = openLocked(finalPass));
+        locked(() -> outcome[0] = openLocked(finalPass, yahooDay));
         return outcome[0];
     }
 
-    private Outcome openLocked(boolean finalPass) {
+    private Outcome openLocked(boolean finalPass, LocalDate yahooDay) {
+        yahooOnlyDay = yahooDay;
         members.rebuild(universes);
         int screened = 0;
         if (screenedLists) {
@@ -274,13 +424,13 @@ public class PreparedDayJob {
         } else {
             members.clearScreened();
         }
-        int reached = probeRefresh();
+        int reached = yahooDay != null ? PROBE.size() : probeRefresh();
         if (reached < 2) {
             log.warn("Screener refresh: Twelve Data{} answered for {} of the probe stocks {}; the night is not opened and the {} pass tries again.",
                     yahooFallback ? " or Yahoo Finance" : "", reached, PROBE, finalPass ? "next night's" : "05:00");
             return Outcome.PROVIDER_UNREACHABLE;
         }
-        LocalDate day = probe().orElse(null);
+        LocalDate day = yahooDay != null ? yahooDay : probe().orElse(null);
         if (day == null) {
             log.warn("Screener refresh: the probe found no day two of {} reach.", PROBE);
             return Outcome.NO_DAY;
@@ -356,16 +506,17 @@ public class PreparedDayJob {
      */
     void refreshBenchmark(LocalDate day) {
         String outcome;
+        boolean yahooOnly = day.equals(yahooOnlyDay);
         Integer stored = jdbc.queryForObject("select count(*) from candles where symbol = ? and time_interval = '1d' and source = 'TWELVE_DATA'",
                 Integer.class, BENCHMARK);
         try {
             // Without a stored window the first request brings the whole one: the comparison reads 420 rows.
             int size = stored != null && stored >= BENCHMARK_ROWS ? DELTA_BARS : WINDOW + 1;
-            MarketDataService.CandleSyncResult result = market.refreshForScreens(BENCHMARK, "1d", size, true);
-            if (result.failureMessage() == null && size == DELTA_BARS && !benchmarkFromTwelveData(day)) {
+            MarketDataService.CandleSyncResult result = yahooOnly ? null : market.refreshForScreens(BENCHMARK, "1d", size, true);
+            if (!yahooOnly && result.failureMessage() == null && size == DELTA_BARS && !benchmarkFromTwelveData(day)) {
                 result = market.refreshForScreens(BENCHMARK, "1d", WINDOW + 1, false);
             }
-            outcome = result.failureMessage() != null ? result.failureMessage() : String.valueOf(result.source());
+            outcome = yahooOnly ? "not asked" : result.failureMessage() != null ? result.failureMessage() : String.valueOf(result.source());
         } catch (MarketDataProviderRequestBudget.BudgetUnavailableException refused) {
             outcome = "refused by the request budget: " + refused.getMessage();
         }
@@ -439,20 +590,18 @@ public class PreparedDayJob {
     /** D: the newest completed daily date at least two probe stocks reach after their refresh (§2.3). */
     Optional<LocalDate> probe() {
         long completedBefore = completion.firstIncompleteCandleTimestamp(TimeInterval.DAILY);
-        Map<LocalDate, Integer> reached = new HashMap<>();
+        List<LocalDate> reached = new ArrayList<>();
         for (String symbol : PROBE) {
             Long newest = jdbc.query("select max(timestamp) from candles where symbol = ? and time_interval = '1d' and timestamp < ?",
                     result -> result.next() ? (Long) result.getObject(1) : null, symbol, completedBefore);
-            if (newest != null) reached.merge(ScreenDataDay.dayOf(newest), 1, Integer::sum);
+            if (newest != null) reached.add(ScreenDataDay.dayOf(newest));
         }
-        List<LocalDate> days = new ArrayList<>(reached.keySet());
-        days.sort(Comparator.reverseOrder());
-        int atLeast = 0;
-        for (LocalDate day : days) {
-            atLeast += reached.get(day);
-            if (atLeast >= 2) return Optional.of(day);
-        }
-        return Optional.empty();
+        return twoReach(reached);
+    }
+
+    /** The newest day at least two of the stocks reach, given each one's newest day. */
+    private static Optional<LocalDate> twoReach(List<LocalDate> newest) {
+        return newest.stream().sorted(Comparator.reverseOrder()).skip(1).findFirst();
     }
 
     // ------------------------------------------------------------------ slices
@@ -490,7 +639,8 @@ public class PreparedDayJob {
             worked.add(member.day());
             Result result;
             try {
-                result = prepare(member, allowed - spent);
+                // A day opened from Yahoo Finance alone: Twelve Data's candles would run past it.
+                result = prepare(member, member.day().equals(yahooOnlyDay) ? 0 : allowed - spent);
             } catch (RuntimeException failure) {
                 log.warn("Screener refresh: {} failed; the 05:00 pass retries it.", member.symbol(), failure);
                 fail(member, failure);
@@ -791,19 +941,7 @@ public class PreparedDayJob {
 
     /** One paced Yahoo Finance download, or null while Yahoo Finance refuses requests. */
     private MarketDataService.CandleSyncResult fromYahoo(String symbol, String interval, int bars) {
-        synchronized (yahooPace) {
-            long wait = lastYahooRequest + yahooIntervalNanos - System.nanoTime();
-            if (lastYahooRequest != 0 && wait > 0) {
-                try {
-                    java.util.concurrent.TimeUnit.NANOSECONDS.sleep(wait);
-                } catch (InterruptedException interrupted) {
-                    Thread.currentThread().interrupt();
-                    return null;
-                }
-            }
-            lastYahooRequest = System.nanoTime();
-        }
-        yahooCount.incrementAndGet();
+        if (!paceYahoo()) return null;
         try {
             MarketDataService.CandleSyncResult answer = market.refreshForScreensFromYahoo(symbol, interval, bars);
             yahooAnswered = System.nanoTime();
@@ -812,6 +950,24 @@ public class PreparedDayJob {
             log.warn("Screener refresh: Yahoo Finance refuses requests ({}); the night waits a minute.", unavailable.getMessage());
             return null;
         }
+    }
+
+    /** Waits for the next Yahoo Finance request's turn; false when interrupted (the server is stopping). */
+    private boolean paceYahoo() {
+        synchronized (yahooPace) {
+            long wait = lastYahooRequest + yahooIntervalNanos - System.nanoTime();
+            if (lastYahooRequest != 0 && wait > 0) {
+                try {
+                    java.util.concurrent.TimeUnit.NANOSECONDS.sleep(wait);
+                } catch (InterruptedException interrupted) {
+                    Thread.currentThread().interrupt();
+                    return false;
+                }
+            }
+            lastYahooRequest = System.nanoTime();
+        }
+        yahooCount.incrementAndGet();
+        return true;
     }
 
     /** The newest stored candle of the kind before {@code before}, and whether any from {@code from} on is not from Twelve Data. */

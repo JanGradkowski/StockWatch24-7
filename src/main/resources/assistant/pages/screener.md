@@ -16,7 +16,7 @@ matching, the user creates a custom alert, which the page starts from the screen
 - **{{msg:screener.universe}}**: one of the user's watchlists (lists of up to 600 stocks). The line under it says how
   many stocks have data for the newest close; stocks with alerts, or opened recently, are kept current.
   **{{msg:js.screener.universe.keepCurrent}}** opens the list. Stocks outside the US are not checked. Or a US index
-  (S&P 500, Nasdaq-100, Dow Jones), once prepared overnight (the note names that close). While the next close is
+  (S&P 500, Nasdaq-100, Dow Jones), once prepared (the note names that close). While the next close is
   prepared, index screens use the previous one; pattern and outlook rules wait.
 - **{{msg:screener.filter}}** with four tabs: **{{msg:screener.tab.presets}}** (cards from the custom alert example
   catalog, plus a few screen-only ones), **{{msg:screener.tab.quick}}** (one pattern family or RSI divergence with a
@@ -54,7 +54,7 @@ All stocks of a screen are read on one close, named in the data line above the r
 chart patterns reads stored pattern detections; stocks without them are prepared in the background
 ("{{msg:js.screener.notChecked.PREPARING}}"), and running the screen again a few minutes later checks them.
 That re-run within the hour doesn't count toward the daily limit. Screens use default settings (see below). Outlooks
-come overnight, for index stocks only, with no personal signals.
+come with index data, for index stocks only, with no personal signals.
 
 ## Limits
 
