@@ -68,6 +68,12 @@
 .sr-small a { color: var(--text-color); text-decoration: underline; text-decoration-color: color-mix(in srgb, currentColor 35%, transparent); text-underline-offset: 2px; }
 .sr-small a:hover { text-decoration-color: currentColor; }
 
+/* The user's own alerts. */
+.sr-alerts { margin-top: var(--space-8); }
+.sr-alerts h2 { margin: 0 0 4px; font-size: var(--fs-lg); }
+.sr-moves { margin: 0; color: var(--text-soft); font-size: var(--fs-sm); }
+.sr-counts li.is-none::before { display: none; }
+
 /* One pattern's signals. */
 .sr-list { margin-top: var(--space-8); }
 .sr-signals .sr-signal-stock { width: 24%; padding-left: 24px; }

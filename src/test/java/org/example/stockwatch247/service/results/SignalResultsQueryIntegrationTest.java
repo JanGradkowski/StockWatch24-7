@@ -182,6 +182,47 @@ class SignalResultsQueryIntegrationTest {
         assertThat(query.signals(-1)).isEmpty();
     }
 
+    @Test
+    void anOpenSignalIsComparedWithEnoughFinishedSignalsOfItsOwnKindOnly() {
+        for (int day = 0; day < 18; day++) {
+            boolean qualified = day < 10;
+            int entry = day + 1;
+            event(AlertPatternFamily.CANDLESTICK, CandlePattern.HAMMER, day, TradeSignal.BUY, event -> {
+                plan(event, "CANDLE_RR_V5", entry, 100.0, 95.0, 110.0, 5);
+                event.setTradeActionable(qualified);
+                event.setLifecycleStatus(qualified && entry > 4 ? SignalLifecycleStatus.INVALIDATED : SignalLifecycleStatus.CONFIRMED);
+                event.setResolutionCandleTimestamp(at(entry + 2));
+                event.setTradeResolutionPrice(qualified && entry > 4 ? 95.0 : 110.0);
+            });
+        }
+        Consumer<AlertEvent> open = event -> {
+            plan(event, "CANDLE_RR_V5", 28, 128.0, 123.0, 138.0, 5);
+            event.setLifecycleStatus(SignalLifecycleStatus.DETECTED);
+        };
+        AlertEvent qualified = event(AlertPatternFamily.CANDLESTICK, CandlePattern.HAMMER, 27, TradeSignal.BUY, open);
+        AlertEvent projection = event(AlertPatternFamily.CANDLESTICK, CandlePattern.HAMMER, 26, TradeSignal.BUY,
+                open.andThen(event -> {
+                    event.setTradeActionable(false);
+                    event.setTradeEntryTimestamp(at(27));
+                }));
+        AlertEvent rare = event(AlertPatternFamily.CANDLESTICK, CandlePattern.DOJI, 27, TradeSignal.BUY, open);
+        AlertEvent waiting = event(AlertPatternFamily.CANDLESTICK, CandlePattern.HAMMER, 28, TradeSignal.BUY,
+                event -> event.setLifecycleStatus(SignalLifecycleStatus.POTENTIAL));
+
+        SignalResultsQuery.Past past = query.past(user.getId(), qualified.getId());
+        assertThat(past.key()).isEqualTo("candlestick.HAMMER");
+        assertThat(past.qualified()).isTrue();
+        // Ten qualified trades: four reached +10%, six lost 5%. The eight projections, all winners, are not mixed in.
+        assertThat(past.tally()).extracting(SignalTally::finished, SignalTally::target, SignalTally::targetPercent).containsExactly(10, 4, 40);
+        assertThat(past.tally().average()).isCloseTo(1.0, within(1e-9));
+        assertThat(query.past(user.getId(), projection.getId())).as("eight projections are too few").isNull();
+        assertThat(query.past(user.getId(), rare.getId())).as("no earlier doji").isNull();
+        assertThat(query.past(user.getId(), waiting.getId())).as("no plan yet, so no kind to compare with").isNull();
+        assertThat(query.past(user.getId(), events.findAll().stream().filter(event -> event.getLifecycleStatus() == SignalLifecycleStatus.CONFIRMED)
+                .findFirst().orElseThrow().getId())).as("already ended").isNull();
+        assertThat(query.past(account().getId(), qualified.getId())).as("another account").isNull();
+    }
+
     private List<SignalResult> signals() {
         events.flush();
         plans.flush();

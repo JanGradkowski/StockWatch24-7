@@ -22,6 +22,9 @@ and does not predict. It opens from **{{msg:signalResults.title}}** in the heade
   then one row per pattern with a bar (reached target, stopped out, ran out of time), the number of signals, the average
   and the median. Under 30 signals a row says "{{msg:signalResults.row.earlyResult}}"; patterns under 10 are named below
   the table. Clicking a row lists its signals; each opens its own page.
+- **{{msg:signalResults.alerts.title}}**: one row per custom alert, apart from the figures above. With a trade plan it shows
+  how its trades ended, as on the alert's page but in percent before costs; without one, only how often the price was higher
+  or lower after the alert's follow-up window.
 - **{{msg:signalResults.howLink}}** explains the figures, and the last line opens a list of what is left out and why.
 
 ## How it counts
@@ -32,6 +35,9 @@ and does not predict. It opens from **{{msg:signalResults.title}}** in the heade
 - An Elliott count can give several signals: one for each stage's plan that was entered.
 - Left out: signals still open, never entered, deleted, received twice, without a plan, or from older trade rules that
   entered at a price nobody could still trade at.
+
+An open signal's own page has one line with the past results of its pattern, qualified trades and projections apart, once
+there are 10.
 
 ## Things people get wrong
 

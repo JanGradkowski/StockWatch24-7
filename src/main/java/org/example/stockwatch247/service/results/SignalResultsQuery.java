@@ -9,6 +9,7 @@ import org.springframework.transaction.annotation.Transactional;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.time.LocalDate;
+import java.util.Comparator;
 import java.util.List;
 import java.util.NavigableMap;
 import java.util.TreeMap;
@@ -90,10 +91,46 @@ public class SignalResultsQuery {
     /** Every signal the account ever received, oldest first, each counted or with the reason it is not. */
     @Transactional(readOnly = true)
     public List<SignalResult> signals(long userId) {
+        List<SignalResultsPolicy.Stored> stored = stored(userId);
+        return judge(stored, market(stored));
+    }
+
+    /**
+     * How earlier signals of the same pattern did, for a signal that is still open.
+     *
+     * @param key       the pattern's row on the results page
+     * @param qualified the open signal is a trade within the risk limits, and so are the ones counted here
+     */
+    public record Past(String key, boolean qualified, SignalTally tally) {
+    }
+
+    /**
+     * Qualified trades are compared with qualified trades and projections with projections: a projection reaches its
+     * target more often, for a smaller gain. Null when the signal has ended or has no plan, and under
+     * {@link SignalTally#MINIMUM} finished signals; there is no fallback to a wider group.
+     */
+    @Transactional(readOnly = true)
+    public Past past(long userId, long signalId) {
+        List<SignalResultsPolicy.Stored> stored = stored(userId);
+        if (stored.stream().noneMatch(signal -> signal.id() == signalId && signal.version() != null)) return null;
+        List<SignalResult> signals = judge(stored, new MarketCandles(new TreeMap<>()));
+        // Of an Elliott count, the stage it is in now is its latest open plan.
+        SignalResult open = signals.stream().filter(signal -> signal.id() == signalId && signal.group() == SignalResultGroup.OPEN)
+                .max(Comparator.comparingLong(SignalResult::start)).orElse(null);
+        if (open == null) return null;
+        SignalTally tally = SignalTally.of(SignalResultsReport.listed(signals,
+                SignalResultsFilter.NONE.withPattern(open.key()).withQualified(open.qualified())));
+        return tally.enough() ? new Past(open.key(), open.qualified(), tally) : null;
+    }
+
+    private List<SignalResultsPolicy.Stored> stored(long userId) {
         // PostgreSQL would compile this query for longer (about 100 ms) than it runs (about 15 ms).
         jdbc.execute("set local jit = off");
-        List<SignalResultsPolicy.Stored> stored = jdbc.query(SIGNALS, (row, index) -> stored(row), userId, userId);
-        return SignalResultsPolicy.judge(stored, market(stored), MARKET,
+        return jdbc.query(SIGNALS, (row, index) -> stored(row), userId, userId);
+    }
+
+    private List<SignalResult> judge(List<SignalResultsPolicy.Stored> stored, MarketCandles market) {
+        return SignalResultsPolicy.judge(stored, market, MARKET,
                 interval -> completion.firstIncompleteCandleTimestamp(TimeInterval.valueOf(interval)));
     }
 

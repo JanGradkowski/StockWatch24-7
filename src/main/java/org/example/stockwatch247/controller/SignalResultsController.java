@@ -4,6 +4,7 @@ import org.example.stockwatch247.i18n.Messages;
 import org.example.stockwatch247.model.User;
 import org.example.stockwatch247.repository.UserRepository;
 import org.example.stockwatch247.security.CurrentAccount;
+import org.example.stockwatch247.service.results.CustomAlertResults;
 import org.example.stockwatch247.service.results.SignalResult;
 import org.example.stockwatch247.service.results.SignalResultGroup;
 import org.example.stockwatch247.service.results.SignalResultsFilter;
@@ -27,11 +28,13 @@ public class SignalResultsController {
 
     private final UserRepository users;
     private final SignalResultsQuery query;
+    private final CustomAlertResults alerts;
     private final Messages messages;
 
-    public SignalResultsController(UserRepository users, SignalResultsQuery query, Messages messages) {
+    public SignalResultsController(UserRepository users, SignalResultsQuery query, CustomAlertResults alerts, Messages messages) {
         this.users = users;
         this.query = query;
+        this.alerts = alerts;
         this.messages = messages;
     }
 
@@ -54,6 +57,8 @@ public class SignalResultsController {
         model.addAttribute("anySignals", !signals.isEmpty());
         model.addAttribute("marketName", SignalResultsQuery.MARKET_NAME);
         model.addAttribute("earlyCounted", counted.stream().filter(signal -> signal.group() == SignalResultGroup.EARLY).count());
+        // The user's own alerts belong to no pattern family.
+        if (filter.family() == null) model.addAttribute("alerts", alerts.report(user.getId(), filter));
         if (filter.pattern() != null) list(model, filter, counted, page);
         return "signal-results";
     }

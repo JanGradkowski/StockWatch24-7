@@ -67,6 +67,13 @@
             th:href="${archiveReturnUrl != null} ? @{/alerts/signals/{id}(id=${other.id()},returnTo=${archiveReturnUrl})} : @{/alerts/signals/{id}(id=${other.id()})}"
             th:text="${#tr.text(other.patternLabel()) + (other.setupScore() != null ? ' · ' + other.setupScore() + '/100' : '')}">AB=CD · 93/100</a><span th:unless="${it.last}">, </span></th:block>
       </p>
+      <!-- While the signal is open and there are enough earlier ones like it (docs/signal-results-plan.md). -->
+      <p th:if="${past != null}" class="signal-same-point signal-past"
+         th:with="average=${pastView.change(past.tally().average())},pastText=${past.qualified() ? 'signalResults.past.qualified' : 'signalResults.past.projection'}">
+        <span th:text="#{${pastText}(${pastView.name(past.key())}, ${past.tally().finished()}, ${past.tally().targetPercent()}, ${average})}">End of wave II, past projections: 24 finished, 50% reached the target, average +0.4%.</span>
+        <span th:if="${past.tally().few()}" th:text="#{signalResults.row.earlyResult} + '.'">Few signals, early result.</span>
+        <a class="text-link" th:href="${pastView.here()}" th:text="#{signalResults.past.open}">See them</a>
+      </p>
     </div>
     <div class="signal-report-actions">
       <a th:href="@{/stock/{symbol}(symbol=${signal.symbol()})}" class="btn-primary"><span th:text="#{detail.openWorkspace}">Open workspace</span> <span class="button-arrow" aria-hidden="true">&rarr;</span></a>

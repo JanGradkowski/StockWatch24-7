@@ -50,7 +50,7 @@ public class CustomAlertTradePlans {
     }
 
     /** The plan stored on an alert, or null when it has none or it does not read. */
-    ExitPlan plan(String stored) {
+    public ExitPlan plan(String stored) {
         if (stored == null || stored.isBlank()) return null;
         try {
             return ExitPlan.parse(json.readTree(stored));
@@ -356,6 +356,20 @@ public class CustomAlertTradePlans {
 
     private record Row(String kind, long stock, String interval, PlanView view) { }
 
+    /** One position per stock and interval at a time. Asked in the order of the entries. */
+    public static final class Positions {
+        private final Map<String, Long> busyUntil = new HashMap<>();
+
+        /** True for a trade that counts, which keeps its stock busy until {@code exit}; false while an earlier one still ran. */
+        public boolean opens(long stock, String interval, Long fill, Long exit) {
+            String key = stock + ":" + interval;
+            Long until = busyUntil.get(key);
+            if (until != null && fill != null && fill <= until) return false;
+            busyUntil.put(key, exit);
+            return true;
+        }
+    }
+
     /** The alert's results under {@code plan} and {@code horizon}; null without a plan. */
     public PlanResults results(long alertId, ExitPlan plan, int horizon) {
         if (plan == null) return null;
@@ -371,7 +385,7 @@ public class CustomAlertTradePlans {
         List<Double> projections = new java.util.ArrayList<>();
         int targets = 0, stops = 0, timeExits = 0, overlapped = 0, atSave = 0, notEntered = 0, open = 0, unavailable = 0, other = 0;
         int replayed = 0;
-        Map<String, Long> busyUntil = new HashMap<>();
+        Positions positions = new Positions();
         for (Row row : rows) {
             PlanView view = row.view();
             if (!spec.equals(view.spec()) || view.horizon() != horizon) {
@@ -388,12 +402,9 @@ public class CustomAlertTradePlans {
                     } else if (!Boolean.TRUE.equals(view.qualified())) {
                         projections.add(view.rNet());
                     } else {
-                        String key = row.stock() + ":" + row.interval();
-                        Long until = busyUntil.get(key);
-                        if (until != null && view.fillTimestamp() != null && view.fillTimestamp() <= until) {
+                        if (!positions.opens(row.stock(), row.interval(), view.fillTimestamp(), view.exitTimestamp())) {
                             overlapped++;
                         } else {
-                            busyUntil.put(key, view.exitTimestamp());
                             counted.add(view.rNet());
                             if (view.replayed()) replayed++;
                             switch (view.status()) {

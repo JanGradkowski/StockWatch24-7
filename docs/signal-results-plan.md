@@ -1,7 +1,7 @@
 # Signal results page
 
-**Status:** planned 2026-12-23, corrected the same day after an independent review against the code and the local data.
-[What the review changed](#what-the-review-changed) lists it.
+**Status:** planned 2026-12-23, corrected the same day after an independent review against the code and the local data
+([What the review changed](#what-the-review-changed)), built 2026-12-24.
 
 ## The idea in one paragraph
 
@@ -164,8 +164,10 @@ up to the signal, but nobody could have traded them. For the other families this
 
 ## Custom alerts
 
-A second table, **Your custom alerts**, below the patterns (on *All* only; interval, plan and date filters apply; a date is the
-trigger candle's). One row per alert:
+A second table, **Your custom alerts**, below the patterns (on *All* only). The interval, side, plan and date filters apply; a
+date is the trigger candle's. An alert without a plan has no side and no qualified trades, so a side or plan filter hides it.
+Overlapping trades are left out before the filters, so a filter never brings one back. One row per alert with a result, most
+results first:
 
 - **With a trade plan**: the same bar, average and median (`return_percent`, before costs, like the rest of this page). The
   choice of trades follows the alert's own page: the alert's current plan and follow-up window, triggers after the alert was
@@ -176,7 +178,8 @@ trigger candle's). One row per alert:
   alert's N candles and shows the median and average change, from the same triggers as the alert's own page. No colour for
   good or bad.
 
-Rows link to `/custom-alerts/{id}`. Rows under 10 stay, because the alerts are the user's own, but show counts and "Too few
+Rows link to `/custom-alerts/{id}`. Trades count as soon as they end, as on the alert's page: they do not wait for their time
+limit like signals do. Alerts without a result are only counted in a line below the table. Rows under 10 stay, because the alerts are the user's own, but show counts and "Too few
 for an average". Deleting an alert deletes its triggers and results, so deleted alerts cannot be shown; the page says so.
 Chart alerts, outlook changes, insider and Congress alerts have no measured result and are not included.
 
@@ -186,7 +189,7 @@ On `/alerts/signals/{id}`, only while the signal is still open, for example (inv
 pattern: 24 finished, 50% reached the target, average +0.4%", linking to the pattern's page with the same filter. It compares
 like with like only: a qualified signal with qualified past signals, a projection with projections. Under 10 in that group there
 is **no line**; there is no fallback to all signals, because that would show projections' hit rate to somebody deciding on a real
-trade. From 10 to 29 it adds "few signals".
+trade. From 10 to 29 it adds "few signals". A signal received twice gets no line.
 
 ## Look and feel
 
@@ -209,7 +212,9 @@ shared site map gains the page only if the largest prompt stays under its 65,000
   signal in every state, plus one statement for the index's daily candles.
 - `service/results/SignalResultsPolicy`: pure rules: which group a signal is in, buckets, result, duplicates.
 - `service/results/SignalResultsReport`, `SignalTally`: pure adding up: cards, split, rows, left-out patterns and groups.
-- `controller/SignalResultsController`: filters, addresses, model.
+- `service/results/CustomAlertResults`: the custom alerts' rows. Which trades overlap is one rule, shared with the alert's own page
+  (`CustomAlertTradePlans.Positions`).
+- `controller/SignalResultsController`, `SignalResultsView`: filters, addresses, names and formats.
 
 **No cache and no new table.** The account's signals number in the hundreds and one page view reads them once through
 existing indexes. Gate: under 50 ms in the database for the largest account, measured before the PR; if it
@@ -234,7 +239,8 @@ backtester could feed it its own. Nothing else is prepared for it.
 - `SignalResultsQueryIntegrationTest` (isolated schema, invented tickers): several entered revisions of one stage, stages with
   opposite sides, a stage without a plan, deleted signals and V102 copies, both rule versions, harmonic halves, another
   account's signals never appear, figures equal the archive's for unrevised signals.
-- Page test: filters, links, empty state, both languages, no message key left unresolved.
+- `CustomAlertResultsIntegrationTest`: the same trades as the alert's own page, filters, alerts without a plan, other accounts.
+- `SignalResultsPageIntegrationTest`: filters, links, empty state, both languages, no message key left unresolved.
 - Browser check in light, dark and phone widths, English and Polish, then a design critique.
 
 ## Pull requests
