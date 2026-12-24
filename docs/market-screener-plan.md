@@ -283,6 +283,7 @@ Individual plans are for one person's own use; derived signals shown to others n
 | Nothing new | — | D not newer than the last READY day (holiday, late provider): no more calls; retry at 05:00 UTC. A holiday costs 3 credits |
 | Refresh and analyse | slices | Members already on D whose window passes the rule are not downloaded again |
 | Second pass | 05:00 UTC | Retries failures; ends PREPARING as PARTIAL |
+| Catch-up (since 2026-12-23) | About 40 s after a start | When the last opening due before the start was missed (an index has no day row for its trading day), opens that night in the background, as the pass that was due. When the credits can't cover every index stock, it first asks Yahoo Finance which day it has: while the US market is open, Yahoo can leave the previous day empty (seen on 2026-12-23), and most members would miss D. It then prepares the newest day Yahoo has, from Yahoo alone, and looks again hourly for the missed one. No provider reached: again every 10 minutes, 6 times, then hourly. It ends when the missed day is open or at the next scheduled opening; `screener.refresh.catch-up.enabled` (`SCREENER_REFRESH_CATCH_UP_ENABLED`) follows `alerts.schedule.enabled` |
 
 There is no holiday calendar in the code; the probe replaces it.
 
@@ -535,8 +536,8 @@ outlook presets and column, §2.14) and **C2c** (decision 8's screened lists, §
 | State | When | Runs |
 |---|---|---|
 | READY | A READY or PARTIAL day, none newer being prepared | Read that day |
-| UPDATING | A newer day is PREPARING | Value and divergence rules read the ready day. Pattern rules answer only from a reusable stored set; otherwise 400 "Pattern screens on this index open again when tonight's data is ready." The page says so beside Run before the click |
-| PREPARING | No ready day yet | Option disabled; 400 "being prepared for the first time tonight" |
+| UPDATING | A newer day is PREPARING | Value and divergence rules read the ready day. Pattern rules answer only from a reusable stored set; otherwise 400 "Pattern and outlook screens on this index open again when the new data is ready." The page says so beside Run before the click |
+| PREPARING | No ready day yet | Option disabled; 400 "being prepared for the first time" |
 | NOT_PREPARED | Refresh off, or the index isn't configured | Option disabled; 400 as in §2.7 |
 
 **Runs**
