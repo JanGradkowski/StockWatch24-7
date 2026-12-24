@@ -376,7 +376,10 @@ No delete path is added (Still open).
   instead of `UsListings.isUsListed` per symbol.
 - **Since 2026-12-24** a member whose ticker is stored as another market's listing (another currency or venue code: MNST
   and RTX were Vienna listings in euros) is `NOT_US`, and the night downloads nothing for it. Candles are stored by
-  ticker, so its prices are not the index stock's. The stored row is left as it is, since alerts may follow it.
+  ticker, so its prices are not the index stock's. The night doesn't change the stored row, since alerts may follow it.
+  Migration V121 turned MNST and RTX into the US stocks and deleted their euro candles (alerts and past signals stay).
+  Opening a foreign search result no longer relabels a US stock's row (`UsListings.venueToLookUp`), and Vienna results
+  open under their own ticker (`MNST.VI`).
 - Symbols in Twelve Data's `unavailableListings` (`TwelveDataService.java:390`, checked before the budget) are skipped;
   members STALE for more than 10 sessions are retried weekly.
 

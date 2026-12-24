@@ -16,7 +16,8 @@ public final class MarketListingSymbols {
             new Venue(".T","XTKS"),new Venue(".HK","XHKG"),new Venue(".AX","XASX"),
             new Venue(".NS","XNSE"),new Venue(".BO","XBOM"),new Venue(".JO","XJSE"),
             new Venue(".SA","BVMF"),new Venue(".WA","XWAR"),new Venue(".ST","XSTO"),
-            new Venue(".HE","XHEL"),new Venue(".CO","XCSE"),new Venue(".OL","XOSL"));
+            new Venue(".HE","XHEL"),new Venue(".CO","XCSE"),new Venue(".OL","XOSL"),
+            new Venue(".VI","XWBO"));
     private static String normalized(String value) { return value==null?"":value.strip().toUpperCase(Locale.ROOT); }
     public static String canonical(String raw,String rawMic) {
         String symbol=MarketIndexCatalog.canonicalTickerSymbol(raw),mic=normalized(rawMic);

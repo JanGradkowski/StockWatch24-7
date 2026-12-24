@@ -80,4 +80,27 @@ class UsListingsTest {
         assertThat(UsListings.isForeignListing("USD", null)).isFalse();
         assertThat(UsListings.isForeignListing(null, " ")).isFalse();
     }
+
+    private static StockAsset row(String exchange, String mic, String currency) {
+        StockAsset asset = new StockAsset();
+        asset.setExchange(exchange);
+        asset.setMicCode(mic);
+        asset.setCurrency(currency);
+        return asset;
+    }
+
+    @Test
+    void aUsStocksRowIsNotLookedUpOnAnotherMarket() {
+        assertThat(UsListings.venueToLookUp(row("NASDAQ", "XNGS", "USD"), "XWBO")).isNull();
+        // Index imports store the exchange name only, and Agilent's row says "United States".
+        assertThat(UsListings.venueToLookUp(row("NYSE", null, "USD"), "XMEX")).isNull();
+        assertThat(UsListings.venueToLookUp(row("United States", null, "USD"), "XWBO")).isNull();
+
+        assertThat(UsListings.venueToLookUp(row("NASDAQ", "XNGS", "USD"), "XNAS")).as("another US venue code").isEqualTo("XNAS");
+        assertThat(UsListings.venueToLookUp(row("VSE", "XWBO", "EUR"), "XWBO")).as("a stock of that market").isEqualTo("XWBO");
+        assertThat(UsListings.venueToLookUp(row("UNKNOWN", null, "USD"), "XWBO")).as("nothing known yet").isEqualTo("XWBO");
+        assertThat(UsListings.venueToLookUp(row("BCBA", null, "USD"), "XBUE")).as("dollars on a foreign market").isEqualTo("XBUE");
+        assertThat(UsListings.venueToLookUp(null, "XWBO")).as("no row yet").isEqualTo("XWBO");
+        assertThat(UsListings.venueToLookUp(row("NASDAQ", "XNGS", "USD"), null)).isNull();
+    }
 }

@@ -40,6 +40,25 @@ public class UsListings {
         return !money.isEmpty() && !"USD".equalsIgnoreCase(money) || !mic.isEmpty() && !US_EXCHANGES.contains(mic);
     }
 
+    /**
+     * The venue to look a stock up on when someone opens a search result that names {@code requestedMic}; null means the
+     * stored one. One row holds a ticker and its candles, so a US stock's row is not looked up on another market: that
+     * turned MNST and RTX into their Vienna listings, in euros.
+     */
+    public static String venueToLookUp(StockAsset stored, String requestedMic) {
+        if (stored == null || requestedMic == null || US_EXCHANGES.contains(requestedMic)) return requestedMic;
+        return isStoredAsUs(stored) ? null : requestedMic;
+    }
+
+    /** In dollars, and on a US venue code or, without a code, under a US exchange name. */
+    private static boolean isStoredAsUs(StockAsset asset) {
+        if (asset.getCurrency() == null || !"USD".equalsIgnoreCase(asset.getCurrency().strip())) return false;
+        String mic = asset.getMicCode() == null ? "" : asset.getMicCode().strip().toUpperCase(Locale.ROOT);
+        if (!mic.isEmpty()) return US_EXCHANGES.contains(mic);
+        String exchange = asset.getExchange() == null ? "" : asset.getExchange().strip().toUpperCase(Locale.ROOT);
+        return US_EXCHANGE_NAMES.contains(exchange) || "UNITED STATES".equals(exchange);
+    }
+
     private final StockAssetRepository assets;
 
     public UsListings(StockAssetRepository assets) {

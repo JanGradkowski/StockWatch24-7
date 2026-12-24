@@ -19,6 +19,7 @@ import org.example.stockwatch247.service.TechnicalIndicatorEnrichmentService;
 import org.example.stockwatch247.service.ChartTechnicalIndicatorService;
 import org.example.stockwatch247.service.CorporateActionService;
 import org.example.stockwatch247.service.TwelveDataService;
+import org.example.stockwatch247.service.UsListings;
 import org.example.stockwatch247.service.YahooFinanceService;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.http.ResponseEntity;
@@ -596,8 +597,8 @@ public class ChartController {
         symbol = SecurityInputValidator.requireMarketSymbol(symbol);
         micCode = SecurityInputValidator.requireOptionalMicCode(micCode);
         String requestedSymbol = symbol;
-        String requestedMic = micCode;
         StockAsset stored = stockAssetRepository.findByTickerSymbolIgnoreCase(symbol).orElse(null);
+        String requestedMic = UsListings.venueToLookUp(stored, micCode);
         // A listing no provider could name is retried once a day, not on every page view.
         boolean fresh = stored != null
                 && !isInconsistentUsMetadata(stored, symbol)
