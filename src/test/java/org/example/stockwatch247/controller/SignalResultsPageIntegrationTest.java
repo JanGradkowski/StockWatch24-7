@@ -21,6 +21,7 @@ import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -46,6 +47,7 @@ class SignalResultsPageIntegrationTest {
     @Autowired AlertRuleRepository rules;
     @Autowired AlertEventRepository events;
     @Autowired CandleRepository candles;
+    @Autowired JdbcTemplate jdbc;
 
     private User account;
     private StockAsset asset;
@@ -121,6 +123,42 @@ class SignalResultsPageIntegrationTest {
     }
 
     @Test
+    void customAlertsHaveATableOfTheirOwn() throws Exception {
+        assertThat(page("/signals/results")).as("no alerts, no table").doesNotContain("Your custom alerts");
+        long alert = customAlert("RSI <below> 30");
+        for (int day = 0; day < 11; day++) customTrigger(alert, day, day < 7 ? 2.0 : -1.0);
+        customAlert("Quiet alert");
+        String html = page("/signals/results");
+        // Also without a single finished signal.
+        assertThat(html).contains("No finished signals yet").contains("Your custom alerts").contains("RSI &lt;below&gt; 30")
+                .contains("href=\"/custom-alerts/" + alert + "\"").contains("Price after 10 candles: 7 higher, 4 lower")
+                .contains("+0.9%").contains("1 alert has no counted result yet.");
+        assertThat(page("/signals/results?family=harmonic")).as("alerts belong to no pattern family").doesNotContain("Your custom alerts");
+        assertThat(page("/signals/results?plan=qualified")).as("neither has a trade plan").doesNotContain("Your custom alerts");
+        account.setPreferredLanguage("pl");
+        users.saveAndFlush(account);
+        assertThat(page("/signals/results")).contains("Twoje alerty własne").contains("Cena po 10 świecach: wyżej 7, niżej 4")
+                .contains("1 alert nie ma jeszcze policzonego wyniku.");
+    }
+
+    @Test
+    void anOpenSignalSaysHowItsPatternDidBefore() throws Exception {
+        AlertRule rule = rule(account);
+        for (int i = 0; i < 12; i++) hammer(rule, i, i < 9, true);
+        AlertEvent open = plan(rule, CandlePattern.HAMMER, 58, true);
+        open.setLifecycleStatus(SignalLifecycleStatus.DETECTED);
+        events.saveAndFlush(open);
+        assertThat(page("/alerts/signals/" + open.getId()))
+                .contains("Hammer, past qualified trades: 12 finished, 75% reached the target, average +2.8%.").contains("Few signals, early result.")
+                .contains("href=\"/signals/results?pattern=candlestick.HAMMER&amp;plan=qualified\"");
+        assertThat(page("/alerts/signals/" + events.findAll().getFirst().getId())).as("an ended signal has its own result")
+                .doesNotContain("past qualified trades");
+        account.setPreferredLanguage("pl");
+        users.saveAndFlush(account);
+        assertThat(page("/alerts/signals/" + open.getId())).contains("dotychczasowe zakwalifikowane transakcje: zakończone 12, cel osiągnęło 75%, średnio +2,8%.");
+    }
+
+    @Test
     void theArchiveLinksToThePageWhichBelongsToItsSection() throws Exception {
         assertThat(page("/signals")).contains("href=\"/signals/results\"");
         assertThat(UserViewModelAdvice.navigationSection("/signals/results")).isEqualTo("signals");
@@ -159,8 +197,29 @@ class SignalResultsPageIntegrationTest {
 
     private void hammer(AlertRule rule, int day, boolean reached, boolean qualified) { signal(rule, CandlePattern.HAMMER, day, reached, qualified); }
 
-    /** A daily buy at 100 with its stop at 96 and its target at 105. */
     private void signal(AlertRule rule, CandlePattern pattern, int day, boolean reached, boolean qualified) {
+        AlertEvent event = plan(rule, pattern, day, qualified);
+        event.setLifecycleStatus(reached ? SignalLifecycleStatus.CONFIRMED : SignalLifecycleStatus.INVALIDATED);
+        event.setResolutionCandleTimestamp(START + (day + 3) * DAY);
+        event.setTradeResolutionPrice(reached ? 105.0 : 96.0);
+        events.saveAndFlush(event);
+    }
+
+    private long customAlert(String name) {
+        return jdbc.queryForObject("insert into custom_alerts (user_id, name, intervals, definition) values (?, ?, '{DAILY}', '{}') returning id",
+                Long.class, account.getId(), name);
+    }
+
+    private void customTrigger(long alert, int day, double change) {
+        jdbc.update("""
+                insert into custom_alert_events (alert_id, stock_asset_id, interval, candle_timestamp, kind, close_price, revision, rule_text,
+                                                 evidence, matched_conditions, total_conditions, outcome_candles, outcome_return, outcome_status)
+                values (?, ?, 'DAILY', ?, 'TRIGGERED', 100, 1, 'rule', '{}', 1, 1, 10, ?, 'COMPLETE')
+                """, alert, asset.getId(), START + day * DAY, change);
+    }
+
+    /** A daily buy at 100 with its stop at 96 and its target at 105. */
+    private AlertEvent plan(AlertRule rule, CandlePattern pattern, int day, boolean qualified) {
         AlertEvent event = new AlertEvent();
         event.setAlertRule(rule);
         event.setPattern(pattern);
@@ -179,9 +238,6 @@ class SignalResultsPageIntegrationTest {
         event.setProfitTargetPrice(105.0);
         event.setRewardRiskRatio(1.25);
         event.setTradeHorizonCandles(8);
-        event.setLifecycleStatus(reached ? SignalLifecycleStatus.CONFIRMED : SignalLifecycleStatus.INVALIDATED);
-        event.setResolutionCandleTimestamp(START + (day + 3) * DAY);
-        event.setTradeResolutionPrice(reached ? 105.0 : 96.0);
-        events.saveAndFlush(event);
+        return event;
     }
 }

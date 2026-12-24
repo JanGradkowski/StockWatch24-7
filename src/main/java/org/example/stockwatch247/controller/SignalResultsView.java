@@ -59,6 +59,9 @@ public final class SignalResultsView {
     /** Back from one pattern to the report. */
     public String report() { return address(filter.withFamily(null), 0); }
 
+    /** This page with the same filters. */
+    public String here() { return address(filter, 0); }
+
     public String early(boolean counted) { return address(filter.withEarly(counted), 0); }
 
     /** The same family or pattern with every other filter removed. */

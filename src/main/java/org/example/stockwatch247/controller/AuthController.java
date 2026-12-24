@@ -3,6 +3,7 @@ import org.example.stockwatch247.model.User;
 import org.example.stockwatch247.model.enums.AlertPatternFamily;
 import org.example.stockwatch247.repository.UserRepository;
 import org.example.stockwatch247.security.SecurityInputValidator;
+import org.example.stockwatch247.i18n.Messages;
 import org.example.stockwatch247.service.AlertRuleService;
 import org.example.stockwatch247.service.AlertViews;
 import org.example.stockwatch247.service.ActivityArchiveQuery;
@@ -12,6 +13,8 @@ import org.example.stockwatch247.service.SignalScoringPreferencesService;
 import org.example.stockwatch247.service.TechnicalOutlookTrackingService;
 import org.example.stockwatch247.service.congress.CongressionalActivityService;
 import org.example.stockwatch247.service.insider.InsiderActivityService;
+import org.example.stockwatch247.service.results.SignalResultsFilter;
+import org.example.stockwatch247.service.results.SignalResultsQuery;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Controller;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -87,6 +90,10 @@ public class AuthController {
     private org.example.stockwatch247.service.ChartAlertService chartAlertService;
     @Autowired(required = false)
     private ActivityArchiveQuery activityArchiveQuery;
+    @Autowired(required = false)
+    private SignalResultsQuery signalResults;
+    @Autowired(required = false)
+    private Messages messages;
     @Autowired(required = false)
     private org.example.stockwatch247.service.UnreadCountService unreadCounts;
     @Autowired(required = false)
@@ -422,7 +429,18 @@ public class AuthController {
         model.addAttribute("signal", signal);
         model.addAttribute("samePointSignals", alertRuleService.getSamePointSignals(currentUser, alertEventId));
         model.addAttribute("displayScore", displayScore(currentUser, signal));
+        pastSignals(model, currentUser, signal);
         return "signal-detail";
+    }
+
+    /** While a signal is open: one line about how earlier signals of its pattern ended, when there are enough of them. */
+    private void pastSignals(Model model, User user, AlertViews.SignalDetailView signal) {
+        if (signalResults == null || signal.lifecycle().terminal()) return;
+        SignalResultsQuery.Past past = signalResults.past(user.getId(), signal.id());
+        if (past == null) return;
+        model.addAttribute("past", past);
+        model.addAttribute("pastView", new SignalResultsView(
+                SignalResultsFilter.NONE.withPattern(past.key()).withQualified(past.qualified()), messages, Messages.current()));
     }
 
     private SignalScoringPreferencesService.DisplayScore displayScore(

@@ -154,7 +154,7 @@
         <th:block th:each="line : ${ {'all', 'qualified', 'projection'} }" th:with="tally=${line == 'all' ? total : (line == 'qualified' ? report.qualified() : report.projections())}">
           <tr th:if="${tally.any() and (line == 'all' or filter.qualified() == null)}" class="sr-row" th:classappend="${line == 'all'} ? ' is-all'">
             <th scope="row" class="sr-col-name"><span class="sr-name" th:text="#{${'signalResults.row.' + (filter.qualified() == null ? line : (filter.qualified() ? 'qualified' : 'projection'))}}">All signals</span></th>
-            <td class="sr-col-ended"><div th:replace="~{fragments/signal-results :: ended(${tally})}"></div></td>
+            <td class="sr-col-ended"><div th:replace="~{fragments/signal-results :: ended(${tally}, true)}"></div></td>
             <td class="sr-col-count"><span class="sr-count-number" th:text="${tally.finished()}">120</span><span class="sr-count-words" th:text="${#messages.msg(#tr.pluralKey('signalResults.row.count', tally.finished()), tally.finished())}">120 signals</span></td>
             <td class="sr-col-average">
               <th:block th:if="${tally.enough()}"><span class="ca-change" th:classappend="${' ' + view.tone(tally)}" th:text="${view.change(tally.average())}">+1.0%</span>
@@ -174,7 +174,7 @@
             <small><span th:text="#{${'signalResults.family.' + row.family().key()}}">Candlestick</span> · <span th:text="#{signalResults.row.qualifiedCount(${row.tally().qualified()})}">5 qualified</span></small>
             <small th:if="${row.tally().few()}" class="sr-few" th:text="#{signalResults.row.earlyResult}">Few signals, early result</small>
           </th>
-          <td class="sr-col-ended"><div th:replace="~{fragments/signal-results :: ended(${row.tally()})}"></div></td>
+          <td class="sr-col-ended"><div th:replace="~{fragments/signal-results :: ended(${row.tally()}, true)}"></div></td>
           <td class="sr-col-count"><span class="sr-count-number" th:text="${row.tally().finished()}">40</span><span class="sr-count-words" th:text="${#messages.msg(#tr.pluralKey('signalResults.row.count', row.tally().finished()), row.tally().finished())}">40 signals</span></td>
           <td class="sr-col-average"><span class="ca-change" th:classappend="${' ' + view.tone(row.tally())}" th:text="${view.change(row.tally().average())}">+1.5%</span>
             <small th:text="#{signalResults.kpi.median(${view.change(row.tally().median())})}">median +0.5%</small></td>
@@ -190,6 +190,47 @@
     <th:block th:each="row, it : ${report.small()}"><a th:href="${view.pattern(row)}" th:text="${view.name(row)}">Doji</a><span th:text="${' (' + row.tally().finished() + ')' + (it.last ? '.' : ',')}"> (5),</span> </th:block>
     <span th:text="#{signalResults.small.tail}">They are part of the figures above.</span>
   </p>
+
+  <section class="sr-alerts" th:if="${alerts != null and alerts.any()}" aria-labelledby="sr-alerts-title">
+    <h2 id="sr-alerts-title" th:text="#{signalResults.alerts.title}">Your custom alerts</h2>
+    <p class="sr-note" th:text="#{signalResults.alerts.lead}">Not part of the figures above. Counted as on each alert's own page.</p>
+    <div class="ca-table-wrap" th:unless="${#lists.isEmpty(alerts.rows())}">
+      <table class="sr-table">
+        <caption class="visually-hidden" th:text="#{signalResults.alerts.caption}">How your custom alerts did</caption>
+        <thead>
+          <tr>
+            <th scope="col" class="sr-col-name" th:text="#{signalResults.alerts.alert}">Alert</th>
+            <th scope="col" class="sr-col-ended" th:text="#{signalResults.table.ended}">How they ended</th>
+            <th scope="col" class="sr-col-count" th:text="#{signalResults.alerts.results}">Results</th>
+            <th scope="col" class="sr-col-average" th:text="#{signalResults.table.average}">Average result</th>
+            <th scope="col" class="sr-col-open"><span class="visually-hidden" th:text="#{signals.open}">Open</span></th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr class="sr-row is-link" th:each="row : ${alerts.rows()}" data-sr-row>
+            <th scope="row" class="sr-col-name">
+              <a class="sr-name" data-sr-link th:href="@{/custom-alerts/{id}(id=${row.id()})}" th:text="${row.name()}">RSI below 30</a>
+              <small th:if="${row.plan() != null}"><span th:text="${row.buy() ? #messages.msg('signalResults.alerts.buy') : #messages.msg('signalResults.alerts.sell')}">Buy plan</span> · <span th:text="#{signalResults.row.qualifiedCount(${row.trades().qualified()})}">5 qualified</span><th:block th:if="${row.replayed() > 0}"> · <span th:text="#{signalResults.alerts.replayed(${row.replayed()})}">3 replayed</span></th:block></small>
+              <small th:if="${row.plan() == null}" th:text="#{signalResults.alerts.noPlan}">No stop or target</small>
+              <small th:if="${row.few()}" class="sr-few" th:text="#{signalResults.row.earlyResult}">Few signals, early result</small>
+            </th>
+            <td class="sr-col-ended">
+              <div th:if="${row.plan() != null}" th:insert="~{fragments/signal-results :: ended(${row.trades()}, ${row.hasTarget()})}"></div>
+              <!--/* Without a plan there is no right direction, so there is no bar and no colour. */-->
+              <p th:if="${row.plan() == null}" class="sr-moves" th:text="${#messages.msg(#tr.pluralKey('signalResults.alerts.moves', row.window()), row.window(), row.moves().higher(), row.moves().lower())}">Price after 10 candles: 12 higher, 7 lower</p>
+            </td>
+            <td class="sr-col-count"><span class="sr-count-number" th:text="${row.results()}">40</span><span class="sr-count-words" th:text="${#messages.msg(#tr.pluralKey('signalResults.alerts.count', row.results()), row.results())}">34 results</span></td>
+            <td class="sr-col-average"><th:block th:if="${row.enough()}"><span class="ca-change" th:classappend="${row.plan() != null and !row.few() ? ' ' + view.tone(row.average()) : ''}" th:text="${view.change(row.average())}">+1.5%</span>
+                <small th:text="#{signalResults.kpi.median(${view.change(row.median())})}">median +0.5%</small></th:block>
+              <small th:unless="${row.enough()}" th:text="#{signalResults.row.noAverage}">Too few for an average</small></td>
+            <td class="sr-col-open"><svg viewBox="0 0 24 24" class="ca-icon" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg></td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+    <p class="sr-small"><span th:if="${alerts.waiting() > 0}" th:text="${#messages.msg(#tr.pluralKey('signalResults.alerts.waiting', alerts.waiting()), alerts.waiting())}">2 alerts have no result yet.</span>
+      <span th:text="#{signalResults.alerts.deleted}">Deleted alerts are missing: deleting an alert deletes its results too.</span></p>
+  </section>
 
   <section class="ca-triggers sa-list sr-list" th:if="${single and total.any()}" aria-labelledby="sr-list-title">
     <div class="ca-triggers-head"><h2 id="sr-list-title" th:text="#{signalResults.list.title}">The signals behind these figures</h2></div>
