@@ -43,6 +43,7 @@
     </div>
     <div class="ca-alert-actions">
       <a th:if="${companyArchive != null}" class="btn-secondary" th:href="@{/stock/{symbol}(symbol=${companyArchive.symbol()})}" th:text="#{signals.openChartShort}">Open chart</a>
+      <a th:if="${companyArchive == null and archiveFilter.watchlistId() == null}" class="btn-secondary" th:href="@{/signals/results}" th:text="#{signalResults.title}">Signal results</a>
       <button th:if="${companyArchive == null}" type="button" class="btn-secondary" data-notifications-read-all data-read-scope="ALL"
               th:attr="data-read-watchlist=${archiveFilter.watchlistId()}" th:hidden="${summary.unread() == 0}"
               th:title="${watchlistName != null ? #messages.msg('signals.markAllTitle.watchlist') : #messages.msg('signals.markAllTitle.account')}" th:text="#{signals.markAllRead}">Mark all as read</button>
