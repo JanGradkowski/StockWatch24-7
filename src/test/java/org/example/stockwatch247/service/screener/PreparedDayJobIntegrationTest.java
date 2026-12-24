@@ -47,13 +47,15 @@ import static org.mockito.Mockito.when;
  * when their window is short or not from Twelve Data) and a facts row; the day closes READY. A window Twelve Data cannot
  * replace becomes SOURCE_PERSISTENT and waits a month; a long-stale member waits a week; credits running out leave the
  * day PREPARING until the 05:00 pass ends it PARTIAL; a used minute stops the slice without waiting; the night's stocks'
- * weekly and monthly candles are kept current once a week and once a month. Slices run in the test's thread, so
+ * weekly and monthly candles are kept current once a week and once a month; a night missed while the server was off is
+ * prepared when it starts. Slices run in the test's thread, so
  * everything stays in the test's transaction. Weekly and monthly candles are off but in their own tests, so the other
  * tests count daily requests only.
  */
 @SpringBootTest(properties = {"alerts.schedule.enabled=false", "alerts.email.enabled=false", "custom-alerts.background-enabled=false",
         "insider-activity.schedule-enabled=false", "screener.refresh.enabled=true", "screener.refresh.universes=dow",
         "screener.refresh.cron=-", "screener.refresh.retry-cron=-", "screener.refresh.initial-delay-ms=3600000",
+        "screener.refresh.catch-up.initial-delay-ms=3600000",
         "screener.refresh.weekly.enabled=false", "screener.refresh.monthly.enabled=false"})
 @Transactional
 class PreparedDayJobIntegrationTest {
@@ -104,6 +106,155 @@ class PreparedDayJobIntegrationTest {
         job.configureWeekly(false);
         job.configureMonthly(false);
         job.configureYahooFallback(true, 0);
+        job.configureCatchUp(false, "-", "-");
+    }
+
+    @Test
+    void aNightMissedWhileTheServerWasOffIsPreparedWhenItStarts() {
+        // The server starts at 10:00 the day after D: both openings, 00:15 and 05:00, went by without it.
+        Instant start = day.plusDays(1).atTime(10, 0).toInstant(ZoneOffset.UTC);
+        started();
+        job.catchUp(start);
+        assertThat(dayRow()).containsEntry("status", "PREPARING").containsEntry("final_pass", true);
+        assertThat(pending()).isEqualTo(30);
+
+        // Stopped before the night was done, and started again: its members are still queued, so nothing opens again.
+        clearInvocations(twelveData);
+        started();
+        job.catchUp(start.plusSeconds(600));
+        verify(twelveData, never()).getTimeSeries(anyString(), anyString(), anyInt());
+        workUntilDone();
+        assertThat(dayRow()).containsEntry("status", "READY").containsEntry("fresh", 30);
+
+        // Started again the same day: the night is there.
+        clearInvocations(twelveData);
+        started();
+        job.catchUp(start.plusSeconds(3_600));
+        verify(twelveData, never()).getTimeSeries(anyString(), anyString(), anyInt());
+
+        // Started after an exchange holiday: the probe finds no newer day, asks at most hourly, and the ready day stays.
+        jdbc.update("update market_data_sync_state set last_success_at = now() - interval '1 day'");
+        Instant afterHoliday = weekdayAfter(day).plusDays(1).atTime(10, 0).toInstant(ZoneOffset.UTC);
+        started();
+        job.catchUp(afterHoliday);
+        job.catchUp(afterHoliday.plusSeconds(1_800));
+        verify(twelveData, times(3)).getTimeSeries(anyString(), anyString(), anyInt());
+        assertThat(jdbc.queryForList("select trading_day from screen_prepared_days", LocalDate.class)).containsExactly(day);
+        assertThat(pending()).isZero();
+    }
+
+    @Test
+    void aCatchUpThatReachesNoProviderTriesAgainInTenMinutesThenHourlyUntilTheNextOpening() {
+        // A computer that has just started may not be connected yet.
+        when(twelveData.getTimeSeries(anyString(), anyString(), anyInt())).thenThrow(new IllegalStateException("No connection."));
+        Instant start = day.plusDays(1).atTime(10, 0).toInstant(ZoneOffset.UTC);
+        started();
+        job.catchUp(start);
+        job.catchUp(start.plusSeconds(300));
+        verify(twelveData, times(3)).getTimeSeries(anyString(), anyString(), anyInt());
+        job.catchUp(start.plusSeconds(600));
+        verify(twelveData, times(6)).getTimeSeries(anyString(), anyString(), anyInt());
+        // Six tries ten minutes apart, the seventh at 60 minutes, then at 120, 180 and 240.
+        for (int minutes = 20; minutes <= 240; minutes += 10) job.catchUp(start.plusSeconds(minutes * 60L));
+        verify(twelveData, times(3 * 10)).getTimeSeries(anyString(), anyString(), anyInt());
+        assertThat(jdbc.queryForObject("select count(*) from screen_prepared_days", Integer.class)).isZero();
+        job.nightly();
+        clearInvocations(twelveData);
+        job.catchUp(start.plusSeconds(36_000));
+        verify(twelveData, never()).getTimeSeries(anyString(), anyString(), anyInt());
+
+        // Connected on the second try: the night opens.
+        clearInvocations(twelveData);
+        started();
+        job.catchUp(start);
+        org.mockito.Mockito.doAnswer(call -> bars(call.getArgument(0), call.getArgument(2)))
+                .when(twelveData).getTimeSeries(anyString(), anyString(), anyInt());
+        job.catchUp(start.plusSeconds(600));
+        assertThat(dayRow()).containsEntry("status", "PREPARING");
+        assertThat(pending()).isEqualTo(30);
+    }
+
+    @Test
+    void aCatchUpWhileYahooFinanceLacksTheMissedDayPreparesTheNewestDayItHasAndLooksAgainHourly() {
+        // While the US market is open, Yahoo Finance can leave the previous day empty (seen on 2026-12-23). Twelve Data
+        // has it, but its 5 credits don't cover the 30 stocks: opened for D, 25 of them would miss it.
+        LocalDate before = minusSessions(day, 1);
+        java.util.concurrent.atomic.AtomicBoolean filled = new java.util.concurrent.atomic.AtomicBoolean();
+        java.util.concurrent.atomic.AtomicBoolean connected = new java.util.concurrent.atomic.AtomicBoolean();
+        when(yahoo.getTimeSeries(anyString(), anyString(), anyInt())).thenAnswer(call -> {
+            if (!connected.get()) throw new IllegalStateException("No connection.");
+            return bars(call.getArgument(0), call.getArgument(2)).stream()
+                    .filter(bar -> filled.get() || bar.timestamp() < timestamp(day)).toList();
+        });
+        allow(5);
+        Instant start = day.plusDays(1).atTime(17, 0).toInstant(ZoneOffset.UTC);
+        started();
+        // Not connected yet: which day Yahoo Finance has is unknown, so nothing opens; ten minutes later it answers.
+        job.catchUp(start.minusSeconds(600));
+        assertThat(jdbc.queryForObject("select count(*) from screen_prepared_days", Integer.class)).isZero();
+        connected.set(true);
+        job.catchUp(start);
+        workUntilDone();
+        assertThat(jdbc.queryForMap("select * from screen_prepared_days")).containsEntry("trading_day", java.sql.Date.valueOf(before))
+                .containsEntry("status", "READY").containsEntry("fresh", 30).containsEntry("requests_used", 0);
+        assertThat(jdbc.queryForObject("select count(*) from screen_member_facts where outlook_classification is not null", Integer.class))
+                .as("no stock has candles past the prepared day").isEqualTo(30);
+        assertThat(universes.readyIndexDay()).contains(before);
+        verify(twelveData, never()).getTimeSeries(anyString(), anyString(), anyInt());
+
+        // An hour later Yahoo Finance is asked again, only which day it has.
+        clearInvocations(yahoo);
+        job.catchUp(start.plusSeconds(600));
+        verify(yahoo, never()).getTimeSeries(anyString(), anyString(), anyInt());
+        job.catchUp(start.plusSeconds(3_600));
+        verify(yahoo, times(3)).getTimeSeries(anyString(), eq("1d"), anyInt());
+        assertThat(pending()).isZero();
+
+        // Two hours later it has the day: the missed night opens as usual, and the catch-up is done.
+        filled.set(true);
+        jdbc.update("update market_data_sync_state set last_success_at = now() - interval '1 hour'");
+        job.catchUp(start.plusSeconds(7_200));
+        assertThat(dayRow()).containsEntry("status", "PREPARING");
+        when(budget.measure()).thenReturn(allowance(5), allowance(0));
+        workUntilDone();
+        assertThat(dayRow()).containsEntry("status", "READY").containsEntry("fresh", 30).containsEntry("requests_used", 5);
+        clearInvocations(yahoo, twelveData);
+        job.catchUp(start.plusSeconds(10_800));
+        verify(yahoo, never()).getTimeSeries(anyString(), anyString(), anyInt());
+        verify(twelveData, never()).getTimeSeries(anyString(), anyString(), anyInt());
+    }
+
+    @Test
+    void theNightAServerMissedIsTheLastOneDueBeforeItStarted() {
+        started();
+        // Wednesday 23 December 2026: Tuesday's close, by the 05:00 pass; before 05:00, by the first pass.
+        assertDue("2026-12-23T16:49:00Z", "2026-12-23T05:00:00Z", "2026-12-22", true);
+        assertDue("2026-12-23T00:20:00Z", "2026-12-23T00:15:00Z", "2026-12-22", false);
+        // Before Wednesday's first pass, the last night due is Tuesday's, for Monday's close.
+        assertDue("2026-12-23T00:10:00Z", "2026-12-22T05:00:00Z", "2026-12-21", true);
+        // At the weekend and on Monday: Saturday's, for Friday's close.
+        assertDue("2026-12-21T12:00:00Z", "2026-12-19T05:00:00Z", "2026-12-18", true);
+
+        // Without the 05:00 pass, and with no schedule at all.
+        job.configureCatchUp(true, FIRST_PASS, "-");
+        assertDue("2026-12-23T16:49:00Z", "2026-12-23T00:15:00Z", "2026-12-22", false);
+        job.configureCatchUp(true, "-", "-");
+        assertThat(job.lastDue(Instant.parse("2026-12-23T16:49:00Z"))).isEmpty();
+        job.catchUp(Instant.parse("2026-12-23T16:49:00Z"));
+        verifyNoInteractions(twelveData);
+    }
+
+    private static final String FIRST_PASS = "0 15 0 * * TUE-SAT";
+    private static final String FINAL_PASS = "0 0 5 * * TUE-SAT";
+
+    /** The job as a server that has just started has it, with the default schedule. */
+    private void started() {
+        job.configureCatchUp(true, FIRST_PASS, FINAL_PASS);
+    }
+
+    private void assertDue(String now, String at, String tradingDay, boolean finalPass) {
+        assertThat(job.lastDue(Instant.parse(now)))
+                .contains(new PreparedDayJob.Due(Instant.parse(at), LocalDate.parse(tradingDay), finalPass));
     }
 
     @Test
