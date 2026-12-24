@@ -239,7 +239,7 @@ public class ScreenUniverses {
         if ("NOT_PREPARED".equals(index.state())) {
             throw new UserInputException("Index screens need the nightly index data, which is off here.");
         }
-        if (!index.runnable()) throw new UserInputException("This index is being prepared for the first time tonight. Try again tomorrow.");
+        if (!index.runnable()) throw new UserInputException("This index is being prepared for the first time. Try again later.");
         return index;
     }
 

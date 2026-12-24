@@ -227,7 +227,7 @@ class IndexScreenIntegrationTest {
         assertThat(index(read(first, "/api/screens/catalog").body(), "dow").path("state").asString()).isEqualTo("PREPARING");
         Response notYet = send(first, post("/api/screens/runs"), request("dow", rule(EVERY_STOCK)));
         assertThat(notYet.status()).isEqualTo(400);
-        assertThat(notYet.body().path("error").asString()).startsWith("This index is being prepared for the first time tonight.");
+        assertThat(notYet.body().path("error").asString()).isEqualTo("This index is being prepared for the first time. Try again later.");
 
         List<StockAsset> members = List.of(member(DAY), member(DAY), member(DAY));
         // One member's row before DAY came from Yahoo Finance: fallback data, so it is checked and marked (plan §2.5).
@@ -305,7 +305,7 @@ class IndexScreenIntegrationTest {
         Response pattern = send(user, post("/api/screens/runs"), request("dow", rule(NO_RECENT_CANDLESTICK)));
         assertThat(pattern.status()).isEqualTo(400);
         assertThat(pattern.body().path("error").asString())
-                .isEqualTo("Pattern and outlook screens on this index open again when tonight's data is ready.");
+                .isEqualTo("Pattern and outlook screens on this index open again when the new data is ready.");
 
         Response value = finish(user, send(user, post("/api/screens/runs"), request("dow", rule(EVERY_STOCK))));
         assertThat(value.body().path("dataDay").asString()).isEqualTo(DAY.toString());
@@ -356,7 +356,7 @@ class IndexScreenIntegrationTest {
         Response waits = send(user, post("/api/screens/runs"), request("dow", strongBuy.replace("STRONG", "MODERATE")));
         assertThat(waits.status()).isEqualTo(400);
         assertThat(waits.body().path("error").asString())
-                .isEqualTo("Pattern and outlook screens on this index open again when tonight's data is ready.");
+                .isEqualTo("Pattern and outlook screens on this index open again when the new data is ready.");
     }
 
     @Test

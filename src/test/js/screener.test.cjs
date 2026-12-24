@@ -132,7 +132,7 @@ const INDEXES = [
   { id: 'dow', name: 'Dow Jones', members: 30, state: 'UPDATING', readyDay: '2026-12-14', preparingDay: '2026-12-15', current: 28 }
 ];
 
-test('a prepared index can be picked, run and saved; one updating tonight says what waits', async () => {
+test('a prepared index can be picked, run and saved; one being updated says what waits', async () => {
   const catalog = { ...CATALOG, watchlists: [], indexes: INDEXES };
   const run = doneRun({ universe: { kind: 'INDEX', id: 'dow', name: 'Dow Jones', members: 30 } });
   const { window, document, requests } = load({ routes: {
@@ -144,16 +144,16 @@ test('a prepared index can be picked, run and saved; one updating tonight says w
   assert.equal(select.value, 'index:dow', 'without watchlists the prepared index is chosen');
   assert.ok(!select.disabled);
   assert.equal(select.querySelector('option[value=""]'), null, 'no "no watchlists" placeholder when an index can run');
-  assert.equal(select.querySelector('option[value="index:dow"]').textContent, 'Dow Jones · 30 stocks · close of Dec 14, updating tonight');
+  assert.equal(select.querySelector('option[value="index:dow"]').textContent, 'Dow Jones · 30 stocks · close of Dec 14, being updated');
   assert.ok(select.querySelector('option[value="index:nasdaq100"]').disabled, 'an index with no prepared day yet waits');
-  assert.match(select.querySelector('option[value="index:nasdaq100"]').textContent, /preparing tonight's data/);
+  assert.match(select.querySelector('option[value="index:nasdaq100"]').textContent, /101 stocks · being prepared/);
   assert.ok(select.querySelector('option[value="index:sp500"]').disabled);
   const note = document.querySelector('[data-sc-universe-note]').textContent;
-  assert.match(note, /Close of Dec 14, prepared overnight for 28 of 30 stocks\./);
+  assert.match(note, /Close of Dec 14, prepared for 28 of 30 stocks\./);
   assert.match(note, /The close of Dec 15 is being prepared\. Until it's ready, screens use Dec 14 and pattern screens wait\./);
   const hint = document.querySelector('[data-sc-run-hint]');
   assert.ok(!hint.hidden, 'the default example has pattern conditions');
-  assert.equal(hint.textContent, "Pattern and outlook rules on this index wait for tonight's data. Results already worked out for Dec 14 still open.");
+  assert.equal(hint.textContent, "Pattern and outlook rules on this index wait for the new data. Results already worked out for Dec 14 still open.");
   document.querySelector('[data-sc-tab="quick"]').click();
   const kind = document.querySelector('[data-sc-quick="kind"]');
   kind.value = 'AVERAGE';

@@ -252,7 +252,7 @@ public class ScreenRunService {
         if (computed && index != null && "UPDATING".equals(index.state()) && (rule.usesPatterns() || rule.usesOutlook())) {
             // Members refreshed tonight have moved past the ready day: pattern scans are stored for a stock's newest
             // window only, and tonight's outlooks are not all written yet. Stored results of the day are still served.
-            throw new UserInputException("Pattern and outlook screens on this index open again when tonight's data is ready.");
+            throw new UserInputException("Pattern and outlook screens on this index open again when the new data is ready.");
         }
         // A screen that queued pattern preparations may be run again within the hour without counting as new.
         boolean freeRerun = computed && set != null && ((Number) set.get("preparing_count")).intValue() > 0
